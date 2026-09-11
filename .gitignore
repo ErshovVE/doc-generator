@@ -6,3 +6,4 @@ out/
 *.docx
 *.egg-info/
 .claude/
+stats_report.yaml
