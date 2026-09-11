@@ -92,6 +92,18 @@ class DocumentStats:
     font_usage: Counter = field(default_factory=Counter)
     font_size_usage: Counter = field(default_factory=Counter)
 
+    # page-layout decisions -- each is a single StyleSampler roll per
+    # document (see build_docx), not a per-block count like the fields
+    # above, so they're booleans/single values rather than Counters.
+    has_header: bool = False
+    has_footer: bool = False
+    has_page_border: bool = False
+    has_toc: bool = False
+    column_count: int = 1
+    page_orientation: str = "portrait"
+    page_size: str = "A4"
+    table_style_usage: Counter = field(default_factory=Counter)  # "named" vs "manual", one per table
+
 
 def _text_counts(text: str) -> Dict[str, int]:
     return {
@@ -149,11 +161,33 @@ def compute_document_stats(blocks: List[ContentBlock], sampler: StyleSampler) ->
 
     doc.by_language = dict(buckets)
 
+    # Page-layout decisions are each logged once per document (one
+    # StyleSampler call in build_docx) -- take the first occurrence rather
+    # than treating them like the per-run Counters below.
+    first_seen: Dict[str, Any] = {}
     for name, value in sampler.log:
         if name in ("body_font", "heading_font"):
             doc.font_usage[value] += 1
         elif name in ("body_font_size_pt", "heading_font_size_pt"):
             doc.font_size_usage[value] += 1
+        elif name == "table_named_style_used":
+            doc.table_style_usage["named" if value else "manual"] += 1
+        elif name not in first_seen:
+            first_seen[name] = value
+
+    doc.has_header = bool(first_seen.get("has_header", False))
+    doc.has_footer = bool(first_seen.get("has_footer", False))
+    doc.has_page_border = bool(first_seen.get("has_page_border", False))
+    doc.column_count = first_seen.get("column_count", 1)
+    doc.page_orientation = first_seen.get("page_orientation", "portrait")
+    doc.page_size = first_seen.get("page_size", "A4")
+
+    # should_have_toc() can roll True but still add no TOC -- _add_toc
+    # skips silently below 2 eligible headings (docgen/builder.py) -- so
+    # cross-check against the same guard rather than trusting the roll
+    # alone, or this would overstate how many documents actually got one.
+    eligible_for_toc = sum(1 for b in blocks if b.type == "heading" and b.text and b.level <= 3) >= 2
+    doc.has_toc = bool(first_seen.get("has_toc", False)) and eligible_for_toc
 
     return doc
 
@@ -176,6 +210,15 @@ class CorpusStats:
         self.font_usage: Counter = Counter()
         self.font_size_usage: Counter = Counter()
 
+        self.header_count = 0
+        self.footer_count = 0
+        self.page_border_count = 0
+        self.toc_count = 0
+        self.column_count_usage: Counter = Counter()
+        self.page_orientation_usage: Counter = Counter()
+        self.page_size_usage: Counter = Counter()
+        self.table_style_usage: Counter = Counter()
+
     def merge(self, doc: DocumentStats) -> None:
         self.n_documents += 1
         self.pages_estimated.append(doc.pages_estimated)
@@ -189,6 +232,15 @@ class CorpusStats:
             self.by_language[lang].add(bucket)
         self.font_usage.update(doc.font_usage)
         self.font_size_usage.update(doc.font_size_usage)
+
+        self.header_count += int(doc.has_header)
+        self.footer_count += int(doc.has_footer)
+        self.page_border_count += int(doc.has_page_border)
+        self.toc_count += int(doc.has_toc)
+        self.column_count_usage[doc.column_count] += 1
+        self.page_orientation_usage[doc.page_orientation] += 1
+        self.page_size_usage[doc.page_size] += 1
+        self.table_style_usage.update(doc.table_style_usage)
 
     def to_report_dict(self, config_snapshot: Dict[str, Any]) -> Dict[str, Any]:
         pages = self.pages_estimated
@@ -214,6 +266,16 @@ class CorpusStats:
             "by_language": {lang: bucket.to_dict() for lang, bucket in sorted(self.by_language.items())},
             "by_font": dict(sorted(self.font_usage.items(), key=lambda kv: (-kv[1], kv[0]))),
             "by_font_size_pt": dict(sorted(self.font_size_usage.items())),
+            "layout": {
+                "documents_with_header": self.header_count,
+                "documents_with_footer": self.footer_count,
+                "documents_with_page_border": self.page_border_count,
+                "documents_with_toc": self.toc_count,
+                "column_count": dict(sorted(self.column_count_usage.items())),
+                "page_orientation": dict(sorted(self.page_orientation_usage.items())),
+                "page_size": dict(sorted(self.page_size_usage.items())),
+                "table_style": dict(sorted(self.table_style_usage.items())),
+            },
         }
 
     def write(self, path: Path, config_path: Path) -> None:
