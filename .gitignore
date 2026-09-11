@@ -5,5 +5,7 @@ __pycache__/
 out/
 *.docx
 *.egg-info/
-.claude/
+.claude/*
+!.claude/commands/
+!.claude/agents/
 stats_report.yaml
