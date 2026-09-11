@@ -30,18 +30,40 @@ DEFAULT_FONTS = [
     "Arial", "Times New Roman", "Calibri", "Cambria", "Georgia", "Verdana", "Tahoma", "Courier New",
 ]
 
-DEFAULT_TEXT_COLORS: List[RGB] = [
-    (0, 0, 0), (20, 20, 20), (35, 35, 55), (10, 40, 90), (60, 15, 15),
-]
+# Named base palette -- blue/grey/black/red -- used for both text and
+# border color by default. `*_random_color_probability` knobs (below) let a
+# fully random RGB triple stand in for one of these on a given roll, for
+# variety this fixed list alone can't give you.
+NAMED_BLUE = (0, 51, 153)
+NAMED_GREY = (89, 89, 89)
+NAMED_BLACK = (0, 0, 0)
+NAMED_RED = (192, 0, 0)
+NAMED_COLORS: List[RGB] = [NAMED_BLUE, NAMED_GREY, NAMED_BLACK, NAMED_RED]
+
+DEFAULT_TEXT_COLORS: List[RGB] = list(NAMED_COLORS)
 
 DEFAULT_FILL_COLORS: List[RGB] = [
     (255, 255, 255), (240, 240, 240), (222, 235, 245), (255, 246, 221),
     (232, 245, 226), (250, 231, 236),
 ]
 
-DEFAULT_BORDER_COLORS: List[RGB] = [(0, 0, 0), (90, 90, 90), (30, 60, 120), (120, 40, 40)]
+DEFAULT_BORDER_COLORS: List[RGB] = list(NAMED_COLORS)
 
 BORDER_STYLES = ["single", "double", "dashed", "dotted", "thick"]
+
+# A representative slice of python-docx's ~100 built-in table styles
+# (verified against Document().styles at WD_STYLE_TYPE.TABLE) -- covers
+# grid/list/shading looks across light/medium/colorful weight so tables
+# don't all default to the same one or two styles.
+DEFAULT_TABLE_STYLE_NAMES: List[str] = [
+    "Table Grid",
+    "Light Shading", "Light Shading Accent 1", "Light Shading Accent 4",
+    "Light List", "Light List Accent 2", "Light List Accent 5",
+    "Light Grid", "Light Grid Accent 3", "Light Grid Accent 6",
+    "Medium Shading 1 Accent 1", "Medium Shading 2 Accent 2",
+    "Medium List 1 Accent 3", "Medium Grid 1 Accent 4",
+    "Colorful List Accent 1", "Colorful Grid Accent 5",
+]
 
 
 def rgb_to_hex(rgb: RGB) -> str:
@@ -55,6 +77,7 @@ class ParagraphStyleConfig:
     body_font_size_pt_range: Tuple[int, int] = (9, 13)
     heading_font_size_pt_range: Tuple[int, int] = (14, 24)
     color_palette: List[RGB] = field(default_factory=lambda: list(DEFAULT_TEXT_COLORS))
+    random_color_probability: float = 0.08  # chance of a fully random RGB instead of the named palette
     bold_probability: float = 0.04
     italic_probability: float = 0.04
     underline_probability: float = 0.02
@@ -70,13 +93,26 @@ class ParagraphStyleConfig:
 
 @dataclass
 class TableStyleConfig:
+    # Default look: a named Word table style (border/shading baked into
+    # the style itself, like picking from Word's Table Styles gallery).
+    # The manual per-side border logic below only kicks in on the
+    # remaining (1 - named_style_probability) roll, as a distinct look.
+    named_style_probability: float = 0.8
+    style_names: List[str] = field(default_factory=lambda: list(DEFAULT_TABLE_STYLE_NAMES))
+
     border_probability: float = 0.85
     border_style_choices: List[str] = field(default_factory=lambda: list(BORDER_STYLES))
     border_width_pt_range: Tuple[float, float] = (0.5, 2.0)
     border_color_palette: List[RGB] = field(default_factory=lambda: list(DEFAULT_BORDER_COLORS))
-    cell_shading_probability: float = 0.3
+    random_border_color_probability: float = 0.08
+
+    # Manual per-cell background fill -- opt-in, off by default now that a
+    # named table style is the default look and already carries its own
+    # shading; turn this on for the older "hand-painted cells" look.
+    cell_shading_probability: float = 0.0
     cell_shading_palette: List[RGB] = field(default_factory=lambda: list(DEFAULT_FILL_COLORS))
-    header_row_shading_probability: float = 0.6
+    header_row_shading_probability: float = 0.0
+
     header_row_bold: bool = True
     cell_padding_cm_range: Tuple[float, float] = (0.05, 0.2)
     nested_table_probability: float = 0.05  # chance a non-header cell holds a tiny table instead of text
@@ -88,9 +124,16 @@ class PageStyleConfig:
     margin_cm_range: Tuple[float, float] = (1.5, 3.0)
     page_size_weights: Dict[str, float] = field(default_factory=lambda: {"A4": 0.7, "Letter": 0.3})
     header_probability: float = 0.3
+    header_content_weights: Dict[str, float] = field(
+        default_factory=lambda: {"title": 0.55, "title_and_date": 0.25, "date": 0.2}
+    )
     footer_probability: float = 0.5
+    footer_content_weights: Dict[str, float] = field(
+        default_factory=lambda: {"page_number": 0.5, "page_of_total": 0.3, "page_and_date": 0.2}
+    )
     page_border_probability: float = 0.08
     column_count_weights: Dict[int, float] = field(default_factory=lambda: {1: 0.8, 2: 0.15, 3: 0.05})
+    toc_probability: float = 0.2  # only ever added when the document has >=2 headings to list
 
 
 @dataclass
@@ -166,8 +209,15 @@ class StyleSampler:
         value = max(lo, self.randint((max(lo, lo), max(lo, hi - shrink))))
         return self._record("heading_font_size_pt", value)
 
+    def _random_rgb(self) -> RGB:
+        return (self.rng.randint(0, 255), self.rng.randint(0, 255), self.rng.randint(0, 255))
+
     def text_color(self) -> RGB:
-        return self._record("text_color", self.choice(self.config.paragraph.color_palette))
+        if self.flip(self.config.paragraph.random_color_probability):
+            color = self._random_rgb()
+        else:
+            color = self.choice(self.config.paragraph.color_palette)
+        return self._record("text_color", color)
 
     def alignment(self) -> str:
         return self._record("alignment", self.weighted_choice(self.config.paragraph.alignment_weights))
@@ -208,7 +258,17 @@ class StyleSampler:
         return self._record("border_width_pt", self.uniform(self.config.table.border_width_pt_range))
 
     def border_color(self) -> RGB:
-        return self._record("border_color", self.choice(self.config.table.border_color_palette))
+        if self.flip(self.config.table.random_border_color_probability):
+            color = self._random_rgb()
+        else:
+            color = self.choice(self.config.table.border_color_palette)
+        return self._record("border_color", color)
+
+    def table_should_use_named_style(self) -> bool:
+        return self._record("table_named_style_used", self.flip(self.config.table.named_style_probability))
+
+    def table_style_name(self) -> str:
+        return self._record("table_style_name", self.choice(self.config.table.style_names))
 
     def cell_should_shade(self) -> bool:
         return self._record("cell_shaded", self.flip(self.config.table.cell_shading_probability))
@@ -240,14 +300,23 @@ class StyleSampler:
     def should_have_header(self) -> bool:
         return self._record("has_header", self.flip(self.config.page.header_probability))
 
+    def header_content_kind(self) -> str:
+        return self._record("header_content_kind", self.weighted_choice(self.config.page.header_content_weights))
+
     def should_have_footer(self) -> bool:
         return self._record("has_footer", self.flip(self.config.page.footer_probability))
+
+    def footer_content_kind(self) -> str:
+        return self._record("footer_content_kind", self.weighted_choice(self.config.page.footer_content_weights))
 
     def should_have_page_border(self) -> bool:
         return self._record("has_page_border", self.flip(self.config.page.page_border_probability))
 
     def column_count(self) -> int:
         return self._record("column_count", self.weighted_choice(self.config.page.column_count_weights))
+
+    def should_have_toc(self) -> bool:
+        return self._record("has_toc", self.flip(self.config.page.toc_probability))
 
     # -- image-level ---------------------------------------------------
 

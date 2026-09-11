@@ -210,21 +210,29 @@ def set_paragraph_border(paragraph, spec: dict) -> None:
         _set_border_side(p_bdr, side, **spec)
 
 
-def add_page_number_field(paragraph) -> None:
-    """Insert a Word PAGE field (updates when opened in Word/LibreOffice --
-    the literal text isn't a number, it's the three-part fldChar/instrText/
-    fldChar field-code structure Word itself would generate)."""
+def add_field(paragraph, instr: str) -> None:
+    """Insert a Word field (updates when opened in Word/LibreOffice -- the
+    literal text isn't computed here, it's the three-part fldChar/
+    instrText/fldChar field-code structure Word itself would generate)."""
     run = paragraph.add_run()
     begin = OxmlElement("w:fldChar")
     begin.set(qn("w:fldCharType"), "begin")
-    instr = OxmlElement("w:instrText")
-    instr.set(qn("xml:space"), "preserve")
-    instr.text = "PAGE"
+    instr_el = OxmlElement("w:instrText")
+    instr_el.set(qn("xml:space"), "preserve")
+    instr_el.text = instr
     end = OxmlElement("w:fldChar")
     end.set(qn("w:fldCharType"), "end")
     run._r.append(begin)
-    run._r.append(instr)
+    run._r.append(instr_el)
     run._r.append(end)
+
+
+def add_page_number_field(paragraph) -> None:
+    add_field(paragraph, "PAGE")
+
+
+def add_total_pages_field(paragraph) -> None:
+    add_field(paragraph, "NUMPAGES")
 
 
 # --------------------------------------------------------------------------

@@ -28,7 +28,8 @@ style:
     font_choices: [Arial, "Times New Roman", Calibri, Cambria, Georgia, Verdana, Tahoma, "Courier New"]
     body_font_size_pt_range: [9, 13]
     heading_font_size_pt_range: [14, 24]
-    color_palette: [[0, 0, 0], [20, 20, 20], [35, 35, 55], [10, 40, 90], [60, 15, 15]]
+    color_palette: [[0, 51, 153], [89, 89, 89], [0, 0, 0], [192, 0, 0]]   # blue, grey, black, red
+    random_color_probability: 0.08   # chance of a fully random RGB instead of the palette above
     bold_probability: 0.04
     italic_probability: 0.04
     underline_probability: 0.02
@@ -40,13 +41,24 @@ style:
     border_probability: 0.03     # rare decorative box around a whole paragraph
 
   table:
-    border_probability: 0.85
+    named_style_probability: 0.8     # default look: a real Word table style (border/shading built in)
+    style_names: [
+      "Table Grid",
+      "Light Shading", "Light Shading Accent 1", "Light Shading Accent 4",
+      "Light List", "Light List Accent 2", "Light List Accent 5",
+      "Light Grid", "Light Grid Accent 3", "Light Grid Accent 6",
+      "Medium Shading 1 Accent 1", "Medium Shading 2 Accent 2",
+      "Medium List 1 Accent 3", "Medium Grid 1 Accent 4",
+      "Colorful List Accent 1", "Colorful Grid Accent 5"
+    ]
+    border_probability: 0.85         # only used on the (1 - named_style_probability) roll, for manual borders
     border_style_choices: [single, double, dashed, dotted, thick]
     border_width_pt_range: [0.5, 2.0]
-    border_color_palette: [[0, 0, 0], [90, 90, 90], [30, 60, 120], [120, 40, 40]]
-    cell_shading_probability: 0.3
+    border_color_palette: [[0, 51, 153], [89, 89, 89], [0, 0, 0], [192, 0, 0]]   # blue, grey, black, red
+    random_border_color_probability: 0.08
+    cell_shading_probability: 0.0    # opt-in: manual per-cell fill, off by default now that named styles carry their own shading
     cell_shading_palette: [[255, 255, 255], [240, 240, 240], [222, 235, 245], [255, 246, 221], [232, 245, 226], [250, 231, 236]]
-    header_row_shading_probability: 0.6
+    header_row_shading_probability: 0.0
     header_row_bold: true
     cell_padding_cm_range: [0.05, 0.2]
     nested_table_probability: 0.05   # chance a non-header cell holds a tiny table instead of text
@@ -56,9 +68,12 @@ style:
     page_size_weights: { A4: 0.7, Letter: 0.3 }
     margin_cm_range: [1.5, 3.0]
     header_probability: 0.3
-    footer_probability: 0.5          # footer holds a Word PAGE field, not literal text
+    header_content_weights: { title: 0.55, title_and_date: 0.25, date: 0.2 }
+    footer_probability: 0.5
+    footer_content_weights: { page_number: 0.5, page_of_total: 0.3, page_and_date: 0.2 }   # Word fields (PAGE/NUMPAGES), not literal text
     page_border_probability: 0.08
     column_count_weights: { 1: 0.8, 2: 0.15, 3: 0.05 }
+    toc_probability: 0.2             # only added when the document ends up with >=2 headings
 
   image:
     insertion_probability: 0.4

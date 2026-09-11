@@ -10,16 +10,19 @@ from __future__ import annotations
 
 import io
 import random
+from datetime import date
 from typing import Dict, List, Tuple
 
 from docx import Document
 from docx.document import Document as DocumentObject
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.shared import Cm, Pt, RGBColor
 
-from .content.base import ContentBlock, ListContent, TableCellContent, TableContent
+from .content.base import ContentBlock, TableCellContent, TableContent
+from .estimate import estimate_pages
 from .oxml_extras import (
     add_page_number_field,
+    add_total_pages_field,
     border_spec,
     configure_page,
     set_cell_margins,
@@ -163,7 +166,13 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler,
         if shade is not None:
             set_cell_shading(target, shade)
 
-    if sampler.table_has_borders():
+    if sampler.table_should_use_named_style():
+        # A named style (Word's Table Styles gallery) already bakes in its
+        # own borders/banding -- setting manual w:tblBorders on top of it
+        # would just fight the style, so this is the default look and the
+        # manual per-side border logic below is a distinct, secondary one.
+        docx_table.style = sampler.table_style_name()
+    elif sampler.table_has_borders():
         spec = border_spec(sampler.border_style(), sampler.border_width_pt(), sampler.border_color())
         set_table_borders(docx_table, top=spec, bottom=spec, left=spec, right=spec, insideH=spec, insideV=spec)
     else:
@@ -207,16 +216,61 @@ _DISPATCH = {
 
 def _configure_header_footer(doc: DocumentObject, section, blocks: List[ContentBlock], sampler: StyleSampler) -> None:
     doc_title = next((b.text for b in blocks if b.type == "heading" and b.text), "Document")
+    today = date.today().isoformat()
 
     if sampler.should_have_header():
         header_paragraph = section.header.paragraphs[0]
-        header_paragraph.text = doc_title
         header_paragraph.alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.alignment())
+        kind = sampler.header_content_kind()
+        if kind == "date":
+            header_paragraph.text = today
+        elif kind == "title_and_date":
+            header_paragraph.text = f"{doc_title} — {today}"
+        else:  # "title"
+            header_paragraph.text = doc_title
 
     if sampler.should_have_footer():
         footer_paragraph = section.footer.paragraphs[0]
         footer_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        add_page_number_field(footer_paragraph)
+        kind = sampler.footer_content_kind()
+        if kind == "page_of_total":
+            footer_paragraph.add_run("Page ")
+            add_page_number_field(footer_paragraph)
+            footer_paragraph.add_run(" of ")
+            add_total_pages_field(footer_paragraph)
+        elif kind == "page_and_date":
+            add_page_number_field(footer_paragraph)
+            footer_paragraph.add_run(f" — {today}")
+        else:  # "page_number"
+            add_page_number_field(footer_paragraph)
+
+
+def _add_toc(doc: DocumentObject, blocks: List[ContentBlock], sampler: StyleSampler) -> None:
+    """A static table of contents built from the headings we already know
+    about, not a live Word TOC field: a real TOC field renders blank until
+    something (Word on open, or LibreOffice) actually computes it, which
+    isn't guaranteed in a docx->PDF conversion pipeline -- for training
+    data the page needs to show real-looking content the moment it's
+    rendered, not after a manual "update fields" step. Page numbers are
+    therefore estimates (docgen/estimate.py), not authoritative."""
+    headings = [(i, b) for i, b in enumerate(blocks) if b.type == "heading" and b.text and b.level <= 3]
+    if len(headings) < 2:
+        return
+
+    title_paragraph = doc.add_paragraph()
+    title_run = title_paragraph.add_run("Contents")
+    _style_run(title_run, sampler, is_heading=True, level=1)
+    title_run.bold = True
+
+    for index, heading in headings:
+        page_guess = max(1, round(estimate_pages(blocks[:index])) + 1)
+        entry = doc.add_paragraph()
+        entry.paragraph_format.left_indent = Cm(0.6 * (heading.level - 1))
+        entry.paragraph_format.tab_stops.add_tab_stop(Cm(16), alignment=WD_TAB_ALIGNMENT.RIGHT, leader=WD_TAB_LEADER.DOTS)
+        run = entry.add_run(f"{heading.text}\t{page_guess}")
+        _style_run(run, sampler, is_heading=False)
+
+    doc.add_page_break()
 
 
 def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObject:
@@ -242,6 +296,9 @@ def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObj
         set_columns(section, column_count)
 
     _configure_header_footer(doc, section, blocks, sampler)
+
+    if sampler.should_have_toc():
+        _add_toc(doc, blocks, sampler)
 
     for block in blocks:
         handler = _DISPATCH.get(block.type)

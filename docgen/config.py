@@ -12,6 +12,7 @@ of silently doing nothing.
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -92,6 +93,78 @@ class AppConfig:
     style: RandomStyleConfig = field(default_factory=RandomStyleConfig)
 
 
+def _validate_field(full_name: str, name: str, value: Any, errors: List[str]) -> None:
+    """Convention-based checks: any field whose name contains "probability"
+    (covers both "*_probability" and TableModuleConfig/ImageModuleConfig's
+    "probability_per_page") must be a 0-1 fraction; any "*_range" field
+    must be a (min, max) pair with min <= max and non-negative numbers;
+    any "*_weights" field must be a non-empty mapping of non-negative
+    numbers summing to more than zero. New fields that follow this naming
+    get validated for free -- no per-field code to keep in sync."""
+    if "probability" in name:
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not (0.0 <= value <= 1.0):
+            errors.append(f"{full_name} must be a number between 0 and 1, got {value!r}")
+    elif name.endswith("_range"):
+        if not (isinstance(value, (tuple, list)) and len(value) == 2):
+            errors.append(f"{full_name} must be a [min, max] pair, got {value!r}")
+        else:
+            lo, hi = value
+            if not (isinstance(lo, (int, float)) and isinstance(hi, (int, float))):
+                errors.append(f"{full_name} values must be numbers, got {value!r}")
+            elif lo > hi:
+                errors.append(f"{full_name} min must be <= max, got {value!r}")
+            elif lo < 0 or hi < 0:
+                errors.append(f"{full_name} values must be non-negative, got {value!r}")
+    elif name.endswith("_weights"):
+        if not isinstance(value, dict) or not value:
+            errors.append(f"{full_name} must be a non-empty mapping, got {value!r}")
+        else:
+            bad = [w for w in value.values() if not isinstance(w, (int, float)) or isinstance(w, bool) or w < 0]
+            if bad:
+                errors.append(f"{full_name} weights must be non-negative numbers, got {value!r}")
+            elif sum(value.values()) <= 0:
+                errors.append(f"{full_name} weights must sum to more than 0, got {value!r}")
+
+
+def _validate_recursive(obj: Any, path: str, errors: List[str]) -> None:
+    if not dataclasses.is_dataclass(obj):
+        return
+    for f in dataclasses.fields(obj):
+        value = getattr(obj, f.name)
+        full_name = f"{path}.{f.name}"
+        if dataclasses.is_dataclass(value):
+            _validate_recursive(value, full_name, errors)
+        else:
+            _validate_field(full_name, f.name, value, errors)
+
+
+def validate_config(config: AppConfig) -> None:
+    """Raises ValueError listing every problem found (not just the first),
+    so fixing a config file is one pass, not one error at a time."""
+    errors: List[str] = []
+    _validate_recursive(config, "config", errors)
+
+    gen = config.generation
+    if gen.content_source not in ("wikipedia", "fake"):
+        errors.append(f"config.generation.content_source must be 'wikipedia' or 'fake', got {gen.content_source!r}")
+    if not isinstance(gen.n_documents, int) or gen.n_documents < 1:
+        errors.append(f"config.generation.n_documents must be an integer >= 1, got {gen.n_documents!r}")
+    if not gen.locales:
+        errors.append("config.generation.locales must not be empty")
+
+    tables = config.modules.tables
+    if tables.rows_range[0] < 1:
+        errors.append(f"config.modules.tables.rows_range must start at >= 1, got {tables.rows_range!r}")
+    if tables.cols_range[0] < 1:
+        errors.append(f"config.modules.tables.cols_range must start at >= 1, got {tables.cols_range!r}")
+
+    if config.style.table.style_names and not all(isinstance(s, str) and s for s in config.style.table.style_names):
+        errors.append("config.style.table.style_names must be a list of non-empty strings")
+
+    if errors:
+        raise ValueError("invalid config:\n" + "\n".join(f"  - {e}" for e in errors))
+
+
 def load_config(path: Path) -> AppConfig:
     raw: Dict[str, Any] = {}
     if path.exists():
@@ -118,4 +191,6 @@ def load_config(path: Path) -> AppConfig:
     image = _overlay(ImageStyleConfig(), style_data.get("image"))
     style = RandomStyleConfig(paragraph=paragraph, table=table, page=page, image=image)
 
-    return AppConfig(generation=generation, modules=ModulesConfig(tables=tables, images=images), style=style)
+    app_config = AppConfig(generation=generation, modules=ModulesConfig(tables=tables, images=images), style=style)
+    validate_config(app_config)
+    return app_config
