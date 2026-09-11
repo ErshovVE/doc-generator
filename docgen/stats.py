@@ -92,17 +92,35 @@ class DocumentStats:
     font_usage: Counter = field(default_factory=Counter)
     font_size_usage: Counter = field(default_factory=Counter)
 
-    # page-layout decisions -- each is a single StyleSampler roll per
-    # document (see build_docx), not a per-block count like the fields
-    # above, so they're booleans/single values rather than Counters.
+    # has_header/has_footer/has_page_border/has_toc reflect the document's
+    # *first* section only (whether the document opens with one) -- a
+    # single bool per document, not a Counter, on the same "does this
+    # document have one" reading as before multi-section documents existed.
     has_header: bool = False
     has_footer: bool = False
     has_page_border: bool = False
     has_toc: bool = False
-    column_count: int = 1
-    page_orientation: str = "portrait"
-    page_size: str = "A4"
+
+    # column_count/page_orientation/page_size are Counters, not single
+    # values: a mid-document section break (see new_section_started below)
+    # gives each section its own independently-sampled page geometry, so a
+    # 10-section document can be 6 landscape + 4 portrait -- collapsing
+    # that to "the first section's value" would misrepresent the corpus.
+    column_count_usage: Counter = field(default_factory=Counter)
+    page_orientation_usage: Counter = field(default_factory=Counter)
+    page_size_usage: Counter = field(default_factory=Counter)
     table_style_usage: Counter = field(default_factory=Counter)  # "named" vs "manual", one per table
+
+    # structural breaks -- n_sections starts at 1 (every document has at
+    # least its initial section)
+    n_sections: int = 1
+    n_page_breaks_before_heading1: int = 0
+
+    # text styling, one bold/italic/underline decision per run (see
+    # _style_run in builder.py) -- n_styled_runs is the shared denominator
+    # for turning style_usage counts into a fraction.
+    style_usage: Counter = field(default_factory=Counter)  # "bold"/"italic"/"underline" -> count of True
+    n_styled_runs: int = 0
 
 
 def _text_counts(text: str) -> Dict[str, int]:
@@ -172,15 +190,29 @@ def compute_document_stats(blocks: List[ContentBlock], sampler: StyleSampler) ->
             doc.font_size_usage[value] += 1
         elif name == "table_named_style_used":
             doc.table_style_usage["named" if value else "manual"] += 1
+        elif name in ("bold", "italic", "underline"):
+            if value:
+                doc.style_usage[name] += 1
+            if name == "bold":  # always logged alongside italic/underline per run -- reliable denominator
+                doc.n_styled_runs += 1
+        elif name == "column_count":
+            doc.column_count_usage[value] += 1
+        elif name == "page_orientation":
+            doc.page_orientation_usage[value] += 1
+        elif name == "page_size":
+            doc.page_size_usage[value] += 1
+        elif name == "new_section_started":
+            if value:
+                doc.n_sections += 1
+        elif name == "page_break_before_heading1":
+            if value:
+                doc.n_page_breaks_before_heading1 += 1
         elif name not in first_seen:
             first_seen[name] = value
 
     doc.has_header = bool(first_seen.get("has_header", False))
     doc.has_footer = bool(first_seen.get("has_footer", False))
     doc.has_page_border = bool(first_seen.get("has_page_border", False))
-    doc.column_count = first_seen.get("column_count", 1)
-    doc.page_orientation = first_seen.get("page_orientation", "portrait")
-    doc.page_size = first_seen.get("page_size", "A4")
 
     # should_have_toc() can roll True but still add no TOC -- _add_toc
     # skips silently below 2 eligible headings (docgen/builder.py) -- so
@@ -218,6 +250,10 @@ class CorpusStats:
         self.page_orientation_usage: Counter = Counter()
         self.page_size_usage: Counter = Counter()
         self.table_style_usage: Counter = Counter()
+        self.style_usage: Counter = Counter()
+        self.n_styled_runs = 0
+        self.n_sections: List[int] = []
+        self.n_page_breaks_before_heading1 = 0
 
     def merge(self, doc: DocumentStats) -> None:
         self.n_documents += 1
@@ -237,10 +273,14 @@ class CorpusStats:
         self.footer_count += int(doc.has_footer)
         self.page_border_count += int(doc.has_page_border)
         self.toc_count += int(doc.has_toc)
-        self.column_count_usage[doc.column_count] += 1
-        self.page_orientation_usage[doc.page_orientation] += 1
-        self.page_size_usage[doc.page_size] += 1
+        self.column_count_usage.update(doc.column_count_usage)
+        self.page_orientation_usage.update(doc.page_orientation_usage)
+        self.page_size_usage.update(doc.page_size_usage)
         self.table_style_usage.update(doc.table_style_usage)
+        self.style_usage.update(doc.style_usage)
+        self.n_styled_runs += doc.n_styled_runs
+        self.n_sections.append(doc.n_sections)
+        self.n_page_breaks_before_heading1 += doc.n_page_breaks_before_heading1
 
     def to_report_dict(self, config_snapshot: Dict[str, Any]) -> Dict[str, Any]:
         pages = self.pages_estimated
@@ -266,11 +306,27 @@ class CorpusStats:
             "by_language": {lang: bucket.to_dict() for lang, bucket in sorted(self.by_language.items())},
             "by_font": dict(sorted(self.font_usage.items(), key=lambda kv: (-kv[1], kv[0]))),
             "by_font_size_pt": dict(sorted(self.font_size_usage.items())),
+            "text_style": {
+                "total_runs": self.n_styled_runs,
+                "bold": self.style_usage.get("bold", 0),
+                "italic": self.style_usage.get("italic", 0),
+                "underline": self.style_usage.get("underline", 0),
+            },
             "layout": {
                 "documents_with_header": self.header_count,
                 "documents_with_footer": self.footer_count,
                 "documents_with_page_border": self.page_border_count,
                 "documents_with_toc": self.toc_count,
+                "sections_per_document": {
+                    "total": sum(self.n_sections),
+                    "mean": round(sum(self.n_sections) / len(self.n_sections), 2) if self.n_sections else 0.0,
+                    "min": min(self.n_sections) if self.n_sections else 0,
+                    "max": max(self.n_sections) if self.n_sections else 0,
+                },
+                "page_breaks_before_heading1": self.n_page_breaks_before_heading1,
+                # counts sections, not documents -- a multi-section document
+                # contributes once per section here, unlike the
+                # documents_with_* counts above
                 "column_count": dict(sorted(self.column_count_usage.items())),
                 "page_orientation": dict(sorted(self.page_orientation_usage.items())),
                 "page_size": dict(sorted(self.page_size_usage.items())),

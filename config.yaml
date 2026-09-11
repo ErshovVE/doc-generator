@@ -74,6 +74,8 @@ style:
     page_border_probability: 0.08
     column_count_weights: { 1: 0.8, 2: 0.15, 3: 0.05 }
     toc_probability: 0.2             # only added when the document ends up with >=2 headings
+    new_section_before_heading1_probability: 0.1    # real Word section break -- new orientation/columns/margins/header/footer, rolled fresh
+    page_break_before_heading1_probability: 0.25    # plain page break, only rolled when a new section wasn't started
 
   image:
     insertion_probability: 0.4

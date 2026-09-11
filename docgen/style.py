@@ -135,6 +135,14 @@ class PageStyleConfig:
     column_count_weights: Dict[int, float] = field(default_factory=lambda: {1: 0.8, 2: 0.15, 3: 0.05})
     toc_probability: float = 0.2  # only ever added when the document has >=2 headings to list
 
+    # Structural breaks, rolled at every level-1 heading after the first
+    # (never the very first -- that would just be a pointless leading
+    # blank page). Mutually exclusive per heading: new_section is tried
+    # first since it implies a page break too; page_break_before only
+    # fires on the roll where a new section didn't.
+    new_section_before_heading1_probability: float = 0.1
+    page_break_before_heading1_probability: float = 0.25
+
 
 @dataclass
 class ImageStyleConfig:
@@ -317,6 +325,14 @@ class StyleSampler:
 
     def should_have_toc(self) -> bool:
         return self._record("has_toc", self.flip(self.config.page.toc_probability))
+
+    def should_start_new_section(self) -> bool:
+        return self._record("new_section_started", self.flip(self.config.page.new_section_before_heading1_probability))
+
+    def should_page_break_before_heading1(self) -> bool:
+        return self._record(
+            "page_break_before_heading1", self.flip(self.config.page.page_break_before_heading1_probability)
+        )
 
     # -- image-level ---------------------------------------------------
 

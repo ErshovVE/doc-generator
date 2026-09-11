@@ -15,6 +15,7 @@ from typing import Dict, List, Tuple
 
 from docx import Document
 from docx.document import Document as DocumentObject
+from docx.enum.section import WD_SECTION_START
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.shared import Cm, Pt, RGBColor
 
@@ -214,8 +215,28 @@ _DISPATCH = {
 }
 
 
-def _configure_header_footer(doc: DocumentObject, section, blocks: List[ContentBlock], sampler: StyleSampler) -> None:
-    doc_title = next((b.text for b in blocks if b.type == "heading" and b.text), "Document")
+def _configure_section_page(section, sampler: StyleSampler) -> None:
+    """Everything about a section's page geometry -- reused for the
+    document's first section and for every section a mid-document section
+    break starts, so a new section gets its own independently-sampled
+    orientation/size/margins/border/columns rather than inheriting the
+    previous section's."""
+    configure_page(section, sampler.page_size(), sampler.page_orientation())
+    section.left_margin = Cm(sampler.margin_cm())
+    section.right_margin = Cm(sampler.margin_cm())
+    section.top_margin = Cm(sampler.margin_cm())
+    section.bottom_margin = Cm(sampler.margin_cm())
+
+    if sampler.should_have_page_border():
+        spec = border_spec(sampler.border_style(), sampler.border_width_pt(), sampler.border_color())
+        set_page_border(section, spec)
+
+    column_count = sampler.column_count()
+    if column_count > 1:
+        set_columns(section, column_count)
+
+
+def _configure_header_footer(doc: DocumentObject, section, title: str, sampler: StyleSampler) -> None:
     today = date.today().isoformat()
 
     if sampler.should_have_header():
@@ -225,9 +246,9 @@ def _configure_header_footer(doc: DocumentObject, section, blocks: List[ContentB
         if kind == "date":
             header_paragraph.text = today
         elif kind == "title_and_date":
-            header_paragraph.text = f"{doc_title} — {today}"
+            header_paragraph.text = f"{title} — {today}"
         else:  # "title"
-            header_paragraph.text = doc_title
+            header_paragraph.text = title
 
     if sampler.should_have_footer():
         footer_paragraph = section.footer.paragraphs[0]
@@ -280,27 +301,28 @@ def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObj
     `sampler.summarize()` afterwards to see exactly what was sampled."""
     doc = Document()
     section = doc.sections[0]
+    doc_title = next((b.text for b in blocks if b.type == "heading" and b.text), "Document")
 
-    configure_page(section, sampler.page_size(), sampler.page_orientation())
-    section.left_margin = Cm(sampler.margin_cm())
-    section.right_margin = Cm(sampler.margin_cm())
-    section.top_margin = Cm(sampler.margin_cm())
-    section.bottom_margin = Cm(sampler.margin_cm())
-
-    if sampler.should_have_page_border():
-        spec = border_spec(sampler.border_style(), sampler.border_width_pt(), sampler.border_color())
-        set_page_border(section, spec)
-
-    column_count = sampler.column_count()
-    if column_count > 1:
-        set_columns(section, column_count)
-
-    _configure_header_footer(doc, section, blocks, sampler)
+    _configure_section_page(section, sampler)
+    _configure_header_footer(doc, section, doc_title, sampler)
 
     if sampler.should_have_toc():
         _add_toc(doc, blocks, sampler)
 
+    seen_first_heading1 = False
     for block in blocks:
+        if block.type == "heading" and block.level == 1:
+            if seen_first_heading1:
+                # Never on the very first level-1 heading -- that would
+                # just be a pointless leading blank page/section.
+                if sampler.should_start_new_section():
+                    section = doc.add_section(WD_SECTION_START.NEW_PAGE)
+                    _configure_section_page(section, sampler)
+                    _configure_header_footer(doc, section, block.text or doc_title, sampler)
+                elif sampler.should_page_break_before_heading1():
+                    doc.add_page_break()
+            seen_first_heading1 = True
+
         handler = _DISPATCH.get(block.type)
         if handler:
             handler(doc, block, sampler)
