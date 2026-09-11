@@ -29,7 +29,21 @@ from .estimate import estimate_pages
 from .stats import CorpusStats, DocumentStats, compute_document_stats
 from .style import StyleSampler
 
-_MAX_CONTENT_BATCHES = 12
+_MIN_CONTENT_BATCHES = 12
+_ABSOLUTE_MAX_CONTENT_BATCHES = 300
+
+
+def _max_batches_for_target(target_pages: float) -> int:
+    """The old fixed 12-batch cap silently truncated any document whose
+    target page count needed more content than ~12 batches could supply --
+    confirmed: a `pages_range: [30, 30]` config produced a 13.6-page
+    document (see stats_report.yaml from that run), capped well short of
+    target with no warning. Scale the cap with the target instead: keep 12
+    as a floor for small targets (so a short Wikipedia article still gives
+    up quickly rather than hammering /random forever), and cap the top end
+    so a pathological config (e.g. pages_range: [10000, 10000]) can't loop
+    indefinitely either."""
+    return min(_ABSOLUTE_MAX_CONTENT_BATCHES, max(_MIN_CONTENT_BATCHES, int(target_pages * 3)))
 
 
 def _fetch_batch(
@@ -51,7 +65,11 @@ def _fetch_batch(
     return content_fn(locales=tuple(locales), seed=batch_seed, n_sections=5, sentences_range=sentences_range)
 
 
-def assemble_document_blocks(config: AppConfig, seed: Optional[int]) -> List[ContentBlock]:
+def assemble_document_blocks(config: AppConfig, seed: Optional[int]) -> Tuple[List[ContentBlock], float]:
+    """Returns (blocks, target_pages) -- the target is returned alongside
+    the blocks so a caller can flag it if `max_batches` ran out before
+    reaching it (see _max_batches_for_target), rather than that shortfall
+    passing silently."""
     gen = config.generation
     tables_cfg = config.modules.tables
     images_cfg = config.modules.images
@@ -59,13 +77,14 @@ def assemble_document_blocks(config: AppConfig, seed: Optional[int]) -> List[Con
 
     orchestration_rng = random.Random(seed)
     target_pages = orchestration_rng.uniform(*gen.pages_range)
+    max_batches = _max_batches_for_target(target_pages)
 
     local_image_paths = list_local_images(images_cfg.local_dirs) if images_cfg.local_dirs else []
 
     blocks: List[ContentBlock] = []
     next_checkpoint = 1.0
 
-    for batch_index in range(_MAX_CONTENT_BATCHES):
+    for batch_index in range(max_batches):
         if estimate_pages(blocks) >= target_pages:
             break
         batch = _fetch_batch(
@@ -115,7 +134,7 @@ def assemble_document_blocks(config: AppConfig, seed: Optional[int]) -> List[Con
                             )
                         )
 
-    return blocks
+    return blocks, target_pages
 
 
 def _describe(blocks: List[ContentBlock]) -> str:
@@ -135,7 +154,7 @@ def _generate_one_document(task: Tuple[AppConfig, int, Optional[int], int, Path]
     multiprocessing.Pool -- a bound method or closure can't be pickled for
     Windows' spawn-based process start."""
     config, index, doc_seed, n_documents, out_dir = task
-    blocks = assemble_document_blocks(config, doc_seed)
+    blocks, target_pages = assemble_document_blocks(config, doc_seed)
 
     sampler = StyleSampler(config.style, seed=doc_seed)
     doc = build_docx(blocks, sampler)
@@ -149,6 +168,12 @@ def _generate_one_document(task: Tuple[AppConfig, int, Optional[int], int, Path]
     doc_stats = compute_document_stats(blocks, sampler)
 
     lines = [f"[{index + 1}/{n_documents}] {out_path.name}: {_describe(blocks)}"]
+    actual_pages = estimate_pages(blocks)
+    if actual_pages < 0.9 * target_pages:
+        lines.append(
+            f"  WARNING: only reached {actual_pages:.1f} of {target_pages:.1f} targeted pages "
+            f"(hit the {_max_batches_for_target(target_pages)}-batch cap for this content source)"
+        )
     if index == 0:
         lines.append(sampler.summarize())
     return "\n".join(lines), doc_stats
