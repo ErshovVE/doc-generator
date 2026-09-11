@@ -21,6 +21,15 @@ import yaml
 from .style import ImageStyleConfig, ParagraphStyleConfig, PageStyleConfig, RandomStyleConfig, TableStyleConfig
 
 
+def _as_rgb_tuples(colors: Any) -> List[Tuple[int, int, int]]:
+    """YAML has no tuple syntax -- a color palette overlaid from config.yaml
+    is a list of lists, not RandomStyleConfig's list-of-tuples default.
+    Several downstream spots (rgb_to_hex's %-formatting, StyleSampler's
+    Counter-based summary) need an actual tuple, not just something that
+    looks like one."""
+    return [tuple(c) for c in colors]
+
+
 def _overlay(instance: Any, data: Optional[Dict[str, Any]]) -> Any:
     if not data:
         return instance
@@ -63,6 +72,11 @@ class TableModuleConfig:
 class ImageModuleConfig:
     enabled: bool = True
     probability_per_page: float = 0.25
+    # extra image source, independent of content_source: folders scanned
+    # (recursively) for image files, sampled from at the same page
+    # checkpoints synthetic tables are inserted at. Empty by default --
+    # nothing changes unless you point this at real directories.
+    local_dirs: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -95,11 +109,13 @@ def load_config(path: Path) -> AppConfig:
     images = _overlay(ImageModuleConfig(), modules_data.get("images"))
 
     style_data = raw.get("style") or {}
-    style = RandomStyleConfig(
-        paragraph=_overlay(ParagraphStyleConfig(), style_data.get("paragraph")),
-        table=_overlay(TableStyleConfig(), style_data.get("table")),
-        page=_overlay(PageStyleConfig(), style_data.get("page")),
-        image=_overlay(ImageStyleConfig(), style_data.get("image")),
-    )
+    paragraph = _overlay(ParagraphStyleConfig(), style_data.get("paragraph"))
+    paragraph.color_palette = _as_rgb_tuples(paragraph.color_palette)
+    table = _overlay(TableStyleConfig(), style_data.get("table"))
+    table.border_color_palette = _as_rgb_tuples(table.border_color_palette)
+    table.cell_shading_palette = _as_rgb_tuples(table.cell_shading_palette)
+    page = _overlay(PageStyleConfig(), style_data.get("page"))
+    image = _overlay(ImageStyleConfig(), style_data.get("image"))
+    style = RandomStyleConfig(paragraph=paragraph, table=table, page=page, image=image)
 
     return AppConfig(generation=generation, modules=ModulesConfig(tables=tables, images=images), style=style)

@@ -74,36 +74,64 @@ def generate_fake_article(
         loc = rng.choice(locales)
         return loc, fakers[loc], loc.split("_")[0].lower() == "ru"
 
-    _, faker0, _ = pick()
-    blocks: List[ContentBlock] = [ContentBlock(type="heading", text=faker0.catch_phrase(), level=1)]
+    def lang_code(loc: str) -> str:
+        return loc.split("_")[0].lower()
+
+    loc0, faker0, _ = pick()
+    blocks: List[ContentBlock] = [
+        ContentBlock(type="heading", text=faker0.catch_phrase(), level=1, language=lang_code(loc0))
+    ]
 
     for _ in range(n_sections):
-        _, heading_faker, _ = pick()
-        blocks.append(ContentBlock(type="heading", text=heading_faker.bs().capitalize(), level=2))
+        h_loc, heading_faker, _ = pick()
+        blocks.append(
+            ContentBlock(type="heading", text=heading_faker.bs().capitalize(), level=2, language=lang_code(h_loc))
+        )
 
         for _ in range(rng.randint(1, 3)):
-            _, p_faker, _ = pick()
-            blocks.append(ContentBlock(type="paragraph", text=p_faker.paragraph(nb_sentences=rng.randint(*sentences_range))))
+            p_loc, p_faker, _ = pick()
+            blocks.append(
+                ContentBlock(
+                    type="paragraph",
+                    text=p_faker.paragraph(nb_sentences=rng.randint(*sentences_range)),
+                    language=lang_code(p_loc),
+                )
+            )
 
         if rng.random() < 0.35:
-            _, d_faker, d_is_ru = pick()
-            blocks.append(ContentBlock(type="paragraph", text=_make_details_text(d_faker, d_is_ru)))
+            d_loc, d_faker, d_is_ru = pick()
+            blocks.append(
+                ContentBlock(type="paragraph", text=_make_details_text(d_faker, d_is_ru), language=lang_code(d_loc))
+            )
 
         if rng.random() < 0.4:
-            _, l_faker, _ = pick()
+            l_loc, l_faker, _ = pick()
             items = [l_faker.sentence(nb_words=rng.randint(3, 7)) for _ in range(rng.randint(3, 6))]
-            blocks.append(ContentBlock(type="list", list=ListContent(items=items, ordered=rng.random() < 0.5)))
+            blocks.append(
+                ContentBlock(
+                    type="list",
+                    list=ListContent(items=items, ordered=rng.random() < 0.5),
+                    language=lang_code(l_loc),
+                )
+            )
 
         if include_images and rng.random() < 0.5:
-            _, i_faker, _ = pick()
+            i_loc, i_faker, _ = pick()
             caption = i_faker.catch_phrase()
             blocks.append(
                 ContentBlock(
                     type="image",
                     image=ImageContent(source_url="placeholder://faker", alt_text=caption, data=_make_placeholder_image(rng, caption)),
+                    language=lang_code(i_loc),
                 )
             )
 
-    _, last_faker, _ = pick()
-    blocks.append(ContentBlock(type="paragraph", text=last_faker.paragraph(nb_sentences=rng.randint(*sentences_range))))
+    last_loc, last_faker, _ = pick()
+    blocks.append(
+        ContentBlock(
+            type="paragraph",
+            text=last_faker.paragraph(nb_sentences=rng.randint(*sentences_range)),
+            language=lang_code(last_loc),
+        )
+    )
     return blocks

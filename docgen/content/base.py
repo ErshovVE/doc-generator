@@ -55,3 +55,9 @@ class ContentBlock:
     table: Optional[TableContent] = None
     image: Optional[ImageContent] = None
     list: Optional[ListContent] = None
+    # short language code (e.g. "en", "ru") the block's text was generated
+    # in -- set by the content source, consumed by docgen/stats.py to break
+    # counts down per language. None when a source doesn't know/care (kept
+    # optional rather than defaulting to a fake language so stats can
+    # report it honestly as "unknown").
+    language: Optional[str] = None

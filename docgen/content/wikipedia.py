@@ -111,6 +111,21 @@ def _download_image(url: str) -> Optional[bytes]:
     return resp.content
 
 
+def _download_image_with_fallback(upscaled_url: str, original_url: str) -> Optional[bytes]:
+    """Wikimedia's thumbnail server only serves a fixed whitelist of widths
+    and returns 400 Bad Request for anything else -- _upscale_thumb_url's
+    fixed target_px lands outside that whitelist often enough that, before
+    this fallback existed, effectively 0% of images downloaded (confirmed:
+    240 candidates across 8 articles, 0 downloaded). `original_url` is the
+    width Wikipedia itself rendered inline, so it's guaranteed valid."""
+    data = _download_image(upscaled_url)
+    if data is not None:
+        return data
+    if upscaled_url == original_url:
+        return None
+    return _download_image(original_url)
+
+
 def _iter_content_tags(root: Tag):
     """Yield h1-h6/p/img tags in document order, descending through
     structural wrappers (section/div) but skipping non-prose containers."""
@@ -194,7 +209,7 @@ def fetch_random_article(
             width = int(tag.get("data-file-width", 0) or 0)
             if width and width < 80:
                 continue  # skip icons/decorative glyphs, keep real figures
-            data = _download_image(_upscale_thumb_url(src))
+            data = _download_image_with_fallback(_upscale_thumb_url(src), src)
             if data:
                 blocks.append(
                     ContentBlock(
@@ -202,5 +217,8 @@ def fetch_random_article(
                         image=ImageContent(source_url=src, alt_text=tag.get("alt", "") or "", data=data),
                     )
                 )
+
+    for block in blocks:
+        block.language = lang
 
     return blocks

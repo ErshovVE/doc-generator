@@ -21,6 +21,7 @@ modules:
   images:
     enabled: true
     probability_per_page: 0.25   # chance a naturally-occurring image block is kept at each page boundary
+    local_dirs: []                # e.g. ["C:/photos/scans", "C:/photos/receipts"] -- sampled at the same checkpoints as tables, in addition to whatever the content source produces
 
 style:
   paragraph:
