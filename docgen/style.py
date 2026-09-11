@@ -180,6 +180,13 @@ class StyleSampler:
         self.log.append((name, value))
         return value
 
+    def note(self, name: str, value: Any) -> None:
+        """Record a bookkeeping fact in the same log summarize()/stats.py
+        read from -- for something the builder needs downstream analysis
+        to know (e.g. which block index a section break landed on), not a
+        sampled decision itself."""
+        self.log.append((name, value))
+
     def flip(self, probability: float) -> bool:
         return self.rng.random() < probability
 

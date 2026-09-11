@@ -111,6 +111,13 @@ class DocumentStats:
     page_size_usage: Counter = field(default_factory=Counter)
     table_style_usage: Counter = field(default_factory=Counter)  # "named" vs "manual", one per table
 
+    # page_orientation_usage above counts *sections*, not pages -- a
+    # landscape section spanning 5 pages and one spanning 1 page both
+    # count as "+1 landscape" there. This instead weights each section's
+    # contribution by its estimated page span (docgen/estimate.py), so it
+    # answers "how many pages are landscape", not "how many sections are".
+    page_orientation_pages_estimated: Counter = field(default_factory=Counter)
+
     # structural breaks -- n_sections starts at 1 (every document has at
     # least its initial section)
     n_sections: int = 1
@@ -183,6 +190,11 @@ def compute_document_stats(blocks: List[ContentBlock], sampler: StyleSampler) ->
     # StyleSampler call in build_docx) -- take the first occurrence rather
     # than treating them like the per-run Counters below.
     first_seen: Dict[str, Any] = {}
+    # In log order, one entry per section: needed to attribute estimated
+    # *pages* (not just a +1 per section) to each section's orientation --
+    # see the page_orientation_pages_estimated computation below.
+    section_starts: List[int] = [0]
+    orientations_in_order: List[str] = []
     for name, value in sampler.log:
         if name in ("body_font", "heading_font"):
             doc.font_usage[value] += 1
@@ -199,8 +211,11 @@ def compute_document_stats(blocks: List[ContentBlock], sampler: StyleSampler) ->
             doc.column_count_usage[value] += 1
         elif name == "page_orientation":
             doc.page_orientation_usage[value] += 1
+            orientations_in_order.append(value)
         elif name == "page_size":
             doc.page_size_usage[value] += 1
+        elif name == "section_start_block_index":
+            section_starts.append(value)
         elif name == "new_section_started":
             if value:
                 doc.n_sections += 1
@@ -213,6 +228,18 @@ def compute_document_stats(blocks: List[ContentBlock], sampler: StyleSampler) ->
     doc.has_header = bool(first_seen.get("has_header", False))
     doc.has_footer = bool(first_seen.get("has_footer", False))
     doc.has_page_border = bool(first_seen.get("has_page_border", False))
+
+    # section_starts and orientations_in_order are both exactly one entry
+    # per section, in the same (log) order -- pair them up, and attribute
+    # each section's slice of estimated pages (cumulative delta, so a
+    # table/image mid-slice is counted once) to its orientation.
+    if len(section_starts) == len(orientations_in_order):
+        cumulative_before = 0.0
+        for i, start in enumerate(section_starts):
+            end = section_starts[i + 1] if i + 1 < len(section_starts) else len(blocks)
+            cumulative_after = estimate_pages(blocks[:end])
+            doc.page_orientation_pages_estimated[orientations_in_order[i]] += max(0.0, cumulative_after - cumulative_before)
+            cumulative_before = cumulative_after
 
     # should_have_toc() can roll True but still add no TOC -- _add_toc
     # skips silently below 2 eligible headings (docgen/builder.py) -- so
@@ -248,6 +275,7 @@ class CorpusStats:
         self.toc_count = 0
         self.column_count_usage: Counter = Counter()
         self.page_orientation_usage: Counter = Counter()
+        self.page_orientation_pages_estimated: Counter = Counter()
         self.page_size_usage: Counter = Counter()
         self.table_style_usage: Counter = Counter()
         self.style_usage: Counter = Counter()
@@ -275,6 +303,7 @@ class CorpusStats:
         self.toc_count += int(doc.has_toc)
         self.column_count_usage.update(doc.column_count_usage)
         self.page_orientation_usage.update(doc.page_orientation_usage)
+        self.page_orientation_pages_estimated.update(doc.page_orientation_pages_estimated)
         self.page_size_usage.update(doc.page_size_usage)
         self.table_style_usage.update(doc.table_style_usage)
         self.style_usage.update(doc.style_usage)
@@ -328,7 +357,13 @@ class CorpusStats:
                 # contributes once per section here, unlike the
                 # documents_with_* counts above
                 "column_count": dict(sorted(self.column_count_usage.items())),
-                "page_orientation": dict(sorted(self.page_orientation_usage.items())),
+                "page_orientation_sections": dict(sorted(self.page_orientation_usage.items())),
+                # weighted by estimated pages per section, not a flat +1 --
+                # answers "how many pages are landscape/portrait", not
+                # "how many sections are"
+                "page_orientation_pages_estimated": {
+                    k: round(v, 2) for k, v in sorted(self.page_orientation_pages_estimated.items())
+                },
                 "page_size": dict(sorted(self.page_size_usage.items())),
                 "table_style": dict(sorted(self.table_style_usage.items())),
             },

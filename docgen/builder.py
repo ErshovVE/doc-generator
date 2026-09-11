@@ -310,13 +310,20 @@ def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObj
         _add_toc(doc, blocks, sampler)
 
     seen_first_heading1 = False
-    for block in blocks:
+    for block_index, block in enumerate(blocks):
         if block.type == "heading" and block.level == 1:
             if seen_first_heading1:
                 # Never on the very first level-1 heading -- that would
                 # just be a pointless leading blank page/section.
                 if sampler.should_start_new_section():
                     section = doc.add_section(WD_SECTION_START.NEW_PAGE)
+                    # Bookkeeping, not a sampled decision: records which
+                    # block index this section starts at, so
+                    # docgen/stats.py can attribute estimated *pages*
+                    # (not just a +1 per section) to this section's
+                    # orientation -- a landscape section spanning 5 pages
+                    # and one spanning 1 page shouldn't count the same.
+                    sampler.note("section_start_block_index", block_index)
                     _configure_section_page(section, sampler)
                     _configure_header_footer(doc, section, block.text or doc_title, sampler)
                 elif sampler.should_page_break_before_heading1():
