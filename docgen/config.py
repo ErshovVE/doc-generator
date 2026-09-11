@@ -72,6 +72,11 @@ class TableModuleConfig:
 class ImageModuleConfig:
     enabled: bool = True
     probability_per_page: float = 0.25
+    # extra image source, independent of content_source: folders scanned
+    # (recursively) for image files, sampled from at the same page
+    # checkpoints synthetic tables are inserted at. Empty by default --
+    # nothing changes unless you point this at real directories.
+    local_dirs: List[str] = field(default_factory=list)
 
 
 @dataclass

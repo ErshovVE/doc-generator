@@ -23,6 +23,7 @@ from .builder import build_docx
 from .config import AppConfig, load_config
 from .content import get_content_source
 from .content.base import ContentBlock
+from .content.local_images import list_local_images, pick_local_image
 from .content.synthetic_table import generate_synthetic_table
 from .estimate import estimate_pages
 from .stats import CorpusStats, DocumentStats, compute_document_stats
@@ -58,6 +59,8 @@ def assemble_document_blocks(config: AppConfig, seed: Optional[int]) -> List[Con
 
     orchestration_rng = random.Random(seed)
     target_pages = orchestration_rng.uniform(*gen.pages_range)
+
+    local_image_paths = list_local_images(images_cfg.local_dirs) if images_cfg.local_dirs else []
 
     blocks: List[ContentBlock] = []
     next_checkpoint = 1.0
@@ -101,6 +104,16 @@ def assemble_document_blocks(config: AppConfig, seed: Optional[int]) -> List[Con
                     blocks.append(
                         ContentBlock(type="table", table=table, language=table_locale.split("_")[0].lower())
                     )
+
+                if images_cfg.enabled and local_image_paths and orchestration_rng.random() < images_cfg.probability_per_page:
+                    image_content = pick_local_image(local_image_paths, orchestration_rng)
+                    if image_content is not None:
+                        image_locale = orchestration_rng.choice(gen.locales)
+                        blocks.append(
+                            ContentBlock(
+                                type="image", image=image_content, language=image_locale.split("_")[0].lower()
+                            )
+                        )
 
     return blocks
 
