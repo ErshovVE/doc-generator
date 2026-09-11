@@ -1,0 +1,65 @@
+# Default generation config -- values here match docgen/style.py's Python
+# defaults exactly, so this file documents current behavior. Edit any value
+# and rerun `python -m docgen.generate --config config.yaml`; keys you
+# remove fall back to the Python default for that field.
+
+generation:
+  n_documents: 10
+  pages_range: [1, 10]        # target page count per document, sampled per doc (heuristic estimate, see docgen/estimate.py)
+  content_source: wikipedia    # wikipedia | fake
+  locales: [ru_RU, en_US]      # `fake`: one locale picked per paragraph/table (mixed-language pages); `wikipedia`: one picked per fetched article
+  output_dir: out
+  seed: null                   # null = fully random each run; set an integer to reproduce a batch
+  paragraph_sentences_range: [3, 7]   # `fake`: passed to Faker directly; `wikipedia`: truncates/filters real paragraphs
+
+modules:
+  tables:
+    enabled: true
+    probability_per_page: 0.35   # chance a table is inserted at each estimated page boundary
+    rows_range: [3, 12]
+    cols_range: [2, 5]
+  images:
+    enabled: true
+    probability_per_page: 0.25   # chance a naturally-occurring image block is kept at each page boundary
+
+style:
+  paragraph:
+    font_choices: [Arial, "Times New Roman", Calibri, Cambria, Georgia, Verdana, Tahoma, "Courier New"]
+    body_font_size_pt_range: [9, 13]
+    heading_font_size_pt_range: [14, 24]
+    color_palette: [[0, 0, 0], [20, 20, 20], [35, 35, 55], [10, 40, 90], [60, 15, 15]]
+    bold_probability: 0.04
+    italic_probability: 0.04
+    underline_probability: 0.02
+    alignment_weights: { LEFT: 0.6, JUSTIFY: 0.25, CENTER: 0.15 }
+    first_line_indent_cm_range: [0.0, 1.25]
+    space_before_pt_range: [0.0, 10.0]
+    space_after_pt_range: [0.0, 10.0]
+    line_spacing_range: [1.0, 1.5]
+    border_probability: 0.03     # rare decorative box around a whole paragraph
+
+  table:
+    border_probability: 0.85
+    border_style_choices: [single, double, dashed, dotted, thick]
+    border_width_pt_range: [0.5, 2.0]
+    border_color_palette: [[0, 0, 0], [90, 90, 90], [30, 60, 120], [120, 40, 40]]
+    cell_shading_probability: 0.3
+    cell_shading_palette: [[255, 255, 255], [240, 240, 240], [222, 235, 245], [255, 246, 221], [232, 245, 226], [250, 231, 236]]
+    header_row_shading_probability: 0.6
+    header_row_bold: true
+    cell_padding_cm_range: [0.05, 0.2]
+    nested_table_probability: 0.05   # chance a non-header cell holds a tiny table instead of text
+
+  page:
+    landscape_probability: 0.25
+    page_size_weights: { A4: 0.7, Letter: 0.3 }
+    margin_cm_range: [1.5, 3.0]
+    header_probability: 0.3
+    footer_probability: 0.5          # footer holds a Word PAGE field, not literal text
+    page_border_probability: 0.08
+    column_count_weights: { 1: 0.8, 2: 0.15, 3: 0.05 }
+
+  image:
+    insertion_probability: 0.4
+    width_cm_range: [4.0, 14.0]
+    alignment_weights: { CENTER: 0.5, LEFT: 0.3, RIGHT: 0.2 }

@@ -1,0 +1,603 @@
+<title>Synthetic Document Ground Truth</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Serif:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+
+:root{
+  --paper:#eef1ee;
+  --paper-raised:#e4e8e3;
+  --grid-line: rgba(28,33,31,0.06);
+  --ink:#1c211f;
+  --ink-soft:#4b524e;
+  --ink-faint:#7b827d;
+  --rule: rgba(28,33,31,0.14);
+  --accent:#c23a63;
+  --accent-ink:#7c1f3f;
+  --accent-soft:#f2dbe4;
+  --ok:#2f7a52;
+  --ok-soft:#dcecdf;
+  --warn:#9a6b1f;
+  --warn-soft:#f2e6cf;
+  --danger:#b23b3b;
+  --danger-soft:#f4dcdc;
+  --mono-surface:#e4e7e2;
+  --mono-surface-border: rgba(28,33,31,0.12);
+  --shadow: 0 1px 2px rgba(28,33,31,0.06), 0 8px 24px -12px rgba(28,33,31,0.18);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --paper:#14171a;
+    --paper-raised:#1b1f22;
+    --grid-line: rgba(238,241,238,0.055);
+    --ink:#eef1ee;
+    --ink-soft:#b8bfba;
+    --ink-faint:#828a85;
+    --rule: rgba(238,241,238,0.14);
+    --accent:#ef6b93;
+    --accent-ink:#ffb3c8;
+    --accent-soft:#3a2029;
+    --ok:#4fae7c;
+    --ok-soft:#1c3327;
+    --warn:#d9a54b;
+    --warn-soft:#3a2f18;
+    --danger:#e07272;
+    --danger-soft:#3a2222;
+    --mono-surface:#1f2427;
+    --mono-surface-border: rgba(238,241,238,0.14);
+    --shadow: 0 1px 2px rgba(0,0,0,0.4), 0 8px 24px -12px rgba(0,0,0,0.6);
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#14171a;
+  --paper-raised:#1b1f22;
+  --grid-line: rgba(238,241,238,0.055);
+  --ink:#eef1ee;
+  --ink-soft:#b8bfba;
+  --ink-faint:#828a85;
+  --rule: rgba(238,241,238,0.14);
+  --accent:#ef6b93;
+  --accent-ink:#ffb3c8;
+  --accent-soft:#3a2029;
+  --ok:#4fae7c;
+  --ok-soft:#1c3327;
+  --warn:#d9a54b;
+  --warn-soft:#3a2f18;
+  --danger:#e07272;
+  --danger-soft:#3a2222;
+  --mono-surface:#1f2427;
+  --mono-surface-border: rgba(238,241,238,0.14);
+  --shadow: 0 1px 2px rgba(0,0,0,0.4), 0 8px 24px -12px rgba(0,0,0,0.6);
+}
+
+*{box-sizing:border-box;}
+body{
+  background:
+    linear-gradient(var(--grid-line) 1px, transparent 1px) 0 0/100% 28px,
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) 0 0/28px 100%,
+    var(--paper);
+  color:var(--ink);
+  font-family:"IBM Plex Sans", system-ui, sans-serif;
+  font-size:16px;
+  line-height:1.6;
+}
+h1,h2,h3,h4{
+  font-family:"IBM Plex Serif", Georgia, serif;
+  color:var(--ink);
+  text-wrap:balance;
+  line-height:1.2;
+  margin:0;
+}
+code, .mono, .cite, .pill, .kbd, table{
+  font-family:"IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+}
+a{ color:var(--accent-ink); text-decoration-color: var(--rule); text-underline-offset:2px; }
+a:hover{ text-decoration-color: currentColor; }
+a:focus-visible, button:focus-visible, .toc a:focus-visible{
+  outline:2px solid var(--accent); outline-offset:2px; border-radius:2px;
+}
+::selection{ background:var(--accent-soft); }
+
+.shell{
+  max-width:1180px;
+  margin:0 auto;
+  padding: 40px 24px 96px;
+  display:grid;
+  grid-template-columns: 232px minmax(0,1fr);
+  gap:56px;
+  align-items:start;
+}
+@media (max-width: 980px){
+  .shell{ grid-template-columns: 1fr; }
+}
+
+/* ---- masthead ---- */
+.masthead{
+  grid-column: 1 / -1;
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+  padding-bottom:28px;
+  border-bottom:1px solid var(--rule);
+  margin-bottom:8px;
+}
+.kicker{
+  font-family:"IBM Plex Mono", monospace;
+  font-size:12.5px;
+  letter-spacing:0.09em;
+  text-transform:uppercase;
+  color:var(--accent-ink);
+  display:flex;
+  align-items:center;
+  gap:10px;
+}
+.kicker::before{
+  content:"";
+  width:8px;height:8px;
+  background:var(--accent);
+  display:inline-block;
+  border-radius:1px;
+  transform:rotate(45deg);
+}
+h1.title{
+  font-size:clamp(1.9rem, 1.4rem + 2vw, 3rem);
+  font-weight:600;
+  max-width: 16ch;
+}
+.dek{
+  max-width:62ch;
+  color:var(--ink-soft);
+  font-size:1.05rem;
+}
+.meta-row{
+  display:flex;
+  flex-wrap:wrap;
+  gap:10px 22px;
+  font-size:13px;
+  color:var(--ink-faint);
+  margin-top:6px;
+}
+.meta-row b{ color:var(--ink-soft); font-weight:600; }
+
+/* ---- toc rail ---- */
+.toc{
+  position:sticky;
+  top:28px;
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+  padding-right:8px;
+  border-right:1px solid var(--rule);
+}
+@media (max-width:980px){
+  .toc{ position:static; border-right:none; border-bottom:1px solid var(--rule); padding-bottom:18px; margin-bottom:8px; flex-direction:row; flex-wrap:wrap; }
+}
+.toc-label{
+  font-size:11px; letter-spacing:0.08em; text-transform:uppercase;
+  color:var(--ink-faint); margin-bottom:8px; font-family:"IBM Plex Mono",monospace;
+}
+.toc a{
+  display:flex; align-items:baseline; gap:8px;
+  padding:6px 8px 6px 0;
+  font-size:13.5px;
+  color:var(--ink-soft);
+  text-decoration:none;
+  border-radius:4px;
+}
+.toc a:hover{ color:var(--ink); background:var(--paper-raised); }
+.toc a .n{
+  font-family:"IBM Plex Mono",monospace;
+  font-size:11px; color:var(--ink-faint);
+  min-width:1.4em;
+}
+.toc a .dot{
+  width:7px;height:7px;border-radius:50%;
+  flex:0 0 auto;
+}
+
+/* ---- content ---- */
+main{ min-width:0; }
+section{ margin-bottom:60px; scroll-margin-top:24px; }
+.section-head{
+  display:flex; align-items:baseline; gap:12px;
+  margin-bottom:6px;
+}
+.section-head .num{
+  font-family:"IBM Plex Mono",monospace;
+  font-size:14px; color:var(--ink-faint);
+}
+h2{ font-size:1.5rem; font-weight:600; }
+.section-sub{ color:var(--ink-faint); font-size:13.5px; margin:6px 0 22px; max-width:62ch; }
+h3{ font-size:1.12rem; font-weight:600; margin:28px 0 10px; }
+p{ margin:0 0 14px; max-width:70ch; }
+ul, ol{ margin:0 0 16px; padding-left:1.25em; max-width:70ch; }
+li{ margin-bottom:6px; }
+li::marker{ color:var(--ink-faint); }
+strong{ color:var(--ink); font-weight:600; }
+
+.callout{
+  background:var(--paper-raised);
+  border-left:3px solid var(--accent);
+  border-radius:6px;
+  padding:14px 18px;
+  margin:18px 0 22px;
+  max-width:70ch;
+  font-size:14.5px;
+  color:var(--ink-soft);
+}
+.callout b{ color:var(--ink); }
+
+/* ---- pills / badges ---- */
+.pill{
+  display:inline-flex; align-items:center; gap:5px;
+  font-size:11px; padding:2px 8px; border-radius:20px;
+  border:1px solid var(--mono-surface-border);
+  background:var(--mono-surface); color:var(--ink-soft);
+  white-space:nowrap; line-height:1.6;
+}
+.pill.ok{ background:var(--ok-soft); color:var(--ok); border-color:transparent; }
+.pill.warn{ background:var(--warn-soft); color:var(--warn); border-color:transparent; }
+.pill.danger{ background:var(--danger-soft); color:var(--danger); border-color:transparent; }
+.pill.accent{ background:var(--accent-soft); color:var(--accent-ink); border-color:transparent; }
+
+/* ---- tables ---- */
+.tbl-wrap{ overflow-x:auto; margin:16px 0 26px; border:1px solid var(--rule); border-radius:8px; }
+table{ border-collapse:collapse; width:100%; font-size:12.8px; min-width:640px; }
+th, td{ text-align:left; padding:9px 12px; border-bottom:1px solid var(--rule); vertical-align:top; }
+th{
+  font-family:"IBM Plex Sans", sans-serif;
+  font-weight:600; font-size:11.5px; letter-spacing:0.03em; text-transform:uppercase;
+  color:var(--ink-faint); background:var(--paper-raised);
+  position:sticky; top:0;
+}
+tr:last-child td{ border-bottom:none; }
+tbody tr:hover{ background:var(--paper-raised); }
+td .name{ font-family:"IBM Plex Sans",sans-serif; font-weight:600; color:var(--ink); font-size:13.5px; }
+td .sub{ color:var(--ink-faint); font-size:11.5px; }
+.num-cell{ font-variant-numeric:tabular-nums; }
+
+/* ---- pipeline diagram ---- */
+.pipeline{
+  display:flex; flex-wrap:wrap; gap:0;
+  align-items:stretch;
+  margin:20px 0 8px;
+}
+.stage{
+  background:var(--paper-raised);
+  border:1px solid var(--rule);
+  border-radius:10px;
+  padding:14px 16px;
+  min-width:168px;
+  flex:1 1 168px;
+  box-shadow: var(--shadow);
+}
+.stage .k{ font-family:"IBM Plex Mono",monospace; font-size:10.5px; color:var(--accent-ink); text-transform:uppercase; letter-spacing:0.06em; }
+.stage h4{ font-size:14px; margin:5px 0 6px; font-family:"IBM Plex Sans",sans-serif; font-weight:600; }
+.stage p{ font-size:12px; color:var(--ink-soft); margin:0; max-width:none; }
+.arrow{
+  display:flex; align-items:center; justify-content:center;
+  flex:0 0 28px; color:var(--ink-faint); font-size:18px;
+}
+@media (max-width:760px){
+  .pipeline{ flex-direction:column; }
+  .arrow{ transform:rotate(90deg); flex:0 0 20px; align-self:center; }
+}
+
+/* ---- legend ---- */
+.legend{ display:flex; flex-wrap:wrap; gap:10px 18px; margin:12px 0 24px; font-size:12.5px; color:var(--ink-soft);}
+.legend span{ display:inline-flex; align-items:center; gap:6px; }
+.legend i{ width:10px;height:10px;border-radius:2px; display:inline-block; }
+
+/* ---- source list ---- */
+.src-list{ list-style:none; padding:0; margin:0; display:grid; gap:10px; }
+.src-list li{
+  padding:10px 0; border-bottom:1px solid var(--rule);
+  font-size:13px; display:grid; grid-template-columns: 1fr; gap:2px;
+}
+.src-list a{ font-weight:600; }
+.src-list .who{ color:var(--ink-faint); font-size:12px; }
+
+footer{
+  border-top:1px solid var(--rule);
+  margin-top:40px; padding-top:22px;
+  font-size:12px; color:var(--ink-faint);
+  display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;
+}
+
+.gaps{
+  border:1px dashed var(--rule);
+  border-radius:8px;
+  padding:12px 16px;
+  font-size:12.5px;
+  color:var(--ink-faint);
+  margin:14px 0 22px;
+  max-width:70ch;
+}
+.gaps b{ color:var(--warn); }
+</style>
+
+<div class="shell">
+  <div class="masthead">
+    <span class="kicker">Deep Research &middot; python-docx → PDF → OCR/Layout/Table training data</span>
+    <h1 class="title">Синтетическая генерация документов для OCR, Table&nbsp;Extraction и Structure&nbsp;Extraction</h1>
+    <p class="dek">Обзор существующих подходов, репозиториев и датасетов к программной генерации размеченных пар «документ + ground truth» — от LaTeX-трюков DocBank до канонизации таблиц в PubTables-1M — с прицелом на генератор поверх <code>python-docx</code>.</p>
+    <div class="meta-row">
+      <span><b>Источников:</b> ~90, три параллельных агента (WebSearch/WebFetch)</span>
+      <span><b>Дата:</b> 11 сентября 2026</span>
+      <span><b>Уверенность:</b> высокая по датасетам/библиотекам, средняя по патентам и репозиториям 2025–2026 (несколько источников в embargo/gap)</span>
+    </div>
+  </div>
+
+  <nav class="toc" aria-label="Оглавление">
+    <div class="toc-label">Разделы</div>
+    <a href="#stack"><span class="n">00</span><span class="dot" style="background:var(--accent)"></span>Итоговая рекомендация</a>
+    <a href="#generators"><span class="n">01</span><span class="dot" style="background:#8a6fb0"></span>Генераторы + ground truth</a>
+    <a href="#datasets"><span class="n">02</span><span class="dot" style="background:#3d7cb0"></span>Датасеты OCR/layout</a>
+    <a href="#conversion"><span class="n">03</span><span class="dot" style="background:#2f7a52"></span>DOCX → PDF</a>
+    <a href="#extraction"><span class="n">04</span><span class="dot" style="background:#9a6b1f"></span>Извлечение bbox из PDF</a>
+    <a href="#tables"><span class="n">05</span><span class="dot" style="background:var(--accent)"></span>Синтетические таблицы</a>
+    <a href="#augmentation"><span class="n">06</span><span class="dot" style="background:#b23b3b"></span>Аугментация / шум</a>
+    <a href="#risks"><span class="n">07</span><span class="dot" style="background:var(--ink-faint)"></span>Лицензии и риски</a>
+    <a href="#sources"><span class="n">08</span><span class="dot" style="background:var(--ink-faint)"></span>Источники</a>
+  </nav>
+
+  <main>
+
+    <section id="stack">
+      <div class="section-head"><span class="num">00</span><h2>Итоговая рекомендация: стек для генератора на python-docx</h2></div>
+      <p class="section-sub">Ключевой факт, определяющий всю архитектуру: <b>у DOCX/OOXML нет движка вёрстки</b> — это дерево текстовых элементов без координат страницы. Мейнтейнер docling формулирует это прямо: «.docx files do not track page information internally; they are simply a tree of text elements. Page information results from rendering .docx files through a viewer» (<a href="https://github.com/docling-project/docling/discussions/997" target="_blank" rel="noopener">docling #997</a>). Значит ground truth в принципе нельзя получить из самого python-docx — его нужно либо генерировать «сбоку» (метаданные), либо восстанавливать после рендеринга в PDF.</p>
+
+      <div class="callout"><b>Проверенный паттерн из практики (DocBank → DoGe):</b> генерируется версия документа, где каждый смысловой юнит (слово/ячейка/блок) закрашен уникальным RGB-цветом; после конвертации в PDF/PNG цвет детектируется через OpenCV и сопоставляется обратно с содержимым через hash-map «цвет → текст». Это единственный широко воспроизведённый способ получить точные bbox из docx-пайплайна без хрупкого текстового re-extraction.</div>
+
+      <h3>Рекомендуемый пайплайн</h3>
+      <div class="pipeline">
+        <div class="stage"><span class="k">01 · Spec</span><h4>Layout-спецификация</h4><p>Генерируется до docx: тип каждого блока, структура таблицы (строки/колонки/merges), текст. Это и есть источник истины для структуры/классов.</p></div>
+        <div class="arrow">→</div>
+        <div class="stage"><span class="k">02 · Render ×2</span><h4>python-docx, двойной прогон</h4><p>Документ A — реальные стили. Документ B — идентичная вёрстка, но каждый run/ячейка залиты уникальным цветом (маркер).</p></div>
+        <div class="arrow">→</div>
+        <div class="stage"><span class="k">03 · Convert</span><h4>LibreOffice / unoserver</h4><p>Оба docx → PDF одним и тем же движком и шрифтами (пропиновать шрифты!), чтобы пагинация совпала бит-в-бит.</p></div>
+        <div class="arrow">→</div>
+        <div class="stage"><span class="k">04 · Rasterize</span><h4>PyMuPDF get_pixmap</h4><p>PDF → PNG на целевом DPI; матрица масштабирования используется и для перевода bbox из points в пиксели.</p></div>
+        <div class="arrow">→</div>
+        <div class="stage"><span class="k">05 · Recover GT</span><h4>OpenCV + PyMuPDF words()</h4><p>Цветовые блобы на B дают bbox; текстовый слой A даёт текст — перекрёстная проверка снимает двусмысленность.</p></div>
+        <div class="arrow">→</div>
+        <div class="stage"><span class="k">06 · Degrade</span><h4>Augraphy → Albumentations</h4><p>Ink/paper/post-деградация с сохранением bbox, затем геометрический/цветовой джиттер под скан/фото.</p></div>
+      </div>
+
+      <h3>Схема ground truth — на чём остановиться</h3>
+      <ul>
+        <li><b>Layout-классы (заголовок/параграф/список/таблица/рисунок):</b> COCO-JSON, категории и формат — как в PubLayNet/DocLayNet, чтобы датасет был совместим с готовыми train/eval скриптами (Detectron2, DocLayout-YOLO).</li>
+        <li><b>Структура таблиц:</b> HTML-тег-строка с <code>colspan</code>/<code>rowspan</code> + per-cell bbox — формат PubTabNet/SynthTabNet. Плюс понятие <b>grid cell</b> из PubTables-1M (bbox для каждой ячейки логической сетки, включая пустые) — это устраняет oversegmentation «по построению», а не постфактум.</li>
+        <li><b>Текст/OCR:</b> word-level bbox + текст, в духе ALTO/PAGE-XML или простого JSON-sidecar рядом с изображением — не пытаться закодировать это в сам PDF.</li>
+      </ul>
+
+      <h3>Почему не проще — «просто эмитить PDF напрямую»</h3>
+      <p>Это тоже валидный и даже более чистый путь: ReportLab (canvas с известными координатами до draw-call) или WeasyPrint (форкнутый для дампа box-model, как в <a href="https://github.com/realm-tech/docgen" target="_blank" rel="noopener">realm-tech/docgen</a>) дают bbox <i>без</i> конвертации и без цветового трюка. Выбирайте этот путь, если стилистическая точность «выглядит как открытый в Word файл» не критична; выбирайте python-docx + двойной рендер, если нужны документы, которые реально проходили путь DOCX (например, для обучения моделей на «офисных» артефактах со специфичными для Word особенностями вёрстки).</p>
+    </section>
+
+    <section id="generators">
+      <div class="section-head"><span class="num">01</span><h2>Генераторы документов с ground truth</h2></div>
+      <p class="section-sub">Три поколения одной и той же идеи «перекрасить исходник, скомпилировать дважды, сопоставить по цвету» — от LaTeX (2020) до python-docx (2025).</p>
+
+      <h3>python-docx / DOCX-генераторы</h3>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Проект</th><th>Метод</th><th>Активность</th><th>Лицензия</th></tr></thead>
+        <tbody>
+          <tr><td><div class="name"><a href="https://github.com/Travvy88/DocumentGenerator_DoGe" target="_blank" rel="noopener">DocumentGenerator_DoGe</a></div><div class="sub">34★, 2025</div></td><td>Википедия → python-docx → уникальный RGB на слово → Unoserver → PDF → PNG → OpenCV детект цвета → JSON bbox. Augraphy для деградации.</td><td><span class="pill ok">активный</span></td><td><span class="pill warn">не указана</span></td></tr>
+          <tr><td><div class="name"><a href="https://github.com/AI4Bharat/DocSim" target="_blank" rel="noopener">DocSim</a></div><div class="sub">AI4Bharat, 14★</div></td><td>JSON-шаблоны раскладки + Streamlit-демо, ground truth из шаблона.</td><td><span class="pill danger">дормант с 2021</span></td><td><span class="pill">GPL-3.0</span></td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>LaTeX-генераторы (родоначальники трюка)</h3>
+      <ul>
+        <li><b><a href="https://github.com/doc-analysis/DocBank" target="_blank" rel="noopener">DocBank</a></b> (Li, Xu, Cui, Huang, Wei, Li, Zhou — Beihang/MSRA, COLING 2020, <a href="https://arxiv.org/abs/2006.01038" target="_blank" rel="noopener">arXiv:2006.01038</a>): команда <code>\color{}</code> красит каждый семантический юнит уникальным цветом, компилируются обычная и «цветная» версии, PDFPlumber снимает токены+bbox, цвет первого символа → метка класса. 500K страниц, Apache-2.0.</li>
+        <li><b><a href="https://github.com/doc-analysis/TableBank" target="_blank" rel="noopener">TableBank</a></b> (те же авторы, LREC 2020): для Word — правка border-цвета в <code>document.xml</code> + pixel-diff; для LaTeX — <code>\fcolorbox</code> вокруг <code>tabular</code>. 417K таблиц.</li>
+      </ul>
+
+      <h3>HTML/CSS → PDF генераторы</h3>
+      <ul>
+        <li><b><a href="https://github.com/microsoft/genalog" target="_blank" rel="noopener">Genalog</a></b> (Microsoft, MIT, <span class="pill warn">maintenance mode</span>): Jinja2 HTML+CSS → WeasyPrint → синтетическая деградация; ground truth — модуль выравнивания OCR-вывода с исходным текстом, а не прямые bbox.</li>
+        <li><b><a href="https://github.com/realm-tech/docgen" target="_blank" rel="noopener">docgen</a></b> (realm-tech): форк WeasyPrint, дампящий box-model вёрстки прямо во время рендера — bbox достаются «бесплатно», без пост-обработки.</li>
+        <li><b><a href="https://github.com/biswassanket/synth_doc_generation" target="_blank" rel="noopener">DocSynth</a></b> (Biswas et al., ICDAR 2021, <a href="https://arxiv.org/abs/2107.02638" target="_blank" rel="noopener">arXiv:2107.02638</a>): GAN синтезирует изображение под заданный layout из PubLayNet — ground truth наследуется от условия, а не документа.</li>
+      </ul>
+
+      <h3>Не-рендерные / вероятностные подходы</h3>
+      <p><b>«Synthetic Document Generator for Annotation-free Layout Recognition»</b> (Raman, Shah, Veloso — JPMorgan AI Research, <a href="https://arxiv.org/abs/2111.06016" target="_blank" rel="noopener">arXiv:2111.06016</a>, Pattern Recognition 2022): каждый визуальный компонент — случайная величина в байесовской сети со стохастическими шаблонами; ground truth задаётся <i>по построению</i>, никогда не восстанавливается. Публичный код не найден.</p>
+
+      <div class="gaps"><b>Gap.</b> Не найдено ни одной активно поддерживаемой библиотеки, которая получает bbox <i>непосредственно</i> из python-docx без пост-рендер трюка — потому что это архитектурно невозможно (см. раздел 00). SynFinTabs и генератор JPMorgan заявлены, но код на момент исследования недоступен/embargoed.</div>
+    </section>
+
+    <section id="datasets">
+      <div class="section-head"><span class="num">02</span><h2>Существующие датасеты: как размечены</h2></div>
+      <p class="section-sub">Разброс методов: real-document-derived weak supervision (DocBank/PubLayNet/TableBank/PubTables-1M) vs. человеческая разметка (FUNSD/XFUND/DocLayNet) vs. полностью синтетические (SynthDoG, SynthTabNet, DocILE).</p>
+
+      <div class="legend">
+        <span><i style="background:var(--ok)"></i>weak supervision из исходника (LaTeX/XML/Word)</span>
+        <span><i style="background:var(--warn)"></i>человеческая разметка</span>
+        <span><i style="background:var(--accent)"></i>полностью синтетический</span>
+      </div>
+
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Датасет</th><th>Авторы / год</th><th>Метод</th><th>Масштаб</th><th>Формат GT</th></tr></thead>
+        <tbody>
+          <tr><td><div class="name">DocBank</div></td><td class="num-cell">Li et al., 2020</td><td><span class="pill ok">●</span> LaTeX color-инъекция</td><td class="num-cell">500K стр.</td><td>токен+bbox+класс (12 кат.)</td></tr>
+          <tr><td><div class="name">PubLayNet</div></td><td class="num-cell">Zhong et al., IBM, ICDAR 2019</td><td><span class="pill ok">●</span> fuzzy-match PDF↔PMC XML (Levenshtein)</td><td class="num-cell">360K стр. / 3.3M объектов</td><td>COCO JSON (bbox+полигон)</td></tr>
+          <tr><td><div class="name">TableBank</div></td><td class="num-cell">Li et al., 2020</td><td><span class="pill ok">●</span> border-цвет + pixel-diff (Word/LaTeX)</td><td class="num-cell">417K таблиц</td><td>bbox + HTML-структура</td></tr>
+          <tr><td><div class="name">PubTabNet</div></td><td class="num-cell">Zhong, IBM, ECCV 2020</td><td><span class="pill ok">●</span> PDF↔HTML matching</td><td class="num-cell">~568K таблиц</td><td>HTML-теги + per-cell content</td></tr>
+          <tr><td><div class="name">PubTables-1M</div></td><td class="num-cell">Smock, Pesala, Abraham — MS, CVPR 2022</td><td><span class="pill ok">●</span> Needleman–Wunsch alignment + канонизация</td><td class="num-cell">948K таблиц</td><td>bbox для table/row/col/grid-cell (DETR-classes)</td></tr>
+          <tr><td><div class="name">FinTabNet</div></td><td class="num-cell">IBM/GTE, WACV 2021</td><td><span class="pill ok">●</span> та же схема, финансовые отчёты S&amp;P500</td><td class="num-cell">110K+ таблиц</td><td>HTML + bbox (98.87% oversegmented до канонизации)</td></tr>
+          <tr><td><div class="name">FUNSD</div></td><td class="num-cell">Jaume et al., 2019</td><td><span class="pill warn">●</span> ручная разметка сканов</td><td class="num-cell">199 форм / 9707 сущностей</td><td>JSON: box+label+linking</td></tr>
+          <tr><td><div class="name">XFUND</div></td><td class="num-cell">Xu et al., MS, ACL 2022</td><td><span class="pill warn">●</span> ручная, 7 языков</td><td class="num-cell">1393 формы</td><td>та же схема, что FUNSD</td></tr>
+          <tr><td><div class="name">DocLayNet</div></td><td class="num-cell">IBM, KDD 2022</td><td><span class="pill warn">●</span> ручная, 6 доменов документов</td><td class="num-cell">80,863 стр.</td><td>COCO JSON, 11 классов</td></tr>
+          <tr><td><div class="name">SynthTabNet</div></td><td class="num-cell">IBM / TableFormer, CVPR 2022</td><td><span class="pill accent">●</span> параметрический генератор (4 стиля)</td><td class="num-cell">600K таблиц</td><td>JSONL: html+cells[bbox,span,class]</td></tr>
+          <tr><td><div class="name">SynthDoG</div></td><td class="num-cell">NAVER Clova / Donut, ECCV 2022</td><td><span class="pill accent">●</span> synthtiger композиция текста на фоне</td><td class="num-cell">—</td><td><code>gt_parse</code> (текст/структура, без явных bbox)</td></tr>
+          <tr><td><div class="name">DocILE</div></td><td class="num-cell">Rossum.ai, ICDAR 2023</td><td><span class="pill accent">●</span> 100K синтетических + 6.7K реальных</td><td class="num-cell">106K+ докум.</td><td>55-класс KILE + line items</td></tr>
+          <tr><td><div class="name">SynFinTabs</div></td><td class="num-cell">QUB, 2024</td><td><span class="pill accent">●</span> генератор с word-position «из коробки»</td><td class="num-cell">100K таблиц</td><td>HTML+JSON+CSV</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>Ключевая деталь PubLayNet: контроль качества</h3>
+      <p>Страницы с annotated-area/total-area ниже 99% (90% для титульных) отбрасываются целиком — жёсткий фильтр шума weak supervision. Полезный паттерн даже для синтетики: валидировать собственный пайплайн генерации теми же метриками.</p>
+
+      <h3>Recent (2024–2026)</h3>
+      <ul>
+        <li><b>DocLayout-YOLO / DocSynth-300K</b> (opendatalab, <a href="https://arxiv.org/abs/2410.12628" target="_blank" rel="noopener">arXiv:2410.12628</a>) — синтез как 2D bin-packing («Mesh-candidate BestFit») реальных элементов в растущую разметку.</li>
+        <li><b>SynthDoc</b> (<a href="https://arxiv.org/abs/2408.14764" target="_blank" rel="noopener">arXiv:2408.14764</a>, 2024) — билингвальный EN/ZH генератор текст+изображение+таблица+график.</li>
+        <li><b>DocDjinn</b> (DocEng 2025, <a href="https://arxiv.org/abs/2602.21824" target="_blank" rel="noopener">arXiv:2602.21824</a>) — VLM + diffusion рукописного текста; 100 реальных + синтетика достигает 87% от performance на полной реальной выборке.</li>
+      </ul>
+
+      <div class="gaps"><b>Gap.</b> «Synthetic document generation... using open-weight LLMs» (DocEng 2025) и точные скрипты генерации данных в репозитории Table Transformer не удалось получить в полном виде — только косвенные упоминания.</div>
+    </section>
+
+    <section id="conversion">
+      <div class="section-head"><span class="num">03</span><h2>DOCX → PDF: конвертация и что при этом происходит с ground truth</h2></div>
+      <p class="section-sub">Ничего не «теряется» при конвертации — терять было нечего: DOCX не хранит координат. PDF — первая точка пайплайна, где «страница» и «позиция» вообще становятся понятиями.</p>
+
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Инструмент</th><th>Тип</th><th>Плюсы</th><th>Минусы / риски</th></tr></thead>
+        <tbody>
+          <tr><td><div class="name">LibreOffice headless</div><div class="sub"><code>soffice --headless --convert-to pdf</code></div></td><td>бесплатно, свой движок</td><td>основной пайплайн индустрии, скриптуется</td><td>тихая замена шрифтов, поломка таблиц в ~10% реальных кейсов, exit-code 0 при битом PDF, блокировка профиля при параллельных запусках</td></tr>
+          <tr><td><div class="name">docx2pdf</div><div class="sub">AlJohri, PyPI 0.1.8</div></td><td>COM (Win) / JXA (Mac) поверх MS Word</td><td>максимальная точность — реальный Word</td><td>нужна лицензия Word, только Win/Mac, не параллелится</td></tr>
+          <tr><td><div class="name">Aspose.Words/Cells</div></td><td>коммерческий SDK</td><td>свой layout-движок, on-prem, без Word</td><td>платно; «pixel-perfect» в маркетинге, на деле бывают отличия от Word в spacing/line-breaks</td></tr>
+          <tr><td><div class="name">unoconv</div></td><td>CLI-обёртка над UNO/LibreOffice</td><td>простой</td><td><span class="pill danger">архивирован</span> (2023) — заменён на unoserver</td></tr>
+          <tr><td><div class="name">unoserver</div></td><td>persistent LibreOffice listener</td><td>без старта процесса на каждый вызов, лучше для параллели</td><td>требует держать сервис; используется в DoGe</td></tr>
+          <tr><td><div class="name">Gotenberg</div></td><td>Docker HTTP-API (Chromium+LibreOffice)</td><td>stateless, масштабируется контейнерами, обходит проблему блокировки профиля</td><td>нужен Docker-хост</td></tr>
+          <tr><td><div class="name">CloudConvert / Nutrient</div></td><td>облачный API</td><td>не надо держать инфраструктуру; Nutrient Data Extraction сразу отдаёт bbox+confidence</td><td>стоимость, отправка данных наружу</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>Как реально восстанавливают ground truth после конвертации</h3>
+      <ol>
+        <li><b>Цветовой маркер (DocBank/DoGe).</b> См. раздел 01 — переживает конвертацию, потому что сигналом идентичности служит сам цвет, а не метаданные, которые конвертер и так не сохранил бы.</li>
+        <li><b>Параллельные метаданные, никогда не полагаться на сам файл.</b> Патенты Adobe (US11238312B2) и Oracle (US20240005640A1) архитектурно строят это так: JSON/CSV-манифест пишется в момент генерации, PDF — чисто визуальный таргет. Тот же принцип неявно у DocILE и Genalog.</li>
+        <li><b>Генерировать сразу PDF, минуя DOCX</b> (ReportLab/WeasyPrint) — см. раздел 00.</li>
+        <li><b>Невидимые маркеры/bookmarks OOXML.</b> Технически bookmarks переживают конвертацию как named destinations, но <span class="pill warn">не найдено ни одной реализации</span>, использующей это для позиционирования элементов — гипотеза, не проверенная практика.</li>
+      </ol>
+
+      <div class="callout">Цитата мейнтейнера docling (<a href="https://github.com/docling-project/docling/discussions/997" target="_blank" rel="noopener">GitHub #997</a>): «.docx files do not track [page/bbox] information internally; they are simply a tree of text elements. Page information results from rendering .docx files through a viewer.» — самая точная формулировка проблемы, найденная за всё исследование.</div>
+    </section>
+
+    <section id="extraction">
+      <div class="section-head"><span class="num">04</span><h2>Извлечение текста и bbox из PDF</h2></div>
+      <p class="section-sub">Инструмент решает, получите ли вы точные пиксельные координаты или reconstructed-геометрию с эвристиками.</p>
+
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Библиотека</th><th>Гранулярность</th><th>Скорость</th><th>Лицензия</th><th>Заметки</th></tr></thead>
+        <tbody>
+          <tr><td><div class="name">PyMuPDF (fitz)</div></td><td><code>get_text("words"/"dict"/"rawdict")</code> — слово/строка/блок/символ</td><td class="num-cell">180–1250 стр/сек</td><td><span class="pill danger">AGPL / коммерч.</span></td><td>get_pixmap() для растра в той же системе координат; формула DPI: <code>pixel = pdf_pt × dpi/72</code></td></tr>
+          <tr><td><div class="name">pdfplumber</div></td><td>char/word/line/table, точные bbox</td><td class="num-cell">18–110 стр/сек</td><td><span class="pill ok">MIT</span></td><td>лучше для таблиц по точности, но известные баги слияния слов/колонок (issues #627, #177, #116, #317, #912)</td></tr>
+          <tr><td><div class="name">pdfminer.six</div></td><td>LTChar→LTTextLine→LTTextBox, настраивается через LAParams</td><td class="num-cell">медленнее PyMuPDF</td><td><span class="pill ok">MIT</span></td><td>движок под pdfplumber; баг с bbox при повороте текста (issue #454)</td></tr>
+          <tr><td><div class="name">pdf2image</div></td><td>только растеризация (poppler)</td><td class="num-cell">—</td><td><span class="pill ok">MIT</span></td><td>всегда в паре с текстовым экстрактором</td></tr>
+          <tr><td><div class="name">pikepdf / pypdf</div></td><td>низкоуровневые правки, XMP-метаданные</td><td class="num-cell">—</td><td><span class="pill ok">MPL-2.0 / BSD</span></td><td>канал для встраивания собственного GT-JSON в XMP-метаданные PDF</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>Координаты: точки vs пиксели</h3>
+      <p>PDF user space — origin внизу-слева, единица — point (1/72 дюйма). Растровое изображение — origin вверху-слева, пиксели. PyMuPDF сам нормализует текст и pixmap к top-left, что удобно; pdfminer.six/pdfplumber работают в «сыром» PDF-пространстве. Формула: <code>points_to_pixels = points × (dpi/72)</code>, для флипа по Y: <code>pixel_y = (page_height_pt − pdf_y) × (dpi/72)</code>.</p>
+
+      <h3>Лучшая практика — не re-extract, а authoring-time ground truth</h3>
+      <p>Tagged PDF (<code>StructTreeRoot</code>, marked-content <code>BDC</code>/<code>EMC</code>) и ALTO/PAGE-XML — стандартные способы <i>объявить</i> структуру, а не восстанавливать её эвристиками. Это прямой аналог того, что должен делать генератор: писать sidecar-разметку рядом с изображением, а не полагаться на постфактум-парсинг.</p>
+    </section>
+
+    <section id="tables">
+      <div class="section-head"><span class="num">05</span><h2>Синтетическая генерация таблиц</h2></div>
+      <p class="section-sub">Главная проблема реальных table-датасетов — oversegmentation спанящих ячеек; синтетика может обойти её по построению.</p>
+
+      <h3>PubTables-1M: канонизация как чек-лист для генератора</h3>
+      <ul>
+        <li>Табличная модель Ванга — заголовки формируют дерево (верно для ~97% таблиц); синтетический генератор должен строить spec именно так.</li>
+        <li><b>Grid cell</b> = bbox на пересечении полосы строки и полосы колонки, определён для <i>каждой</i> ячейки, включая пустые.</li>
+        <li>Их канонизация исправила oversegmentation в 34.7% всех таблиц и 65.8% сложных (спанящих) — цифра, показывающая масштаб проблемы, которую синтетика просто не создаёт, если строить merge через <code>cell.merge()</code> сразу из spec, а не выводить из разметки.</li>
+      </ul>
+
+      <h3>Форматы структуры</h3>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Формат</th><th>Откуда</th><th>Что кодирует</th></tr></thead>
+        <tbody>
+          <tr><td><div class="name">HTML-теги + content</div></td><td>PubTabNet, TableBank-structure</td><td><code>&lt;thead&gt;&lt;tr&gt;&lt;td colspan rowspan&gt;</code> + токенизированный текст ячейки</td></tr>
+          <tr><td><div class="name">DETR-классы объектов</div></td><td>PubTables-1M / Table Transformer</td><td>table / column / row / column-header / projected-row-header / spanning-cell как dilated bboxes</td></tr>
+          <tr><td><div class="name">JSONL cells[]</div></td><td>SynthTabNet</td><td>per-cell: id, is_header, spantype, rowspan, colspan, bbox, class(empty/non-empty)</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>Готовые синтетические генераторы таблиц</h3>
+      <ul>
+        <li><b><a href="https://github.com/IBM/SynthTabNet" target="_blank" rel="noopener">SynthTabNet</a></b> (IBM/TableFormer, CVPR 2022) — параметры: число строк/колонок, тип спана, доля площади под спанами; 4 стиля (FinTabNet/PubTabNet/Marketing/Sparse) по 150K.</li>
+        <li><b><a href="https://github.com/WenmuZhou/TableGeneration" target="_blank" rel="noopener">TableGeneration</a></b> — 4 HTML-шаблона → Selenium screenshot → PP-Structure формат разметки. Хороший референс для HTML/CSS-подхода.</li>
+        <li><b><a href="https://arxiv.org/abs/2412.04262" target="_blank" rel="noopener">SynFinTabs</a></b> (QUB, 2024) — 100K финансовых таблиц с word-position «из коробки» именно потому, что авторы не доверяют OCR-восстановленным позициям.</li>
+        <li><b><a href="https://arxiv.org/abs/2404.11100" target="_blank" rel="noopener">Synthesizing Realistic Data for Table Recognition</a></b> (ICDAR 2024) — не рандомизирует структуру с нуля, а сэмплирует «скелеты» из реальных сложных таблиц и варьирует контент — компромисс между случайностью и доменной похожестью.</li>
+      </ul>
+
+      <h3>Для python-docx конкретно</h3>
+      <p>Строить table-spec (rows×cols, прямоугольники спанов, заголовочные строки) как источник истины → реализовывать через <code>table.cell(r1,c1).merge(table.cell(r2,c2))</code> → bbox снимать либо из PDF-текстового слоя (как DocBank), либо цветовой заливкой каждой ячейки уникальным фоном (расширение трюка DoGe на уровень ячейки, устойчиво к переносу строк внутри ячейки).</p>
+    </section>
+
+    <section id="augmentation">
+      <div class="section-head"><span class="num">06</span><h2>Аугментация и зашумление под реальные сканы</h2></div>
+      <p class="section-sub">Цепочка: чистый рендер → Augraphy (специфично для бумаги) → генерическая геометрия/шум → (опционально) 3D-деформация страницы.</p>
+
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Инструмент</th><th>Активность</th><th>Что даёт</th></tr></thead>
+        <tbody>
+          <tr><td><div class="name"><a href="https://github.com/sparkfish/augraphy" target="_blank" rel="noopener">Augraphy</a></div></td><td><span class="pill ok">активный</span></td><td>3-фазный пайплайн ink/paper/post: InkBleed, BleedThrough, DirtyRollers, Folding, BadPhotoCopy, Faxify и др.; умеет прокидывать bbox через геометрические искажения</td></tr>
+          <tr><td><div class="name"><a href="https://github.com/NVlabs/ocrodeg" target="_blank" rel="noopener">OCRodeg</a></div></td><td><span class="pill danger">архивный с 2020</span></td><td>лёгкая деградация (Т. Бройель): elastic-warp, binary-blur, print-texture — как reference-реализация математики</td></tr>
+          <tr><td><div class="name">doc3D / DewarpNet</div></td><td><span class="pill warn">полу-активный</span></td><td>3D warp-flow maps для скручивания страницы; готового pip-пакета «в обратную сторону» (для генерации, не unwarp) нет</td></tr>
+          <tr><td><div class="name">imgaug</div></td><td><span class="pill danger">мёртв с 2020</span></td><td>общая аугментация, стабильный API, без патчей безопасности</td></tr>
+          <tr><td><div class="name">Albumentations</div></td><td><span class="pill danger">архивирован 2025-07</span></td><td>заменён на AlbumentationsX</td></tr>
+          <tr><td><div class="name">AlbumentationsX</div></td><td><span class="pill ok">активный</span></td><td>API-совместимый наследник; <span class="pill danger">AGPL/коммерч.</span> лицензия</td></tr>
+          <tr><td><div class="name"><a href="https://github.com/s1mb1o/scan-simulator" target="_blank" rel="noopener">scan-simulator</a></div></td><td><span class="pill warn">новый, 2★</span></td><td>23–25 физически-мотивированных трансформаций скана/фото, CLI+API — многообещающе, но не проверено практикой</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>TrOCR как ориентир масштаба</h3>
+      <p>Пайплайн предобучения TrOCR (Microsoft) использовал 684M синтетических печатных строк из 2M публичных PDF плюс 17.9M рукописных + 3.3M печатных строк, с аугментацией: поворот ±10°, блюр, ресайз, эрозия, подчёркивание — ориентир того, какой объём и какие трансформации нужны для устойчивости OCR-модели.</p>
+    </section>
+
+    <section id="risks">
+      <div class="section-head"><span class="num">07</span><h2>Лицензии и открытые риски</h2></div>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Компонент</th><th>Лицензия</th><th>Когда это проблема</th></tr></thead>
+        <tbody>
+          <tr><td>PyMuPDF / PyMuPDF4LLM</td><td><span class="pill danger">AGPL-3.0 / коммерческая</span></td><td>Закрытый пайплайн/SaaS-продукт на его основе триггерит раскрытие исходников без коммерческой лицензии Artifex</td></tr>
+          <tr><td>AlbumentationsX</td><td><span class="pill danger">AGPL-3.0 / коммерческая</span></td><td>То же самое, если аугментация — часть распространяемого инструмента</td></tr>
+          <tr><td>pdfplumber / pdfminer.six / pypdf / pikepdf</td><td><span class="pill ok">MIT / BSD / MPL-2.0</span></td><td>Безопасный путь, если лицензионная чистота важнее скорости PyMuPDF</td></tr>
+          <tr><td>imgaug</td><td><span class="pill ok">MIT, но мёртв</span></td><td>Нет угрозы лицензии, но нет и поддержки — риск для долгоживущего проекта</td></tr>
+        </tbody>
+      </table></div>
+      <p>Если генератор — внутренний исследовательский инструмент, AGPL-компоненты обычно не проблема. Если планируется продавать/раздавать пайплайн или сервис на его основе — закладывать pdfplumber+pdfminer.six+imgaug(freeze) как «безопасную» альтернативную ветку с потерей скорости.</p>
+
+      <div class="gaps"><b>Не подтверждено / требует проверки перед использованием как факта:</b>
+        <ul style="margin-top:8px">
+          <li>Точная методология «внедрения реальных LaTeX-таблиц в синтетические PDF» (arXiv:2603.18652) и существование «LaTeX2Layout» — только по вторичным сниппетам поиска.</li>
+          <li>Наличие bbox-уровня ground truth в SynthDoG (публичная документация говорит только про <code>gt_parse</code>).</li>
+          <li>Точный текст лицензии AlbumentationsX — не сверен напрямую с файлом LICENSE.</li>
+          <li>Код SynFinTabs и генератора JPMorgan — на момент исследования недоступны/embargoed.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="sources">
+      <div class="section-head"><span class="num">08</span><h2>Ключевые источники</h2></div>
+      <ul class="src-list">
+        <li><a href="https://arxiv.org/abs/2006.01038" target="_blank" rel="noopener">DocBank — Li et al., COLING 2020</a><span class="who">arXiv:2006.01038 · github.com/doc-analysis/DocBank</span></li>
+        <li><a href="https://arxiv.org/abs/1908.07836" target="_blank" rel="noopener">PubLayNet — Zhong, Tang, Jimeno Yepes, ICDAR 2019 (Best Paper)</a><span class="who">arXiv:1908.07836 · github.com/ibm-aur-nlp/PubLayNet</span></li>
+        <li><a href="https://aclanthology.org/2020.lrec-1.236/" target="_blank" rel="noopener">TableBank — Li et al., LREC 2020</a><span class="who">arXiv:1903.01949</span></li>
+        <li><a href="https://arxiv.org/abs/2110.00061" target="_blank" rel="noopener">PubTables-1M — Smock, Pesala, Abraham, CVPR 2022</a><span class="who">github.com/microsoft/table-transformer</span></li>
+        <li><a href="https://arxiv.org/abs/1911.10683" target="_blank" rel="noopener">PubTabNet — Zhong, ECCV 2020</a><span class="who">github.com/ibm-aur-nlp/PubTabNet</span></li>
+        <li><a href="https://arxiv.org/abs/1905.13538" target="_blank" rel="noopener">FUNSD — Jaume, Ekenel, Thiran, 2019</a></li>
+        <li><a href="https://aclanthology.org/2022.findings-acl.253/" target="_blank" rel="noopener">XFUND — Xu et al., ACL Findings 2022</a></li>
+        <li><a href="https://arxiv.org/abs/2206.01062" target="_blank" rel="noopener">DocLayNet — IBM Research, KDD 2022</a></li>
+        <li><a href="https://arxiv.org/abs/2203.01017" target="_blank" rel="noopener">SynthTabNet / TableFormer — Nassar et al., CVPR 2022</a></li>
+        <li><a href="https://github.com/Travvy88/DocumentGenerator_DoGe" target="_blank" rel="noopener">DocumentGenerator_DoGe</a><span class="who">python-docx color-marker pipeline, 2025</span></li>
+        <li><a href="https://github.com/docling-project/docling/discussions/997" target="_blank" rel="noopener">docling discussion #997</a><span class="who">почему DOCX не хранит координаты</span></li>
+        <li><a href="https://github.com/sparkfish/augraphy" target="_blank" rel="noopener">Augraphy</a><span class="who">arXiv:2208.14558, 2022</span></li>
+        <li><a href="https://arxiv.org/abs/2302.05658" target="_blank" rel="noopener">DocILE — Šimsa et al., ICDAR 2023</a><span class="who">github.com/rossumai/docile</span></li>
+        <li><a href="https://arxiv.org/abs/2412.04262" target="_blank" rel="noopener">SynFinTabs — QUB, 2024</a></li>
+        <li><a href="https://arxiv.org/abs/2111.06016" target="_blank" rel="noopener">JPMorgan Bayesian-network document generator, 2021/2022</a></li>
+      </ul>
+    </section>
+
+    <footer>
+      <span>Собрано тремя параллельными исследовательскими агентами (WebSearch/WebFetch) — firecrawl/exa MCP в этой сессии не были подключены.</span>
+      <span>doc-generator · research notes</span>
+    </footer>
+  </main>
+</div>

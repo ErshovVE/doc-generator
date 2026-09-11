@@ -1,0 +1,251 @@
+"""
+Turns a list[ContentBlock] + a seeded StyleSampler into an actual .docx.
+
+This module owns every python-docx call; nothing upstream (content
+sources) or downstream (a future ground-truth/color-marker pass) needs to
+know python-docx exists. Swapping python-docx for something else later
+means rewriting this file, not the content sources or the style config.
+"""
+from __future__ import annotations
+
+import io
+import random
+from typing import Dict, List, Tuple
+
+from docx import Document
+from docx.document import Document as DocumentObject
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.shared import Cm, Pt, RGBColor
+
+from .content.base import ContentBlock, ListContent, TableCellContent, TableContent
+from .oxml_extras import (
+    add_page_number_field,
+    border_spec,
+    configure_page,
+    set_cell_margins,
+    set_cell_shading,
+    set_columns,
+    set_page_border,
+    set_paragraph_border,
+    set_table_borders,
+)
+from .style import StyleSampler
+
+
+def _style_run(run, sampler: StyleSampler, is_heading: bool, level: int = 1) -> None:
+    run.font.name = sampler.heading_font() if is_heading else sampler.body_font()
+    run.font.size = Pt(sampler.heading_font_size(level) if is_heading else sampler.body_font_size())
+    run.font.color.rgb = RGBColor(*sampler.text_color())
+    run.font.bold = sampler.is_bold()
+    run.font.italic = sampler.is_italic()
+    run.font.underline = sampler.is_underline()
+
+
+def _style_paragraph_format(paragraph, sampler: StyleSampler) -> None:
+    pf = paragraph.paragraph_format
+    pf.alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.alignment())
+    pf.first_line_indent = Cm(sampler.first_line_indent_cm())
+    pf.space_before = Pt(sampler.space_before_pt())
+    pf.space_after = Pt(sampler.space_after_pt())
+    pf.line_spacing = sampler.line_spacing()
+
+
+def _maybe_add_paragraph_border(paragraph, sampler: StyleSampler) -> None:
+    if sampler.should_have_paragraph_border():
+        spec = border_spec(sampler.border_style(), sampler.border_width_pt(), sampler.border_color())
+        set_paragraph_border(paragraph, spec)
+
+
+def _add_text_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSampler) -> None:
+    if not block.text:
+        return
+    paragraph = doc.add_paragraph()
+    run = paragraph.add_run(block.text)
+    _style_run(run, sampler, is_heading=(block.type == "heading"), level=block.level)
+    _style_paragraph_format(paragraph, sampler)
+    _maybe_add_paragraph_border(paragraph, sampler)
+
+
+def _add_list_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSampler) -> None:
+    list_content = block.list
+    if not list_content or not list_content.items:
+        return
+    style_name = "List Number" if list_content.ordered else "List Bullet"
+    for item in list_content.items:
+        paragraph = doc.add_paragraph(style=style_name)
+        run = paragraph.add_run(item)
+        _style_run(run, sampler, is_heading=False)
+
+
+Placement = Tuple[int, int, int, int, TableCellContent]
+
+
+def _layout_table_grid(table_content: TableContent) -> Tuple[int, int, List[Placement]]:
+    """Resolve HTML-style row/colspans into a dense occupancy grid.
+
+    Returns (n_rows, n_cols, placements), where each placement is
+    (row, col, row_span, col_span, cell) for the cell that *originates*
+    a (possibly 1x1) span -- i.e. exactly what docx_table.cell(row, col)
+    .merge(docx_table.cell(row+row_span-1, col+col_span-1)) expects.
+    """
+    rows = table_content.rows
+    occupied: Dict[Tuple[int, int], bool] = {}
+    placements: List[Placement] = []
+    max_col = 0
+
+    for r, row_cells in enumerate(rows):
+        c = 0
+        for cell in row_cells:
+            while occupied.get((r, c)):
+                c += 1
+            row_span = max(1, cell.row_span)
+            col_span = max(1, cell.col_span)
+            for dr in range(row_span):
+                for dc in range(col_span):
+                    occupied[(r + dr, c + dc)] = True
+            placements.append((r, c, row_span, col_span, cell))
+            max_col = max(max_col, c + col_span)
+            c += col_span
+
+    n_rows = len(rows)
+    return n_rows, max_col, placements
+
+
+def _make_nested_table_content(rng: random.Random) -> TableContent:
+    """A tiny, content-free grid used when a cell is chosen to hold a
+    nested table instead of text -- not meant to look realistic, just to
+    exercise (and let a model be trained on) table-in-table structure."""
+    n_rows, n_cols = rng.randint(2, 3), rng.randint(2, 3)
+    rows = [
+        [TableCellContent(text=f"{chr(65 + c)}{r + 1}", is_header=(r == 0)) for c in range(n_cols)]
+        for r in range(n_rows)
+    ]
+    return TableContent(rows=rows)
+
+
+def _render_table(container, table_content: TableContent, sampler: StyleSampler, allow_nested: bool):
+    """Render `table_content` into `container`, which is either a Document
+    (top-level table) or a _Cell (nested table) -- both expose
+    `.add_table(rows, cols)`, so the same code renders either."""
+    n_rows, n_cols, placements = _layout_table_grid(table_content)
+    if n_rows == 0 or n_cols == 0:
+        return None
+
+    docx_table = container.add_table(rows=n_rows, cols=n_cols)
+    padding_cm = sampler.cell_padding_cm()
+
+    for r, c, row_span, col_span, cell_content in placements:
+        start = docx_table.cell(r, c)
+        target = start if (row_span == 1 and col_span == 1) else start.merge(
+            docx_table.cell(r + row_span - 1, c + col_span - 1)
+        )
+        set_cell_margins(target, padding_cm, padding_cm, padding_cm, padding_cm)
+
+        nested = cell_content.nested_table
+        if nested is None and allow_nested and not cell_content.is_header and sampler.cell_should_nest_table():
+            nested = _make_nested_table_content(sampler.rng)
+
+        if nested is not None:
+            _render_table(target, nested, sampler, allow_nested=False)
+        else:
+            target.text = cell_content.text
+            if target.paragraphs and target.paragraphs[0].runs:
+                run = target.paragraphs[0].runs[0]
+                _style_run(run, sampler, is_heading=False)
+                if cell_content.is_header and sampler.config.table.header_row_bold:
+                    run.font.bold = True
+
+        shade = None
+        if cell_content.is_header and sampler.header_row_should_shade():
+            shade = sampler.cell_shading_color()
+        elif sampler.cell_should_shade():
+            shade = sampler.cell_shading_color()
+        if shade is not None:
+            set_cell_shading(target, shade)
+
+    if sampler.table_has_borders():
+        spec = border_spec(sampler.border_style(), sampler.border_width_pt(), sampler.border_color())
+        set_table_borders(docx_table, top=spec, bottom=spec, left=spec, right=spec, insideH=spec, insideV=spec)
+    else:
+        set_table_borders(docx_table, top=None, bottom=None, left=None, right=None, insideH=None, insideV=None)
+
+    return docx_table
+
+
+def _add_table_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSampler) -> None:
+    table_content = block.table
+    if table_content is None or not table_content.rows:
+        return
+
+    if table_content.caption:
+        caption_paragraph = doc.add_paragraph()
+        caption_run = caption_paragraph.add_run(table_content.caption)
+        caption_run.italic = True
+        caption_run.font.size = Pt(max(8, sampler.body_font_size() - 1))
+
+    _render_table(doc, table_content, sampler, allow_nested=True)
+    doc.add_paragraph()  # breathing room so the next block doesn't hug the table
+
+
+def _add_image_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSampler) -> None:
+    if block.image is None or not block.image.data:
+        return
+    if not sampler.should_insert_image():
+        return
+    doc.add_picture(io.BytesIO(block.image.data), width=Cm(sampler.image_width_cm()))
+    doc.paragraphs[-1].alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.image_alignment())
+
+
+_DISPATCH = {
+    "heading": _add_text_block,
+    "paragraph": _add_text_block,
+    "table": _add_table_block,
+    "image": _add_image_block,
+    "list": _add_list_block,
+}
+
+
+def _configure_header_footer(doc: DocumentObject, section, blocks: List[ContentBlock], sampler: StyleSampler) -> None:
+    doc_title = next((b.text for b in blocks if b.type == "heading" and b.text), "Document")
+
+    if sampler.should_have_header():
+        header_paragraph = section.header.paragraphs[0]
+        header_paragraph.text = doc_title
+        header_paragraph.alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.alignment())
+
+    if sampler.should_have_footer():
+        footer_paragraph = section.footer.paragraphs[0]
+        footer_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        add_page_number_field(footer_paragraph)
+
+
+def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObject:
+    """Build an in-memory python-docx Document from content blocks, sampling
+    every style decision through the given StyleSampler. Pass in your own
+    StyleSampler (rather than a bare config+seed) so you can call
+    `sampler.summarize()` afterwards to see exactly what was sampled."""
+    doc = Document()
+    section = doc.sections[0]
+
+    configure_page(section, sampler.page_size(), sampler.page_orientation())
+    section.left_margin = Cm(sampler.margin_cm())
+    section.right_margin = Cm(sampler.margin_cm())
+    section.top_margin = Cm(sampler.margin_cm())
+    section.bottom_margin = Cm(sampler.margin_cm())
+
+    if sampler.should_have_page_border():
+        spec = border_spec(sampler.border_style(), sampler.border_width_pt(), sampler.border_color())
+        set_page_border(section, spec)
+
+    column_count = sampler.column_count()
+    if column_count > 1:
+        set_columns(section, column_count)
+
+    _configure_header_footer(doc, section, blocks, sampler)
+
+    for block in blocks:
+        handler = _DISPATCH.get(block.type)
+        if handler:
+            handler(doc, block, sampler)
+
+    return doc
