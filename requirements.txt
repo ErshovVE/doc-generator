@@ -6,3 +6,5 @@ Faker>=25.0
 mimesis>=18.0
 Pillow>=10.0
 PyYAML>=6.0
+pdfplumber>=0.11
+pypdfium2>=5.9
