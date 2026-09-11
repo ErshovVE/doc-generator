@@ -203,4 +203,7 @@ def fetch_random_article(
                     )
                 )
 
+    for block in blocks:
+        block.language = lang
+
     return blocks

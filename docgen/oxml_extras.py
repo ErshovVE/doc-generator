@@ -26,7 +26,13 @@ _DXA_PER_CM = 1440 / 2.54
 
 
 def rgb_to_hex(rgb: RGB) -> str:
-    return "%02X%02X%02X" % rgb
+    # `rgb` is a tuple everywhere colors are defined in Python (docgen/style.py
+    # defaults), but YAML has no tuple syntax -- a palette loaded from
+    # config.yaml gives a list here instead, which %-formatting rejects for
+    # multiple placeholders. Coerce rather than requiring config.py to know
+    # about this.
+    r, g, b = rgb
+    return "%02X%02X%02X" % (r, g, b)
 
 
 _TCPR_ORDER = [

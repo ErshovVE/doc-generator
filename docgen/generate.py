@@ -25,6 +25,7 @@ from .content import get_content_source
 from .content.base import ContentBlock
 from .content.synthetic_table import generate_synthetic_table
 from .estimate import estimate_pages
+from .stats import CorpusStats, DocumentStats, compute_document_stats
 from .style import StyleSampler
 
 _MAX_CONTENT_BATCHES = 12
@@ -97,7 +98,9 @@ def assemble_document_blocks(config: AppConfig, seed: Optional[int]) -> List[Con
                         orchestration_rng, tables_cfg.rows_range, tables_cfg.cols_range,
                         locale=table_locale, seed=seed,
                     )
-                    blocks.append(ContentBlock(type="table", table=table))
+                    blocks.append(
+                        ContentBlock(type="table", table=table, language=table_locale.split("_")[0].lower())
+                    )
 
     return blocks
 
@@ -114,7 +117,7 @@ def _describe(blocks: List[ContentBlock]) -> str:
     )
 
 
-def _generate_one_document(task: Tuple[AppConfig, int, Optional[int], int, Path]) -> str:
+def _generate_one_document(task: Tuple[AppConfig, int, Optional[int], int, Path]) -> Tuple[str, DocumentStats]:
     """Module-level (picklable) worker so this can run under
     multiprocessing.Pool -- a bound method or closure can't be pickled for
     Windows' spawn-based process start."""
@@ -127,10 +130,15 @@ def _generate_one_document(task: Tuple[AppConfig, int, Optional[int], int, Path]
     out_path = out_dir / f"{index:04d}_{config.generation.content_source}_seed{doc_seed}.docx"
     doc.save(str(out_path))
 
+    # Computed here (not in the parent process) so image bytes and
+    # ContentBlock objects never have to cross the multiprocessing.Pool
+    # pickle boundary -- only the small, plain-data DocumentStats does.
+    doc_stats = compute_document_stats(blocks, sampler)
+
     lines = [f"[{index + 1}/{n_documents}] {out_path.name}: {_describe(blocks)}"]
     if index == 0:
         lines.append(sampler.summarize())
-    return "\n".join(lines)
+    return "\n".join(lines), doc_stats
 
 
 def main() -> None:
@@ -141,6 +149,10 @@ def main() -> None:
     parser.add_argument("--source", choices=["wikipedia", "fake"], default=None, help="override generation.content_source")
     parser.add_argument("--out", type=Path, default=None, help="override generation.output_dir")
     parser.add_argument("--parallel", type=int, default=1, help="worker processes for batch generation (default: 1, sequential)")
+    parser.add_argument(
+        "--stats-report", type=Path, default=None,
+        help="where to write the corpus stats report (default: <output_dir>/stats_report.yaml)",
+    )
     args = parser.parse_args()
 
     config = load_config(args.config)
@@ -164,15 +176,24 @@ def main() -> None:
         for i in range(gen.n_documents)
     ]
 
+    corpus_stats = CorpusStats()
+
     if args.parallel > 1:
         import multiprocessing
 
         with multiprocessing.Pool(args.parallel) as pool:
-            for report in pool.imap(_generate_one_document, tasks):
+            for report, doc_stats in pool.imap(_generate_one_document, tasks):
                 print(report)
+                corpus_stats.merge(doc_stats)
     else:
         for task in tasks:
-            print(_generate_one_document(task))
+            report, doc_stats = _generate_one_document(task)
+            print(report)
+            corpus_stats.merge(doc_stats)
+
+    stats_path = args.stats_report or (out_dir / "stats_report.yaml")
+    corpus_stats.write(stats_path, args.config)
+    print(f"stats report written to {stats_path}")
 
 
 if __name__ == "__main__":
