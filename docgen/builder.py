@@ -17,6 +17,7 @@ from docx import Document
 from docx.document import Document as DocumentObject
 from docx.enum.section import WD_SECTION_START
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
+from docx.image.exceptions import InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError
 from docx.shared import Cm, Pt, RGBColor
 
 from .content.base import ContentBlock, TableCellContent, TableContent
@@ -202,7 +203,14 @@ def _add_image_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSam
         return
     if not sampler.should_insert_image():
         return
-    doc.add_picture(io.BytesIO(block.image.data), width=Cm(sampler.image_width_cm()))
+    try:
+        doc.add_picture(io.BytesIO(block.image.data), width=Cm(sampler.image_width_cm()))
+    except (InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError):
+        # A source can hand us bytes that pass its own check (Content-Type
+        # header for Wikipedia, file extension for local_images.py) but
+        # aren't actually a decodable image -- skip this one block rather
+        # than losing an entire batch generation run to it.
+        return
     doc.paragraphs[-1].alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.image_alignment())
 
 
@@ -237,9 +245,19 @@ def _configure_section_page(section, sampler: StyleSampler) -> None:
 
 
 def _configure_header_footer(doc: DocumentObject, section, title: str, sampler: StyleSampler) -> None:
+    """Note: python-docx's add_section() strips the new section's own
+    header/footer references so it "inherits" the prior section's by
+    default (see docx.oxml.document.CT_Body.add_section_break) -- writing
+    to section.header/.footer without first unlinking would silently
+    overwrite the *previous* section's header/footer instead of giving
+    this section its own, since both then resolve to the same underlying
+    part. is_linked_to_previous = False forces a fresh, independent
+    definition for this section before anything is written to it; it's a
+    no-op for the document's first section, which already owns its own."""
     today = date.today().isoformat()
 
     if sampler.should_have_header():
+        section.header.is_linked_to_previous = False
         header_paragraph = section.header.paragraphs[0]
         header_paragraph.alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.alignment())
         kind = sampler.header_content_kind()
@@ -251,6 +269,7 @@ def _configure_header_footer(doc: DocumentObject, section, title: str, sampler: 
             header_paragraph.text = title
 
     if sampler.should_have_footer():
+        section.footer.is_linked_to_previous = False
         footer_paragraph = section.footer.paragraphs[0]
         footer_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
         kind = sampler.footer_content_kind()
