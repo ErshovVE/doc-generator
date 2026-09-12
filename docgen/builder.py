@@ -149,7 +149,19 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler,
         set_cell_margins(target, padding_cm, padding_cm, padding_cm, padding_cm)
 
         nested = cell_content.nested_table
-        if nested is None and allow_nested and not cell_content.is_header and sampler.cell_should_nest_table():
+        # table_content.border_style is not None means this table's shape
+        # came from a real extracted template (docgen.fill) -- its cells
+        # already hold faithfully-filled data (docgen/fill/pipeline.py),
+        # so replacing one with a content-free decorative nested table
+        # (meant to add structural variety to docgen.generate's from-
+        # scratch synthetic tables) would silently destroy that data.
+        if (
+            nested is None
+            and allow_nested
+            and not cell_content.is_header
+            and table_content.border_style is None
+            and sampler.cell_should_nest_table()
+        ):
             nested = _make_nested_table_content(sampler.rng)
 
         if nested is not None:
