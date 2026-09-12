@@ -46,14 +46,14 @@ def column_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]
     SSN/EIN instead) -- everything else is locale-invariant by name even
     though the underlying provider is locale-aware internally.
 
-    "email" and "bank_account" have no counterpart in synthetic_table.py's
-    original column set -- they exist because docgen/extract/classify.py
-    classifies email addresses and RU-style 20-digit checking/correspondent
-    account numbers in prose, but synthetic_table.py never had those column
-    kinds before docgen.fill needed them. Without "bank_account", a 20-digit
-    account number fell through to the catch-all "phone" pattern (any long
-    digit run), so real account numbers were replaced by plausible-looking
-    but semantically wrong phone numbers."""
+    "email", "bank_account", "card_number", "passport", and "snils" have no
+    counterpart in synthetic_table.py's original column set -- they exist
+    because docgen/extract/classify.py classifies these in prose, but
+    synthetic_table.py never had those column kinds before docgen.fill
+    needed them. Without "bank_account"/"card_number"/"snils", each of
+    those fell through to the catch-all "phone" pattern (any long digit
+    run), so a real account/card/SNILS number was replaced by a
+    plausible-looking but semantically wrong phone number."""
     return {
         "name": ("Name", lambda p: p.person.full_name()),
         "occupation": ("Occupation", lambda p: p.person.occupation()),
@@ -70,6 +70,12 @@ def column_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]
         "bank_account": (
             "Расчетный счет" if is_ru else "Bank Account",
             (lambda p: p.faker.checking_account()) if is_ru else (lambda p: p.faker.bban()),
+        ),
+        "card_number": ("Card Number", lambda p: p.faker.credit_card_number()),
+        "passport": ("Passport", lambda p: p.faker.passport_number()),
+        "snils": (
+            "СНИЛС" if is_ru else "National ID",
+            (lambda p: p.faker.snils()) if is_ru else (lambda p: p.faker.numerify("###########")),
         ),
         "tax_id": (
             "INN" if is_ru else "SSN",
