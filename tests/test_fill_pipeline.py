@@ -14,7 +14,7 @@ from docgen.extract.pdf_layout import _classify_table_border_style
 from docgen.extract.pipeline import extract_template, write_template
 from docgen.extract.schema import FieldSlot, TemplateBlock, TemplateDocument, TemplatePage, TemplateTableCell
 from docgen.fill.pipeline import _fill_value, _substitute_slots, fill_template, load_template
-from docgen.style import RandomStyleConfig, StyleSampler
+from docgen.style import RandomStyleConfig, StyleSampler, TableStyleConfig
 
 
 def _providers_and_kinds(seed: int = 1, locale: str = "en_US"):
@@ -328,3 +328,23 @@ def test_render_table_border_style_none_is_unaffected():
         return _table_style_snapshot(doc.tables[0])
 
     assert _render_once() == _render_once()
+
+
+def test_render_table_with_forced_border_style_never_gets_decorative_nested_table():
+    # A table with border_style set came from a real extracted template
+    # (docgen.fill) and already holds faithfully-filled data in every
+    # cell -- the decorative nested-table variety docgen.generate's
+    # from-scratch tables get (a content-free A1/B1/... grid replacing a
+    # cell's text) must never apply here, or it would silently destroy
+    # that data. Force nested_table_probability to 1.0 so the only thing
+    # preventing nesting can be the border_style gate itself.
+    config = RandomStyleConfig(table=TableStyleConfig(nested_table_probability=1.0))
+    table_content = _table_content(border_style="full")
+    sampler = StyleSampler(config, seed=1)
+    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
+    docx_table = doc.tables[0]
+
+    assert docx_table.cell(1, 0).text == "Company"
+    assert docx_table.cell(1, 1).text == "Acme LLC"
+    assert len(docx_table.rows) == 2  # no extra rows/cols from a nested table
+    assert len(docx_table.columns) == 2
