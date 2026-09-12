@@ -15,6 +15,7 @@ registering it in SAMPLE_KINDS -- nothing else needs to change.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from ..extract.classify import classify_text
@@ -27,11 +28,12 @@ def _block(
     level: int = 1,
     table_rows: Optional[List[List[TemplateTableCell]]] = None,
     table_border_style: Optional[TableBorderStyle] = None,
+    image_alt: Optional[str] = None,
 ) -> TemplateBlock:
     slots = classify_text(text) if text else []
     return TemplateBlock(
         type=type_, page_index=0, text=text, level=level, slots=slots,
-        table_rows=table_rows, table_border_style=table_border_style,
+        table_rows=table_rows, table_border_style=table_border_style, image_alt=image_alt,
     )
 
 
@@ -41,6 +43,13 @@ def _cell(text: str, header: bool = False) -> TemplateTableCell:
 
 def _build_letter() -> List[TemplateBlock]:
     return [
+        # Letterhead logo -- only actually renders a picture when
+        # docgen.fill is given a local image directory (see
+        # DEFAULT_LOGO_DIR below and __main__.py's --local-image-dir
+        # default); without one, this block is a safe no-op image
+        # (docgen/builder.py::_add_image_block skips an ImageContent
+        # with no data), same as any other extracted-but-byte-less image.
+        _block("image", image_alt="Логотип компании"),
         _block("heading", "Уведомление об оплате", 1),
         _block("paragraph", "г. Москва, 15.03.2024"),
         _block("paragraph", "Уважаемый Иван Петров,"),
@@ -200,3 +209,10 @@ def build_sample_blocks(kind: str) -> List[TemplateBlock]:
     except KeyError:
         raise ValueError(f"unknown sample kind {kind!r}; choices: {sorted(SAMPLE_KINDS)}") from None
     return builder()
+
+
+# Bundled placeholder logo (docgen/samples/assets/logo.png), used as the
+# default --local-image-dir in docgen/samples/__main__.py so `letter`'s
+# image block renders an actual picture with zero setup -- point at your
+# own directory instead to see real images in the generated letterhead.
+DEFAULT_LOGO_DIR = str(Path(__file__).parent / "assets")

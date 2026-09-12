@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from docgen.builder import build_docx
 from docgen.extract.schema import TemplateDocument, TemplatePage
 from docgen.fill.pipeline import fill_template
-from docgen.samples.templates import SAMPLE_KINDS, build_sample_blocks
-from docgen.style import RandomStyleConfig, StyleSampler
+from docgen.samples.templates import DEFAULT_LOGO_DIR, SAMPLE_KINDS, build_sample_blocks
+from docgen.style import ImageStyleConfig, RandomStyleConfig, StyleSampler
 
 
 @pytest.mark.parametrize("kind", sorted(SAMPLE_KINDS))
@@ -55,3 +57,43 @@ def test_tables_get_their_declared_border_style():
         filled_tables = [b for b in blocks if b.type == "table"]
         for original, filled in zip(table_blocks, filled_tables):
             assert filled.table.border_style == original.table_border_style
+
+
+def test_letter_sample_opens_with_a_letterhead_image_block():
+    blocks = build_sample_blocks("letter")
+    assert blocks[0].type == "image"
+    assert blocks[0].image_alt == "Логотип компании"
+
+
+def test_default_logo_dir_is_a_real_directory_with_an_image_in_it():
+    logo_dir = Path(DEFAULT_LOGO_DIR)
+    assert logo_dir.is_dir()
+    assert any(p.suffix.lower() in (".png", ".jpg", ".jpeg") for p in logo_dir.iterdir())
+
+
+def test_letter_letterhead_gets_real_image_bytes_from_default_logo_dir():
+    doc = TemplateDocument(
+        source_pdf="x", extracted_at="1970-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=build_sample_blocks("letter"),
+    )
+    blocks = fill_template(doc, seed=1, locale="ru_RU", local_image_dirs=[DEFAULT_LOGO_DIR])
+    image_block = next(b for b in blocks if b.type == "image")
+    assert image_block.image.data is not None
+
+
+def test_letter_letterhead_renders_as_an_actual_picture(tmp_path):
+    doc = TemplateDocument(
+        source_pdf="x", extracted_at="1970-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=build_sample_blocks("letter"),
+    )
+    blocks = fill_template(doc, seed=1, locale="ru_RU", local_image_dirs=[DEFAULT_LOGO_DIR])
+    # Force insertion so the test doesn't depend on StyleSampler's random
+    # should_insert_image() roll (default insertion_probability is 0.4).
+    config = RandomStyleConfig(image=ImageStyleConfig(insertion_probability=1.0))
+    sampler = StyleSampler(config, seed=1)
+    docx = build_docx(blocks, sampler)
+    out_path = tmp_path / "letter.docx"
+    docx.save(str(out_path))
+    assert len(docx.inline_shapes) == 1
