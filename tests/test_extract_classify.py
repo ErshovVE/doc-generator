@@ -54,6 +54,86 @@ def test_bank_account_does_not_steal_iban_digits():
     assert [s.kind for s in slots] == ["iban"]
 
 
+def test_card_number_is_recognized_grouped():
+    slots = classify_text("номер карты 4276 1234 5678 9012 указан на обороте")
+    assert [s.kind for s in slots] == ["card_number"]
+    assert slots[0].raw_text == "4276 1234 5678 9012"
+
+
+def test_card_number_is_recognized_ungrouped():
+    slots = classify_text("карта 4276123456789012")
+    assert [s.kind for s in slots] == ["card_number"]
+
+
+def test_card_number_does_not_steal_phone_digits():
+    # phone's pattern is a broad catch-all for any long digit run --
+    # card_number must win a 16-digit card number's whole span, not leave
+    # it to be mislabeled as a phone number.
+    slots = classify_text("тел. +7 495 123-45-67 для связи")
+    assert [s.kind for s in slots] == ["phone"]
+
+
+def test_passport_is_recognized():
+    slots = classify_text("Паспорт: 4510 123456 выдан отделом УФМС")
+    assert [s.kind for s in slots] == ["passport"]
+    assert slots[0].raw_text == "4510 123456"
+
+
+def test_passport_does_not_get_stolen_by_postal_code():
+    # Without passport listed before postal_code, postal_code's bare
+    # 6-digit pattern would claim just the number half ("123456"),
+    # leaving the 4-digit series unclassified.
+    slots = classify_text("Паспорт: 4510 123456 выдан отделом УФМС")
+    assert slots[0].kind == "passport"
+    assert "postal_code" not in [s.kind for s in slots]
+
+
+def test_snils_is_recognized():
+    slots = classify_text("СНИЛС 123-456-789 00 указан в анкете")
+    assert [s.kind for s in slots] == ["snils"]
+    assert slots[0].raw_text == "123-456-789 00"
+
+
+def test_kpp_is_recognized():
+    slots = classify_text("КПП 770701001 организации")
+    assert [s.kind for s in slots] == ["kpp"]
+    assert slots[0].raw_text == "770701001"
+
+
+def test_vin_is_recognized():
+    slots = classify_text("VIN: XTA210990Y1234567")
+    assert [s.kind for s in slots] == ["vin"]
+
+
+def test_url_is_recognized():
+    slots = classify_text("см. сайт https://example.com/page для деталей")
+    assert [s.kind for s in slots] == ["url"]
+    assert slots[0].raw_text == "https://example.com/page"
+
+
+def test_url_wins_over_embedded_ip_address():
+    slots = classify_text("см. http://192.168.1.1/page для деталей")
+    assert [s.kind for s in slots] == ["url"]
+
+
+def test_ip_address_is_recognized():
+    slots = classify_text("IP-адрес сервера: 192.168.1.1, порт 8080")
+    assert "ip_address" in [s.kind for s in slots]
+    ip_slot = next(s for s in slots if s.kind == "ip_address")
+    assert ip_slot.raw_text == "192.168.1.1"
+
+
+def test_percent_is_recognized():
+    slots = classify_text("скидка 15% от суммы")
+    assert [s.kind for s in slots] == ["percent"]
+    assert slots[0].raw_text == "15%"
+
+
+def test_percent_with_decimal_is_recognized():
+    slots = classify_text("ставка 15.5% годовых")
+    assert [s.kind for s in slots] == ["percent"]
+
+
 def test_postal_code_is_recognized():
     slots = classify_text("индекс 101000 г. Москва")
     assert "postal_code" in [s.kind for s in slots]

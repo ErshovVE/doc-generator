@@ -66,8 +66,21 @@ def _add_text_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSamp
     if not block.text:
         return
     paragraph = doc.add_paragraph()
+    is_heading = block.type == "heading"
+    if is_heading and sampler.should_use_named_heading_style():
+        # python-docx's built-in "Heading N" styles exist on every Document()
+        # by default (Heading 1..9). Assigning one gives the paragraph real
+        # semantic outline-level metadata (Word's Navigation pane, a live
+        # TOC field if one were ever added, screen readers, tools like
+        # pandoc/mammoth that map HTML headings from paragraph *styles* --
+        # not from direct formatting) without changing how it looks: the
+        # direct run formatting below still overrides size/color/bold/etc.
+        # Not applied unconditionally -- see named_heading_style_probability
+        # in docgen/style.py for why the "manually formatted heading" look
+        # is kept as deliberate variety, not replaced outright.
+        paragraph.style = doc.styles[f"Heading {max(1, min(block.level, 9))}"]
     run = paragraph.add_run(block.text)
-    _style_run(run, sampler, is_heading=(block.type == "heading"), level=block.level)
+    _style_run(run, sampler, is_heading=is_heading, level=block.level)
     _style_paragraph_format(paragraph, sampler)
     _maybe_add_paragraph_border(paragraph, sampler)
 

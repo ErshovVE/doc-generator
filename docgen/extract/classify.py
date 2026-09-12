@@ -4,9 +4,10 @@ FieldSlots.
 
 _KIND_PATTERNS values MUST reuse docgen/content/kinds.py's column_kinds
 string keys ("tax_id", "reg_number", "date", "amount", "phone", "iban",
-"postal_code", "email", "bank_account") wherever they overlap, so
-docgen/fill/pipeline.py can map FieldSlot.kind -> Faker/Mimesis provider
-with zero translation layer.
+"postal_code", "email", "bank_account", "card_number", "passport",
+"snils", "kpp", "vin", "ip_address", "url", "percent") wherever they
+overlap, so docgen/fill/pipeline.py can map FieldSlot.kind -> Faker/
+Mimesis provider with zero translation layer.
 
 Pattern order is a priority order, not an arbitrary dict order: a 13-digit
 OGRN-shaped run of digits must never also register as a 10/12-digit tax_id
@@ -26,12 +27,41 @@ from .schema import FieldSlot
 _KIND_PATTERNS = [
     ("reg_number", re.compile(r"(?<!\d)\d{15}(?!\d)|(?<!\d)\d{13}(?!\d)")),  # OGRN (RU): 13 or 15 digits
     ("tax_id", re.compile(r"(?<!\d)\d{12}(?!\d)|(?<!\d)\d{10}(?!\d)")),  # INN (RU) / loose SSN-ish: 10 or 12 digits
+    ("kpp", re.compile(r"(?<!\d)\d{9}(?!\d)")),  # RU tax registration reason code: 9 digits
+    # RU internal passport: 4-digit series + space + 6-digit number
+    # (ГОСТ "серия номер" convention). Doesn't collide with tax_id/
+    # reg_number -- the space means neither "4510" (4 digits) nor
+    # "123456" (6 digits) is a contiguous 10/12/13/15-digit run -- but
+    # must come before postal_code below, or postal_code's bare 6-digit
+    # pattern claims the number half first and leaves the series
+    # unclassified (and mislabeled as a postal code).
+    ("passport", re.compile(r"(?<!\d)\d{4}\s\d{6}(?!\d)")),
+    # http(s) URL. Must come before ip_address -- a URL can embed a bare
+    # IP as its host ("http://192.168.1.1/page"); the longer, more
+    # specific match should claim the whole thing, not just the host.
+    # Simple/approximate on purpose (matches this codebase's existing
+    # phone/iban patterns): stops at whitespace/quotes/angle brackets, so
+    # trailing sentence punctuation right after a URL can get swept in too.
+    ("url", re.compile(r"https?://[^\s<>\"]+")),
+    # IPv4, each octet validated to 0-255. Must come before date -- date's
+    # `\d{1,2}[./]\d{1,2}[./]\d{2,4}` pattern can't actually match a typical
+    # dotted-quad substring (the required 2-4 digit "year" group doesn't
+    # line up with IPv4's usual 1-3 digit octets), but ip_address is kept
+    # ahead of it anyway so any edge case is decided in ip_address's favor,
+    # not left to accidental non-collision.
+    ("ip_address", re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b")),
     ("date", re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b")),
     # \b only after the letter-based markers (руб/USD/EUR) -- a symbol-only
     # marker (₽/$/€) is never itself a \w char, so a trailing \b after it
     # can never match (both neighbors are non-word), which silently made
     # those three branches dead code before this fix.
     ("amount", re.compile(r"\b\d[\d\s]*[.,]\d{2}\s?(?:руб\.?\b|₽|\$|USD\b|EUR\b|€)", re.IGNORECASE)),
+    # A percentage's digits could in principle be exactly 9/10/12/13/15
+    # digits long and get claimed by kpp/tax_id/reg_number first instead
+    # (those patterns don't require a trailing marker the way amount/
+    # percent do) -- accepted as a not-worth-solving edge case, since a
+    # percentage value that many digits long essentially never occurs.
+    ("percent", re.compile(r"\b\d+(?:[.,]\d+)?\s?%")),
     ("iban", re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b")),
     ("email", re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")),
     ("postal_code", re.compile(r"\b\d{6}\b|\b\d{5}(?:-\d{4})?\b")),
@@ -42,6 +72,22 @@ _KIND_PATTERNS = [
     # is a broad catch-all for any long digit run and would otherwise claim
     # a bank account number first, mislabeling it as a phone number.
     ("bank_account", re.compile(r"(?<!\d)\d{20}(?!\d)")),  # RU checking/correspondent account: 20 digits
+    # Bank card number: 16 digits, optionally grouped in 4s by a space or
+    # dash (each gap independently optional). Must come before phone for
+    # the same reason bank_account does -- phone's pattern would otherwise
+    # claim it first (confirmed: "номер карты 4276 1234 5678 9012" was
+    # misclassified as "phone" before this pattern existed).
+    ("card_number", re.compile(r"(?<!\d)\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}(?!\d)")),
+    # SNILS (RU individual insurance account number): always written
+    # "XXX-XXX-XXX YY" -- dashes internally, a space before the 2-digit
+    # checksum. Must come before phone for the same reason as above
+    # (confirmed: "СНИЛС 123-456-789 00" was misclassified as "phone").
+    ("snils", re.compile(r"(?<!\d)\d{3}-\d{3}-\d{3}\s\d{2}(?!\d)")),
+    # VIN (17 chars, letters A-Z/digits, excluding I/O/Q -- never used in
+    # real VINs to avoid confusion with 1/0). Never collides with phone
+    # (which only matches digits/-/space/parens, no letters), so ordering
+    # relative to it doesn't matter in practice.
+    ("vin", re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b")),
     ("phone", re.compile(r"\+?\d[\d\-\s()]{8,}\d")),
 ]
 

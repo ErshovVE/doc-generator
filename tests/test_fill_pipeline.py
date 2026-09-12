@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
 
+import pytest
 from docx.oxml.ns import qn
 
 from docgen.builder import build_docx
@@ -368,6 +369,40 @@ def test_bank_account_kind_generates_a_value_via_fill_template():
     text = blocks[0].text or ""
     assert text.startswith("Расчетный счет: ")
     assert "40817810900000012345" not in text
+
+
+@pytest.mark.parametrize(
+    "kind,raw_text",
+    [
+        ("card_number", "4276123456789012"),
+        ("passport", "4510 123456"),
+        ("snils", "123-456-789 00"),
+        ("kpp", "770701001"),
+        ("vin", "XTA210990Y1234567"),
+        ("ip_address", "192.168.1.1"),
+        ("url", "https://example.com/page"),
+        ("percent", "15%"),
+    ],
+)
+def test_new_pii_kinds_resolve_via_fill_template(kind: str, raw_text: str):
+    text = f"значение: {raw_text}"
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[
+            TemplateBlock(
+                type="paragraph",
+                page_index=0,
+                text=text,
+                slots=[FieldSlot(start=len("значение: "), end=len(text), kind=kind, raw_text=raw_text)],
+            )
+        ],
+    )
+    blocks = fill_template(doc, seed=1, locale="ru_RU")
+    filled_text = blocks[0].text or ""
+    assert filled_text.startswith("значение: ")
+    assert raw_text not in filled_text
 
 
 def test_render_table_sets_an_explicit_cell_alignment():

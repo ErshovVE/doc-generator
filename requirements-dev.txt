@@ -1,3 +1,8 @@
 -r requirements.txt
 pdfminer.six>=20240706
 pytest>=8.0
+
+# Optional: docgen/samples/preview.py's --preview flag (python -m docgen.samples --preview).
+# Not needed to run docgen itself or the test suite.
+mammoth>=1.7
+playwright>=1.40
