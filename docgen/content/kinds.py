@@ -46,10 +46,14 @@ def column_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]
     SSN/EIN instead) -- everything else is locale-invariant by name even
     though the underlying provider is locale-aware internally.
 
-    "email" has no counterpart in synthetic_table.py's original column set
-    -- it exists because docgen/extract/classify.py classifies email
-    addresses in prose but synthetic_table.py never had an "email" column
-    kind before docgen/fill needed one."""
+    "email" and "bank_account" have no counterpart in synthetic_table.py's
+    original column set -- they exist because docgen/extract/classify.py
+    classifies email addresses and RU-style 20-digit checking/correspondent
+    account numbers in prose, but synthetic_table.py never had those column
+    kinds before docgen.fill needed them. Without "bank_account", a 20-digit
+    account number fell through to the catch-all "phone" pattern (any long
+    digit run), so real account numbers were replaced by plausible-looking
+    but semantically wrong phone numbers."""
     return {
         "name": ("Name", lambda p: p.person.full_name()),
         "occupation": ("Occupation", lambda p: p.person.occupation()),
@@ -63,6 +67,10 @@ def column_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]
         "postal_code": ("Postal Code", lambda p: p.faker.postcode()),
         "iban": ("IBAN", lambda p: p.faker.iban()),
         "email": ("Email", lambda p: p.faker.email()),
+        "bank_account": (
+            "Расчетный счет" if is_ru else "Bank Account",
+            (lambda p: p.faker.checking_account()) if is_ru else (lambda p: p.faker.bban()),
+        ),
         "tax_id": (
             "INN" if is_ru else "SSN",
             (lambda p: p.faker.businesses_inn()) if is_ru else (lambda p: p.faker.ssn()),

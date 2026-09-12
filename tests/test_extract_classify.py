@@ -40,6 +40,20 @@ def test_iban_is_recognized():
     assert [s.kind for s in slots] == ["iban"]
 
 
+def test_bank_account_is_recognized():
+    slots = classify_text("Расчетный счет: 40817810900000012345 в банке")
+    assert [s.kind for s in slots] == ["bank_account"]
+    assert slots[0].raw_text == "40817810900000012345"
+
+
+def test_bank_account_does_not_steal_iban_digits():
+    # An IBAN's digit run alone can be exactly 20 digits long (as here) --
+    # iban is the more specific pattern and must win the whole span, not
+    # have bank_account carve the digits back out from under it.
+    slots = classify_text("IBAN DE89370400440532013000 указан выше")
+    assert [s.kind for s in slots] == ["iban"]
+
+
 def test_postal_code_is_recognized():
     slots = classify_text("индекс 101000 г. Москва")
     assert "postal_code" in [s.kind for s in slots]
