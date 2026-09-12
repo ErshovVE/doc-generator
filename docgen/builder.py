@@ -168,7 +168,21 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler,
         if shade is not None:
             set_cell_shading(target, shade)
 
-    if sampler.table_should_use_named_style():
+    if table_content.border_style is not None:
+        # An extracted template already knows the source table's real
+        # border pattern (docgen/extract/pdf_layout.py::_classify_table_border_style)
+        # -- reproduce that pattern exactly instead of sampling one, and
+        # skip the named-Word-style path entirely: a named style bakes in
+        # its own borders/banding, which would fight a forced side pattern.
+        # Line thickness/color are still sampled, same as the random path.
+        spec = border_spec(sampler.border_style(), sampler.border_width_pt(), sampler.border_color())
+        if table_content.border_style == "full":
+            set_table_borders(docx_table, top=spec, bottom=spec, left=spec, right=spec, insideH=spec, insideV=spec)
+        elif table_content.border_style == "horizontal_only":
+            set_table_borders(docx_table, top=spec, bottom=spec, insideH=spec, left=None, right=None, insideV=None)
+        else:  # "none", or any unrecognized value -- fail safe to borderless
+            set_table_borders(docx_table, top=None, bottom=None, left=None, right=None, insideH=None, insideV=None)
+    elif sampler.table_should_use_named_style():
         # A named style (Word's Table Styles gallery) already bakes in its
         # own borders/banding -- setting manual w:tblBorders on top of it
         # would just fight the style, so this is the default look and the

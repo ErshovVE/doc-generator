@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Dict, List
 
-from .schema import TemplateBlock, TemplateTableCell
+from .schema import TableBorderStyle, TemplateBlock, TemplateTableCell
 
 _MIN_TEXT_LAYER_CHARS = 20
 _Y_TOLERANCE_PT = 2.0
@@ -82,13 +82,42 @@ def _line_to_block(line: List[Dict[str, Any]], page_index: int, modal_size: floa
     )
 
 
-def _table_to_block(table: Any, page_index: int) -> TemplateBlock:
+def _classify_table_border_style(page: Any, table: Any) -> TableBorderStyle:
+    """Classify a found table's border presence from the page's actual
+    vector geometry within the table's bbox, into one of three buckets
+    docgen.builder can render (see docgen/builder.py::_render_table):
+    "full" (both horizontal and vertical rules present -- a real grid),
+    "horizontal_only" (row rules only, no column/side rules -- a common
+    "ledger" look), or "none" (neither).
+
+    A table with vertical rules but no horizontal ones is a degenerate
+    case not worth a fourth category -- treated as "full" (the closer of
+    the two supported bordered looks), since real-world tables essentially
+    always have *some* horizontal structure once they have vertical."""
+    cropped = page.crop(table.bbox)
+    has_vertical = len(cropped.vertical_edges) > 0
+    has_horizontal = len(cropped.horizontal_edges) > 0
+
+    if has_horizontal and not has_vertical:
+        return "horizontal_only"
+    if not has_horizontal and not has_vertical:
+        return "none"
+    return "full"  # both present, or vertical-only (degenerate, see docstring)
+
+
+def _table_to_block(table: Any, page_index: int, page: Any) -> TemplateBlock:
     extracted = table.extract() or []
     rows: List[List[TemplateTableCell]] = []
     for row_index, row in enumerate(extracted):
         cells = [TemplateTableCell(text=(cell or ""), is_header=(row_index == 0)) for cell in row]
         rows.append(cells)
-    return TemplateBlock(type="table", page_index=page_index, bbox=tuple(table.bbox), table_rows=rows)
+    return TemplateBlock(
+        type="table",
+        page_index=page_index,
+        bbox=tuple(table.bbox),
+        table_rows=rows,
+        table_border_style=_classify_table_border_style(page, table),
+    )
 
 
 def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
@@ -113,7 +142,7 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
         block = _line_to_block(line, page_index, modal_size)
         entries.append((block.bbox[1], block))
     for table in tables:
-        block = _table_to_block(table, page_index)
+        block = _table_to_block(table, page_index, page)
         entries.append((block.bbox[1], block))
     for image in page.images:
         block = TemplateBlock(
