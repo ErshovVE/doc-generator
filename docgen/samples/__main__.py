@@ -13,23 +13,25 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from ..builder import build_docx
 from ..extract.schema import TemplateDocument, TemplatePage
 from ..fill.pipeline import fill_template
 from ..style import RandomStyleConfig, StyleSampler
-from .templates import SAMPLE_KINDS, build_sample_blocks
+from .templates import DEFAULT_LOGO_DIR, SAMPLE_KINDS, build_sample_blocks
 
 
-def _generate_one(kind: str, index: int, doc_seed: Optional[int], locale: str, out_dir: Path) -> str:
+def _generate_one(
+    kind: str, index: int, doc_seed: Optional[int], locale: str, local_image_dirs: List[str], out_dir: Path
+) -> str:
     doc = TemplateDocument(
         source_pdf=f"<built-in sample: {kind}>",
         extracted_at="1970-01-01T00:00:00+00:00",
         pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
         blocks=build_sample_blocks(kind),
     )
-    blocks = fill_template(doc, seed=doc_seed, locale=locale)
+    blocks = fill_template(doc, seed=doc_seed, locale=locale, local_image_dirs=local_image_dirs)
     sampler = StyleSampler(RandomStyleConfig(), seed=doc_seed)
     docx = build_docx(blocks, sampler)
     out_path = out_dir / f"{index:04d}_{kind}_seed{doc_seed}.docx"
@@ -45,10 +47,23 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--locale", type=str, default="ru_RU")
     parser.add_argument(
+        "--local-image-dir",
+        action="append",
+        default=None,
+        help=(
+            "repeatable; local image folder(s) to fill image blocks (e.g. 'letter''s letterhead "
+            f"logo) from. Defaults to the bundled placeholder logo ({DEFAULT_LOGO_DIR}); pass "
+            "your own to see a real image instead, or --local-image-dir '' to insert no image at all."
+        ),
+    )
+    parser.add_argument(
         "--preview", action="store_true",
         help="also render a .png preview of the first generated document (requires mammoth+playwright; see docgen/samples/preview.py)",
     )
     args = parser.parse_args()
+
+    local_image_dirs = args.local_image_dir if args.local_image_dir is not None else [DEFAULT_LOGO_DIR]
+    local_image_dirs = [d for d in local_image_dirs if d]  # '' opts out of any image source
 
     args.out.mkdir(parents=True, exist_ok=True)
     print(f"generating {args.n_documents} '{args.kind}' document(s) into {args.out}/")
@@ -56,7 +71,7 @@ def main() -> None:
     first_docx_path: Optional[Path] = None
     for i in range(args.n_documents):
         doc_seed = None if args.seed is None else args.seed + i
-        report = _generate_one(args.kind, i, doc_seed, args.locale, args.out)
+        report = _generate_one(args.kind, i, doc_seed, args.locale, local_image_dirs, args.out)
         print(f"[{i + 1}/{args.n_documents}] {report}")
         if i == 0:
             first_docx_path = args.out / report.split(":")[0]
