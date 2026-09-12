@@ -371,7 +371,19 @@ def test_bank_account_kind_generates_a_value_via_fill_template():
     assert "40817810900000012345" not in text
 
 
-@pytest.mark.parametrize("kind,raw_text", [("card_number", "4276123456789012"), ("passport", "4510 123456"), ("snils", "123-456-789 00")])
+@pytest.mark.parametrize(
+    "kind,raw_text",
+    [
+        ("card_number", "4276123456789012"),
+        ("passport", "4510 123456"),
+        ("snils", "123-456-789 00"),
+        ("kpp", "770701001"),
+        ("vin", "XTA210990Y1234567"),
+        ("ip_address", "192.168.1.1"),
+        ("url", "https://example.com/page"),
+        ("percent", "15%"),
+    ],
+)
 def test_new_pii_kinds_resolve_via_fill_template(kind: str, raw_text: str):
     text = f"значение: {raw_text}"
     doc = TemplateDocument(
