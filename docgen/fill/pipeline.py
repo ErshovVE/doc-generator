@@ -95,7 +95,11 @@ def _fill_block(
 ) -> ContentBlock:
     if block.type == "table":
         rows = [[_fill_table_cell(cell, providers, kinds) for cell in row] for row in (block.table_rows or [])]
-        return ContentBlock(type="table", table=TableContent(rows=rows), level=block.level)
+        return ContentBlock(
+            type="table",
+            table=TableContent(rows=rows, border_style=block.table_border_style),
+            level=block.level,
+        )
 
     if block.type == "image":
         image_content = pick_local_image(local_image_paths, rng) if local_image_paths else None
@@ -171,6 +175,7 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
             [[_cell_from_dict(cell) for cell in row] for row in table_rows] if table_rows is not None else None
         ),
         image_alt=raw.get("image_alt"),
+        table_border_style=raw.get("table_border_style"),
     )
 
 
