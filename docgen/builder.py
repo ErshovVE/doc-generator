@@ -33,6 +33,7 @@ from .oxml_extras import (
     set_page_border,
     set_paragraph_border,
     set_table_borders,
+    set_table_width_full,
 )
 from .style import StyleSampler
 
@@ -137,6 +138,7 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler,
         return None
 
     docx_table = container.add_table(rows=n_rows, cols=n_cols)
+    set_table_width_full(docx_table)
     padding_cm = sampler.cell_padding_cm()
 
     for r, c, row_span, col_span, cell_content in placements:

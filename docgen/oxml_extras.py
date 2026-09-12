@@ -116,6 +116,24 @@ def set_cell_shading(cell, rgb: RGB) -> None:
     shd.set(qn("w:fill"), rgb_to_hex(rgb))
 
 
+def set_table_width_full(table) -> None:
+    """python-docx's Document.add_table()/_Cell.add_table() always write
+    `w:tblW w:type="auto" w:w="0"` (see docx.oxml.table.CT_Tbl._tbl_xml) --
+    i.e. "size the table to its content" -- regardless of the evenly-split
+    w:tblGrid column widths it also writes. Word/LibreOffice then render the
+    table squeezed to its narrowest content width and left-aligned, not
+    stretched across the page/cell, however wide w:tblGrid claims the
+    columns are. `w:type="pct" w:w="5000"` (5000 fiftieths-of-a-percent =
+    100%) makes the table fill its container's full available width
+    instead -- the page's content width for a top-level table, or the
+    parent cell's width for a nested one -- without needing to know that
+    width in absolute units."""
+    tbl_pr = table._tbl.tblPr
+    tbl_w = _get_or_add(tbl_pr, "w:tblW", _TBLPR_ORDER)
+    tbl_w.set(qn("w:type"), "pct")
+    tbl_w.set(qn("w:w"), "5000")
+
+
 # --------------------------------------------------------------------------
 # borders
 # --------------------------------------------------------------------------
