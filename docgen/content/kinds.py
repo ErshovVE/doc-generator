@@ -46,9 +46,10 @@ def column_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]
     SSN/EIN instead) -- everything else is locale-invariant by name even
     though the underlying provider is locale-aware internally.
 
-    "email", "bank_account", "card_number", "passport", and "snils" have no
-    counterpart in synthetic_table.py's original column set -- they exist
-    because docgen/extract/classify.py classifies these in prose, but
+    "email", "bank_account", "card_number", "passport", "snils", "kpp",
+    "vin", "ip_address", "url", and "percent" have no counterpart in
+    synthetic_table.py's original column set -- they exist because
+    docgen/extract/classify.py classifies these in prose, but
     synthetic_table.py never had those column kinds before docgen.fill
     needed them. Without "bank_account"/"card_number"/"snils", each of
     those fell through to the catch-all "phone" pattern (any long digit
@@ -77,6 +78,11 @@ def column_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]
             "СНИЛС" if is_ru else "National ID",
             (lambda p: p.faker.snils()) if is_ru else (lambda p: p.faker.numerify("###########")),
         ),
+        "kpp": ("КПП", lambda p: p.faker.numerify("#########")),  # no real Faker/Mimesis KPP generator exists
+        "vin": ("VIN", lambda p: p.faker.vin()),
+        "ip_address": ("IP Address", lambda p: p.faker.ipv4()),
+        "url": ("URL", lambda p: p.faker.url()),
+        "percent": ("Percent", lambda p: f"{p.numeric.integer_number(0, 100)}%"),
         "tax_id": (
             "INN" if is_ru else "SSN",
             (lambda p: p.faker.businesses_inn()) if is_ru else (lambda p: p.faker.ssn()),

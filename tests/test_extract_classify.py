@@ -94,6 +94,46 @@ def test_snils_is_recognized():
     assert slots[0].raw_text == "123-456-789 00"
 
 
+def test_kpp_is_recognized():
+    slots = classify_text("КПП 770701001 организации")
+    assert [s.kind for s in slots] == ["kpp"]
+    assert slots[0].raw_text == "770701001"
+
+
+def test_vin_is_recognized():
+    slots = classify_text("VIN: XTA210990Y1234567")
+    assert [s.kind for s in slots] == ["vin"]
+
+
+def test_url_is_recognized():
+    slots = classify_text("см. сайт https://example.com/page для деталей")
+    assert [s.kind for s in slots] == ["url"]
+    assert slots[0].raw_text == "https://example.com/page"
+
+
+def test_url_wins_over_embedded_ip_address():
+    slots = classify_text("см. http://192.168.1.1/page для деталей")
+    assert [s.kind for s in slots] == ["url"]
+
+
+def test_ip_address_is_recognized():
+    slots = classify_text("IP-адрес сервера: 192.168.1.1, порт 8080")
+    assert "ip_address" in [s.kind for s in slots]
+    ip_slot = next(s for s in slots if s.kind == "ip_address")
+    assert ip_slot.raw_text == "192.168.1.1"
+
+
+def test_percent_is_recognized():
+    slots = classify_text("скидка 15% от суммы")
+    assert [s.kind for s in slots] == ["percent"]
+    assert slots[0].raw_text == "15%"
+
+
+def test_percent_with_decimal_is_recognized():
+    slots = classify_text("ставка 15.5% годовых")
+    assert [s.kind for s in slots] == ["percent"]
+
+
 def test_postal_code_is_recognized():
     slots = classify_text("индекс 101000 г. Москва")
     assert "postal_code" in [s.kind for s in slots]
