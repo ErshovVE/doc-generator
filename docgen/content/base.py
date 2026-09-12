@@ -32,6 +32,13 @@ class TableCellContent:
 class TableContent:
     rows: List[List[TableCellContent]]
     caption: Optional[str] = None
+    # Forces docgen/builder.py::_render_table's border pattern to one of
+    # "none"/"full"/"horizontal_only" instead of sampling one via
+    # StyleSampler -- set by docgen/fill/pipeline.py when the table came
+    # from an extracted TemplateBlock with a classified border style; left
+    # None (the default) for every table docgen.generate/synthetic_table.py
+    # builds from scratch, which keeps today's fully-random behavior.
+    border_style: Optional[str] = None
 
 
 @dataclass

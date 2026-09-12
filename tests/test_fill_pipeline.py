@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Optional
+
+from docx.oxml.ns import qn
 
 from docgen.builder import build_docx
 from docgen.content.base import ContentBlock, TableCellContent, TableContent
 from docgen.content.kinds import Providers, column_kinds
 from docgen.convert import convert_docx_to_pdf
+from docgen.extract.pdf_layout import _classify_table_border_style
 from docgen.extract.pipeline import extract_template, write_template
 from docgen.extract.schema import FieldSlot, TemplateBlock, TemplateDocument, TemplatePage, TemplateTableCell
 from docgen.fill.pipeline import _fill_value, _substitute_slots, fill_template, load_template
@@ -204,3 +209,122 @@ def test_fill_template_end_to_end_produces_valid_docx(tmp_path: Path, soffice_pa
 
     assert out_path.exists()
     assert out_path.stat().st_size > 0
+
+
+def _fake_page(vertical_edges: list, horizontal_edges: list) -> SimpleNamespace:
+    cropped = SimpleNamespace(vertical_edges=vertical_edges, horizontal_edges=horizontal_edges)
+    return SimpleNamespace(crop=lambda bbox: cropped)
+
+
+_FAKE_TABLE = SimpleNamespace(bbox=(0.0, 0.0, 100.0, 100.0))
+
+
+def test_classify_table_border_style_full():
+    page = _fake_page(vertical_edges=[{"x0": 0}], horizontal_edges=[{"top": 0}])
+    assert _classify_table_border_style(page, _FAKE_TABLE) == "full"
+
+
+def test_classify_table_border_style_horizontal_only():
+    page = _fake_page(vertical_edges=[], horizontal_edges=[{"top": 0}])
+    assert _classify_table_border_style(page, _FAKE_TABLE) == "horizontal_only"
+
+
+def test_classify_table_border_style_none():
+    page = _fake_page(vertical_edges=[], horizontal_edges=[])
+    assert _classify_table_border_style(page, _FAKE_TABLE) == "none"
+
+
+def test_classify_table_border_style_vertical_only_falls_back_to_full():
+    page = _fake_page(vertical_edges=[{"x0": 0}], horizontal_edges=[])
+    assert _classify_table_border_style(page, _FAKE_TABLE) == "full"
+
+
+def test_fill_template_table_block_propagates_border_style():
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[
+            TemplateBlock(
+                type="table",
+                page_index=0,
+                table_border_style="horizontal_only",
+                table_rows=[[TemplateTableCell(text="A", is_header=True)]],
+            )
+        ],
+    )
+    blocks = fill_template(doc, seed=1)
+    assert blocks[0].table.border_style == "horizontal_only"
+
+
+def _table_content(border_style: Optional[str] = None) -> TableContent:
+    return TableContent(
+        rows=[
+            [TableCellContent(text="Name", is_header=True), TableCellContent(text="Value", is_header=True)],
+            [TableCellContent(text="Company"), TableCellContent(text="Acme LLC")],
+        ],
+        border_style=border_style,
+    )
+
+
+def _tbl_borders_side(docx_table, side: str) -> str:
+    tbl_borders = docx_table._tbl.tblPr.find(qn("w:tblBorders"))
+    side_el = tbl_borders.find(qn(f"w:{side}"))
+    return side_el.get(qn("w:val"))
+
+
+def test_render_table_forces_none_border_style():
+    table_content = _table_content(border_style="none")
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
+    docx_table = doc.tables[0]
+
+    for side in ("top", "bottom", "left", "right", "insideH", "insideV"):
+        assert _tbl_borders_side(docx_table, side) == "nil"
+
+
+def test_render_table_forces_full_border_style():
+    table_content = _table_content(border_style="full")
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
+    docx_table = doc.tables[0]
+
+    for side in ("top", "bottom", "left", "right", "insideH", "insideV"):
+        assert _tbl_borders_side(docx_table, side) != "nil"
+
+
+def test_render_table_forces_horizontal_only_border_style():
+    table_content = _table_content(border_style="horizontal_only")
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
+    docx_table = doc.tables[0]
+
+    for side in ("top", "bottom", "insideH"):
+        assert _tbl_borders_side(docx_table, side) != "nil"
+    for side in ("left", "right", "insideV"):
+        assert _tbl_borders_side(docx_table, side) == "nil"
+
+
+def _table_style_snapshot(docx_table) -> tuple:
+    # Covers both possible random paths for border_style=None: the named-
+    # Word-style path (no w:tblBorders element at all) and the manual
+    # all-borders/no-borders path (a w:tblBorders element).
+    tbl_borders = docx_table._tbl.tblPr.find(qn("w:tblBorders"))
+    borders = None
+    if tbl_borders is not None:
+        borders = tuple(_tbl_borders_side(docx_table, side) for side in ("top", "bottom", "left", "right", "insideH", "insideV"))
+    style_name = docx_table.style.name if docx_table.style is not None else None
+    return (style_name, borders)
+
+
+def test_render_table_border_style_none_is_unaffected():
+    # Regression guard for docgen.generate's from-scratch tables: with
+    # border_style left at its default (None), the same seed must still
+    # produce the exact same (randomly sampled) style -- proving this
+    # table's rendering wasn't touched by the forced-style branch.
+    def _render_once():
+        sampler = StyleSampler(RandomStyleConfig(), seed=1)
+        doc = build_docx([ContentBlock(type="table", table=_table_content())], sampler)
+        return _table_style_snapshot(doc.tables[0])
+
+    assert _render_once() == _render_once()

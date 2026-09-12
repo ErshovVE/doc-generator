@@ -17,6 +17,12 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 BlockType = Literal["heading", "paragraph", "table", "image", "list"]
 
+# Table border-presence category, set only for type == "table" blocks (see
+# docgen/extract/pdf_layout.py::_classify_table_border_style); None for
+# every other block type, and also None for a table whose classification
+# wasn't attempted (e.g. a vision-backend-produced table).
+TableBorderStyle = Literal["none", "full", "horizontal_only"]
+
 BBox = Tuple[float, float, float, float]
 
 
@@ -68,6 +74,7 @@ class TemplateBlock:
     slots: List[FieldSlot] = field(default_factory=list)  # for heading/paragraph/list
     table_rows: Optional[List[List[TemplateTableCell]]] = None  # for table
     image_alt: Optional[str] = None  # for image (no bytes stored)
+    table_border_style: Optional[TableBorderStyle] = None  # for table
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -83,6 +90,7 @@ class TemplateBlock:
                 else None
             ),
             "image_alt": self.image_alt,
+            "table_border_style": self.table_border_style,
         }
 
 
