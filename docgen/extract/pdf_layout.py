@@ -57,9 +57,13 @@ def _modal_body_size(words: List[Dict[str, Any]]) -> float:
 
 
 def _is_heading_line(line: List[Dict[str, Any]], modal_size: float) -> bool:
+    """A larger-than-body line is a heading regardless of weight; a bold
+    line only counts if it's at least body-sized -- bold alone (without the
+    size check) misclassified small bold field labels ("Дата:", "ФИО:"),
+    common in real forms/contracts, as headings."""
     max_size = max(w["size"] for w in line)
     is_bold = any("bold" in (w.get("fontname") or "").lower() for w in line)
-    return max_size >= modal_size * _HEADING_SIZE_RATIO or is_bold
+    return max_size >= modal_size * _HEADING_SIZE_RATIO or (is_bold and max_size >= modal_size)
 
 
 def _line_to_block(line: List[Dict[str, Any]], page_index: int, modal_size: float) -> TemplateBlock:

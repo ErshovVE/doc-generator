@@ -22,12 +22,16 @@ from typing import List
 from .schema import FieldSlot
 
 # Order matters: earlier patterns win ties on overlapping spans (see
-# _classify_priority_order below). More specific/longer patterns first.
+# classify_text's `claimed` list below). More specific/longer patterns first.
 _KIND_PATTERNS = [
     ("reg_number", re.compile(r"(?<!\d)\d{15}(?!\d)|(?<!\d)\d{13}(?!\d)")),  # OGRN (RU): 13 or 15 digits
     ("tax_id", re.compile(r"(?<!\d)\d{12}(?!\d)|(?<!\d)\d{10}(?!\d)")),  # INN (RU) / loose SSN-ish: 10 or 12 digits
     ("date", re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b")),
-    ("amount", re.compile(r"\b\d[\d\s]*[.,]\d{2}\s?(?:руб\.?|₽|\$|USD|EUR|€)\b", re.IGNORECASE)),
+    # \b only after the letter-based markers (руб/USD/EUR) -- a symbol-only
+    # marker (₽/$/€) is never itself a \w char, so a trailing \b after it
+    # can never match (both neighbors are non-word), which silently made
+    # those three branches dead code before this fix.
+    ("amount", re.compile(r"\b\d[\d\s]*[.,]\d{2}\s?(?:руб\.?\b|₽|\$|USD\b|EUR\b|€)", re.IGNORECASE)),
     ("iban", re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b")),
     ("email", re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")),
     ("postal_code", re.compile(r"\b\d{6}\b|\b\d{5}(?:-\d{4})?\b")),
