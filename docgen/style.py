@@ -89,6 +89,15 @@ class ParagraphStyleConfig:
     space_after_pt_range: Tuple[float, float] = (0.0, 10.0)
     line_spacing_range: Tuple[float, float] = (1.0, 1.5)
     border_probability: float = 0.03  # rare decorative box around a paragraph
+    # Chance a heading paragraph also gets python-docx's built-in "Heading N"
+    # paragraph style (direct run formatting -- size/color/bold/etc -- is
+    # applied on top regardless, so this never changes how a heading looks;
+    # it only changes whether the paragraph carries real semantic "this is
+    # a heading" metadata). Not 1.0 by design: plenty of real business
+    # documents have headings that are only manually bolded/enlarged text,
+    # never touched the Word Styles gallery -- that "manual" look is
+    # deliberately kept as part of the variety, not treated as a defect.
+    named_heading_style_probability: float = 0.5
 
 
 @dataclass
@@ -252,6 +261,11 @@ class StyleSampler:
 
     def is_underline(self) -> bool:
         return self._record("underline", self.flip(self.config.paragraph.underline_probability))
+
+    def should_use_named_heading_style(self) -> bool:
+        return self._record(
+            "named_heading_style_used", self.flip(self.config.paragraph.named_heading_style_probability)
+        )
 
     def first_line_indent_cm(self) -> float:
         return self._record("first_line_indent_cm", self.uniform(self.config.paragraph.first_line_indent_cm_range))
