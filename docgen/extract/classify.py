@@ -2,11 +2,11 @@
 Regex/heuristic field classifier -- turns a block/cell's raw text into
 FieldSlots.
 
-_KIND_PATTERNS values MUST reuse docgen/content/synthetic_table.py's
-_column_kinds string keys ("tax_id", "reg_number", "date", "amount",
-"phone", "iban", "postal_code") wherever they overlap, plus a small
-prose-only addition ("email"), so a future generator can map
-FieldSlot.kind -> Faker/Mimesis provider with zero translation layer.
+_KIND_PATTERNS values MUST reuse docgen/content/kinds.py's column_kinds
+string keys ("tax_id", "reg_number", "date", "amount", "phone", "iban",
+"postal_code", "email") wherever they overlap, so docgen/fill/pipeline.py
+can map FieldSlot.kind -> Faker/Mimesis provider with zero translation
+layer.
 
 Pattern order is a priority order, not an arbitrary dict order: a 13-digit
 OGRN-shaped run of digits must never also register as a 10/12-digit tax_id
