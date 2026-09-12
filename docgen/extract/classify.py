@@ -4,9 +4,9 @@ FieldSlots.
 
 _KIND_PATTERNS values MUST reuse docgen/content/kinds.py's column_kinds
 string keys ("tax_id", "reg_number", "date", "amount", "phone", "iban",
-"postal_code", "email") wherever they overlap, so docgen/fill/pipeline.py
-can map FieldSlot.kind -> Faker/Mimesis provider with zero translation
-layer.
+"postal_code", "email", "bank_account") wherever they overlap, so
+docgen/fill/pipeline.py can map FieldSlot.kind -> Faker/Mimesis provider
+with zero translation layer.
 
 Pattern order is a priority order, not an arbitrary dict order: a 13-digit
 OGRN-shaped run of digits must never also register as a 10/12-digit tax_id
@@ -35,6 +35,13 @@ _KIND_PATTERNS = [
     ("iban", re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b")),
     ("email", re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")),
     ("postal_code", re.compile(r"\b\d{6}\b|\b\d{5}(?:-\d{4})?\b")),
+    # Must come after iban -- an IBAN's digit run alone can be exactly 20
+    # digits (e.g. "DE89370400440532013000"'s digits after the 2-letter
+    # country code), and bank_account must not steal that span from the
+    # more specific iban match. Must come before phone -- phone's pattern
+    # is a broad catch-all for any long digit run and would otherwise claim
+    # a bank account number first, mislabeling it as a phone number.
+    ("bank_account", re.compile(r"(?<!\d)\d{20}(?!\d)")),  # RU checking/correspondent account: 20 digits
     ("phone", re.compile(r"\+?\d[\d\-\s()]{8,}\d")),
 ]
 
