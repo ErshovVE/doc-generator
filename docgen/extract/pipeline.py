@@ -54,7 +54,7 @@ def extract_template(
                 blocks.extend(backend.analyze(image))
 
     all_pages = list(pages)
-    for shot_index, shot_path in enumerate(screenshots):
+    for shot_path in screenshots:
         image = Image.open(shot_path)
         page_index = len(all_pages)
         width_pt = image.width * 72 / dpi
