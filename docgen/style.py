@@ -116,6 +116,13 @@ class TableStyleConfig:
     header_row_bold: bool = True
     cell_padding_cm_range: Tuple[float, float] = (0.05, 0.2)
     nested_table_probability: float = 0.05  # chance a non-header cell holds a tiny table instead of text
+    # Sampled once per cell (header and data alike) -- without this, every
+    # table cell renders left-aligned regardless of what the paragraph-level
+    # `alignment_weights` config says, since a cell's paragraph is created
+    # fresh by python-docx and never goes through _style_paragraph_format.
+    cell_alignment_weights: Dict[str, float] = field(
+        default_factory=lambda: {"LEFT": 0.45, "CENTER": 0.4, "JUSTIFY": 0.15}
+    )
 
 
 @dataclass
@@ -299,6 +306,9 @@ class StyleSampler:
 
     def cell_should_nest_table(self) -> bool:
         return self._record("cell_nested_table", self.flip(self.config.table.nested_table_probability))
+
+    def cell_alignment(self) -> str:
+        return self._record("cell_alignment", self.weighted_choice(self.config.table.cell_alignment_weights))
 
     # -- page-level ---------------------------------------------------
 

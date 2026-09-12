@@ -348,3 +348,37 @@ def test_render_table_with_forced_border_style_never_gets_decorative_nested_tabl
     assert docx_table.cell(1, 1).text == "Acme LLC"
     assert len(docx_table.rows) == 2  # no extra rows/cols from a nested table
     assert len(docx_table.columns) == 2
+
+
+def test_bank_account_kind_generates_a_value_via_fill_template():
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[
+            TemplateBlock(
+                type="paragraph",
+                page_index=0,
+                text="Расчетный счет: 40817810900000012345",
+                slots=[FieldSlot(start=17, end=37, kind="bank_account", raw_text="40817810900000012345")],
+            )
+        ],
+    )
+    blocks = fill_template(doc, seed=1, locale="ru_RU")
+    text = blocks[0].text or ""
+    assert text.startswith("Расчетный счет: ")
+    assert "40817810900000012345" not in text
+
+
+def test_render_table_sets_an_explicit_cell_alignment():
+    # Table cells never went through _style_paragraph_format (only
+    # standalone paragraphs did), so a cell's paragraph.alignment stayed
+    # None (Word's implicit left) regardless of the sampler -- confirm it
+    # is now always explicitly set to one of the configured choices.
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=_table_content())], sampler)
+    docx_table = doc.tables[0]
+
+    for row in docx_table.rows:
+        for cell in row.cells:
+            assert cell.paragraphs[0].alignment is not None
