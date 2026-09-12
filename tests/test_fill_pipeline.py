@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Optional
 
 from docx.oxml.ns import qn
 
@@ -256,12 +257,13 @@ def test_fill_template_table_block_propagates_border_style():
     assert blocks[0].table.border_style == "horizontal_only"
 
 
-def _table_content() -> TableContent:
+def _table_content(border_style: Optional[str] = None) -> TableContent:
     return TableContent(
         rows=[
             [TableCellContent(text="Name", is_header=True), TableCellContent(text="Value", is_header=True)],
             [TableCellContent(text="Company"), TableCellContent(text="Acme LLC")],
-        ]
+        ],
+        border_style=border_style,
     )
 
 
@@ -272,8 +274,7 @@ def _tbl_borders_side(docx_table, side: str) -> str:
 
 
 def test_render_table_forces_none_border_style():
-    table_content = _table_content()
-    table_content.border_style = "none"
+    table_content = _table_content(border_style="none")
     sampler = StyleSampler(RandomStyleConfig(), seed=1)
     doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
     docx_table = doc.tables[0]
@@ -283,8 +284,7 @@ def test_render_table_forces_none_border_style():
 
 
 def test_render_table_forces_full_border_style():
-    table_content = _table_content()
-    table_content.border_style = "full"
+    table_content = _table_content(border_style="full")
     sampler = StyleSampler(RandomStyleConfig(), seed=1)
     doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
     docx_table = doc.tables[0]
@@ -294,8 +294,7 @@ def test_render_table_forces_full_border_style():
 
 
 def test_render_table_forces_horizontal_only_border_style():
-    table_content = _table_content()
-    table_content.border_style = "horizontal_only"
+    table_content = _table_content(border_style="horizontal_only")
     sampler = StyleSampler(RandomStyleConfig(), seed=1)
     doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
     docx_table = doc.tables[0]
