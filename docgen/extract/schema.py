@@ -8,7 +8,7 @@ confidence) onto them would leak an unrelated concern into every content
 source. This module stays dependency-free of docgen.content -- the two
 schemas are intentionally parallel, not shared, connected only by using the
 same BlockType values and the same FieldSlot.kind vocabulary as
-docgen/content/synthetic_table.py::_column_kinds.
+docgen/content/kinds.py::column_kinds.
 """
 from __future__ import annotations
 
