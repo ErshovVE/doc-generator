@@ -168,6 +168,8 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler,
             _render_table(target, nested, sampler, allow_nested=False)
         else:
             target.text = cell_content.text
+            if target.paragraphs:
+                target.paragraphs[0].alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.cell_alignment())
             if target.paragraphs and target.paragraphs[0].runs:
                 run = target.paragraphs[0].runs[0]
                 _style_run(run, sampler, is_heading=False)
