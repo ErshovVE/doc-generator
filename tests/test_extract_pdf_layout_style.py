@@ -198,3 +198,26 @@ def test_line_to_block_sets_left_indent_for_an_indented_label():
     block = _line_to_block(line, page_index=0, modal_size=11.0, left_margin=56.6, right_edge=552.9)
     assert block.alignment is None
     assert block.left_indent_pt == pytest.approx(226.4, abs=0.1)
+
+
+def test_assign_space_before_zero_for_tight_lines():
+    from docgen.extract.pdf_layout import _assign_space_before
+
+    blocks = [
+        TemplateBlock(type="paragraph", page_index=0, text="a", bbox=(56.6, 58.4, 552.9, 72.4)),
+        TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(56.6, 74.6, 552.9, 88.6)),  # gap=2.2pt
+    ]
+    _assign_space_before(blocks)
+    assert blocks[0].space_before_pt is None  # first block -- nothing to measure from
+    assert blocks[1].space_before_pt == 0.0
+
+
+def test_assign_space_before_real_gap_for_a_field_separator():
+    from docgen.extract.pdf_layout import _assign_space_before
+
+    blocks = [
+        TemplateBlock(type="paragraph", page_index=0, text="a", bbox=(56.6, 307.9, 278.8, 321.9)),
+        TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(56.6, 339.2, 154.6, 353.2)),  # gap=17.3pt
+    ]
+    _assign_space_before(blocks)
+    assert blocks[1].space_before_pt == pytest.approx(13.3, abs=0.1)  # 17.3 - _TIGHT_LINE_GAP_PT(4.0)

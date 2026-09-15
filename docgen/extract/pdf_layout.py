@@ -218,6 +218,37 @@ def _detect_left_indent(x0: float, left_margin: float, alignment: Optional[str])
     return round(indent, 1) if indent >= _LEFT_INDENT_MIN_PT else None
 
 
+# A gap at or below this (PDF points) between one block's bottom and the
+# next block's top is just the normal advance from one line to the next
+# within the same visual grouping (a wrapped multi-line field, tightly
+# stacked address lines) -- not a deliberate blank-line separator. Tuned
+# against the real form's own numbers: ~2.2pt within a tight group vs.
+# ~17-18pt between distinct fields (a full blank line at that font size).
+_TIGHT_LINE_GAP_PT = 4.0
+
+
+def _assign_space_before(blocks: List[TemplateBlock]) -> None:
+    """Sets space_before_pt in place, in document order, from the real
+    vertical gap between each consecutive pair of blocks (already sorted
+    by top) -- the part of the gap beyond a normal single-line advance
+    (_TIGHT_LINE_GAP_PT), so a tight group of lines gets ~0 extra space
+    and a deliberate blank-line separator gets it reproduced close to its
+    real size, instead of docgen.fill applying the same fixed spacing
+    everywhere regardless of what the source actually did."""
+    prev_bottom: Optional[float] = None
+    for block in blocks:
+        if block.bbox is None:
+            continue
+        top = block.bbox[1]
+        if prev_bottom is not None:
+            gap = top - prev_bottom
+            if gap > _TIGHT_LINE_GAP_PT:
+                block.space_before_pt = round(gap - _TIGHT_LINE_GAP_PT, 1)
+            else:
+                block.space_before_pt = 0.0
+        prev_bottom = block.bbox[3]
+
+
 def _collect_blank_bars(page: Any) -> List[Dict[str, float]]:
     """Fill-in-the-blank underlines in a real form are drawn as thin filled
     vector rectangles (pdfplumber `page.rects`), not text -- pdfplumber's
@@ -424,4 +455,6 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
         entries.append((block.bbox[1], block))
 
     entries.sort(key=lambda pair: pair[0])
-    return [block for _, block in entries]
+    final_blocks = [block for _, block in entries]
+    _assign_space_before(final_blocks)
+    return final_blocks

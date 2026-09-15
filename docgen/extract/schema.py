@@ -110,6 +110,16 @@ class TemplateBlock:
     # at all (see docgen/extract/pdf_layout.py::_detect_left_indent).
     # Always None when `alignment` is set (the two would just fight).
     left_indent_pt: Optional[float] = None
+    # Extra vertical gap (PDF points) above this block, beyond a normal
+    # single-line advance -- see docgen/extract/pdf_layout.py's post-sort
+    # gap pass in extract_page_blocks. None for the page's first block (no
+    # previous block to measure from). A real form/letter mixes lines that
+    # are tightly stacked (no extra gap -- a wrapped multi-line field, an
+    # address block) with lines separated by a deliberate blank line (a
+    # gap between distinct fields); without this, docgen.fill applied the
+    # same fixed spacing everywhere and every document came out visibly
+    # more spread out than its source.
+    space_before_pt: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -134,6 +144,7 @@ class TemplateBlock:
             "alignment": self.alignment,
             "trailing_blank_width_pt": self.trailing_blank_width_pt,
             "left_indent_pt": self.left_indent_pt,
+            "space_before_pt": self.space_before_pt,
         }
 
 

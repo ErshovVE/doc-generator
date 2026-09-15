@@ -578,3 +578,23 @@ def test_render_left_indent_override_applied():
     sampler = StyleSampler(RandomStyleConfig(), seed=1)
     doc = build_docx([block], sampler)
     assert doc.paragraphs[0].paragraph_format.left_indent == Pt(226.4)
+
+
+def test_render_space_before_override_forces_space_after_zero():
+    from docx.shared import Pt
+
+    block = ContentBlock(type="paragraph", text="tight", space_before_pt=0.0)
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    pf = doc.paragraphs[0].paragraph_format
+    assert pf.space_before == Pt(0.0)
+    assert pf.space_after == Pt(0)
+
+
+def test_render_space_before_override_uses_the_real_gap():
+    from docx.shared import Pt
+
+    block = ContentBlock(type="paragraph", text="gap", space_before_pt=13.3)
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    assert doc.paragraphs[0].paragraph_format.space_before == Pt(13.3)

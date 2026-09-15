@@ -11,11 +11,11 @@ convenience, not something docgen.fill itself needs. Install with:
 
 CAVEAT -- this is an approximation, not a faithful Word/LibreOffice
 render: mammoth converts .docx to *semantic* HTML and deliberately drops
-most direct/inline formatting that isn't a named paragraph style. Three of
+most direct/inline formatting that isn't a named paragraph style. Four of
 the properties that used to be silently dropped -- paragraph alignment,
-left-indent, and run underline -- are now patched back in (see
-_inject_paragraph_alignment and the "u => u" style_map below), since
-docgen.fill relies on all three to reproduce a real form's actual layout.
+left-indent, space-before, and run underline -- are now patched back in
+(see _inject_paragraph_alignment and the "u => u" style_map below), since
+docgen.fill relies on all four to reproduce a real form's actual layout.
 Still NOT preserved:
   - table width (`w:tblW`) -- a table will look full-width in the PNG
     preview regardless of what's actually stored in the .docx;
@@ -83,6 +83,9 @@ def _inject_paragraph_alignment(html_fragment: str, docx_path: Path) -> str:
         left_indent = paragraph.paragraph_format.left_indent
         if left_indent is not None:
             declarations.append(f"margin-left:{left_indent.pt}pt")
+        space_before = paragraph.paragraph_format.space_before
+        if space_before is not None:
+            declarations.append(f"margin-top:{space_before.pt}pt")
         if declarations:
             tag["style"] = ";".join(declarations)
     return str(soup)
@@ -99,6 +102,14 @@ td, th {{ border: 1px solid #999; padding: 4px 8px; }}
    invisible. white-space:pre keeps every space, so the underline
    actually shows at roughly its real width. */
 u {{ white-space: pre; }}
+/* The browser's own default p/h1-h6 top/bottom margins would otherwise
+   stack on top of the margin-top _inject_paragraph_alignment sets from
+   the real extracted space_before -- zero them here so that injected
+   value is the ONLY vertical gap between blocks, matching what the
+   .docx itself actually specifies (space_after is always forced to 0
+   alongside an extracted space_before -- see docgen/builder.py::
+   _style_paragraph_format). */
+p, h1, h2, h3, h4, h5, h6 {{ margin: 0; }}
 </style></head><body>{body}</body></html>"""
 
 

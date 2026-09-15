@@ -94,3 +94,6 @@ class ContentBlock:
     # `alignment` (docgen/extract/pdf_layout.py::_detect_left_indent never
     # sets both at once).
     left_indent_pt: Optional[float] = None
+    # Real vertical gap above this block (points), beyond a normal single-
+    # line advance -- see docgen/extract/schema.py's matching field.
+    space_before_pt: Optional[float] = None
