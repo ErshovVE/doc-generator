@@ -229,7 +229,21 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler)
         else:
             target.text = cell_content.text
             if target.paragraphs:
-                target.paragraphs[0].alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.cell_alignment())
+                cell_paragraph = target.paragraphs[0]
+                cell_paragraph.alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.cell_alignment())
+                # Word's default "Normal" style (space_after ~8-10pt,
+                # line_spacing ~1.08) otherwise applies unmodified inside a
+                # table cell -- every other paragraph in the document goes
+                # through _style_paragraph_format, but a cell's paragraph
+                # never did, so a table's rows came out visibly looser than
+                # the tight, no-gap look a real form/receipt table actually
+                # uses. Cells don't get first-line-indent or a page-level
+                # space_before override (neither means anything inside a
+                # cell); just kill the two spacing axes that visibly showed.
+                cell_pf = cell_paragraph.paragraph_format
+                cell_pf.space_before = Pt(0)
+                cell_pf.space_after = Pt(0)
+                cell_pf.line_spacing = sampler.line_spacing()
             if target.paragraphs and target.paragraphs[0].runs:
                 run = target.paragraphs[0].runs[0]
                 _style_run(run, sampler, is_heading=False)
