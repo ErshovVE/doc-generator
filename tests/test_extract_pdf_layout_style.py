@@ -221,3 +221,38 @@ def test_assign_space_before_real_gap_for_a_field_separator():
     ]
     _assign_space_before(blocks)
     assert blocks[1].space_before_pt == pytest.approx(13.3, abs=0.1)  # 17.3 - _TIGHT_LINE_GAP_PT(4.0)
+
+
+def test_extract_page_blocks_merges_multiple_same_row_blanks_into_one():
+    # A compound line like "«___» ________ 20__ г.    ______" has several
+    # short blank bars on the same row (day/month/year/signature) --
+    # previously only the widest was attached and the rest fell through to
+    # ugly standalone blank rows underneath; they should all merge into one
+    # combined trailing blank on the original line instead.
+    from types import SimpleNamespace
+
+    from docgen.extract.pdf_layout import extract_page_blocks
+
+    words = [
+        {"text": "«", "x0": 56.6, "x1": 65.2, "top": 650.4, "bottom": 664.5, "size": 14.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "»", "x0": 199.8, "x1": 208.0, "top": 650.4, "bottom": 664.5, "size": 14.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "20", "x0": 219.3, "x1": 232.0, "top": 650.4, "bottom": 664.5, "size": 14.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "г.", "x0": 247.6, "x1": 256.9, "top": 650.4, "bottom": 664.5, "size": 14.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+    ]
+    rects = [
+        {"x0": 65.2, "x1": 93.5, "top": 664.8, "bottom": 665.3},
+        {"x0": 107.7, "x1": 199.8, "top": 664.8, "bottom": 665.3},
+        {"x0": 219.3, "x1": 247.6, "top": 664.8, "bottom": 665.3},
+        {"x0": 367.0, "x1": 552.9, "top": 664.8, "bottom": 665.3},
+    ]
+    page = SimpleNamespace(
+        find_tables=lambda: [],
+        extract_words=lambda extra_attrs=None: words,
+        images=[],
+        rects=rects,
+    )
+    blocks = extract_page_blocks(page, page_index=0)
+    date_block = next(b for b in blocks if b.text and "20" in b.text)
+    assert date_block.trailing_blank_width_pt == pytest.approx(28.3 + 92.1 + 28.3 + 185.9, abs=0.5)
+    # no leftover standalone blank rows from this line's own bars
+    assert not any(b.text == "" for b in blocks)

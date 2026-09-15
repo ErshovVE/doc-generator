@@ -410,7 +410,13 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
     # with no line close enough above it is a standalone blank row (e.g. a
     # second blank line under a label, for a longer answer) and becomes its
     # own empty-text block so docgen.builder still renders an underline
-    # there.
+    # there. A row with SEVERAL same-row bars (a compound line like
+    # "«___» ________ 20__ г.        ______" -- day/month/year/signature,
+    # each its own short rule) gets them all summed into one combined
+    # trailing blank rather than only the widest one, with the rest
+    # otherwise falling through to standalone rows below the line -- a
+    # form's compound line rendering as 3 stray extra blank lines
+    # underneath it looked far worse than one wider-than-real blank.
     blank_bars = _collect_blank_bars(page)
     attached_bar_indices: set = set()
     standalone_blanks: List[TemplateBlock] = []
@@ -421,10 +427,9 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
         ]
         if not candidates:
             continue
-        best = max(candidates, key=lambda i: blank_bars[i]["x1"] - blank_bars[i]["x0"])
-        bar = blank_bars[best]
-        block.trailing_blank_width_pt = round(bar["x1"] - bar["x0"], 1)
-        attached_bar_indices.add(best)
+        total_width = sum(blank_bars[i]["x1"] - blank_bars[i]["x0"] for i in candidates)
+        block.trailing_blank_width_pt = round(total_width, 1)
+        attached_bar_indices.update(candidates)
     for i, bar in enumerate(blank_bars):
         if i in attached_bar_indices:
             continue
