@@ -177,6 +177,83 @@ class RandomStyleConfig:
     image: ImageStyleConfig = field(default_factory=ImageStyleConfig)
 
 
+def fill_style_config(base_font: str = "Times New Roman") -> RandomStyleConfig:
+    """A low-variance style config for docgen.fill/docgen.samples, as
+    opposed to the wide-open randomization RandomStyleConfig()'s defaults
+    give docgen.generate's from-scratch corpus.
+
+    docgen.generate wants every document -- and every block within one
+    document -- to vary, since the goal is a diverse training corpus.
+    docgen.fill's whole point is the opposite: reproduce ONE real
+    document's look with fake data swapped in, so every block should come
+    out in the SAME font/color/size/orientation, not a fresh random pick
+    per paragraph and per cell. Confirmed by actually opening filled
+    output: a real one-page form came out as multi-page A4 landscape with
+    7-9 different fonts and 6-9 different colors scattered across it --
+    every axis below collapses that same randomization down to one fixed
+    choice (or, where a knob is a probability rather than a choice, to 0.0
+    or 1.0) so the *pattern* of variation this file always used (still
+    driven by the same seeded StyleSampler, so nothing here is hardcoded
+    into the builder) degenerates to "always the same, safe choice."
+
+    Table border pattern is unaffected by this config for anything already
+    carrying a real extracted table_border_style (docgen/builder.py's
+    _render_table forces that regardless of table.* here) -- these table
+    settings only govern a table with no forced style, e.g. one docgen.fill
+    filled from a template whose extraction never classified a border."""
+    return RandomStyleConfig(
+        paragraph=ParagraphStyleConfig(
+            font_choices=[base_font],
+            heading_font_choices=[base_font],
+            body_font_size_pt_range=(11, 11),
+            heading_font_size_pt_range=(14, 14),
+            color_palette=[(0, 0, 0)],
+            random_color_probability=0.0,
+            bold_probability=0.0,
+            italic_probability=0.0,
+            underline_probability=0.0,
+            alignment_weights={"LEFT": 1.0},
+            first_line_indent_cm_range=(0.0, 0.0),
+            space_before_pt_range=(4.0, 4.0),
+            space_after_pt_range=(4.0, 4.0),
+            line_spacing_range=(1.15, 1.15),
+            border_probability=0.0,
+            named_heading_style_probability=1.0,
+        ),
+        table=TableStyleConfig(
+            named_style_probability=0.0,
+            border_probability=1.0,
+            border_style_choices=["single"],
+            border_width_pt_range=(1.0, 1.0),
+            border_color_palette=[(0, 0, 0)],
+            random_border_color_probability=0.0,
+            cell_shading_probability=0.0,
+            header_row_shading_probability=0.0,
+            header_row_bold=True,
+            cell_padding_cm_range=(0.1, 0.1),
+            nested_table_probability=0.0,
+            cell_alignment_weights={"LEFT": 1.0},
+        ),
+        page=PageStyleConfig(
+            landscape_probability=0.0,
+            margin_cm_range=(2.0, 2.0),
+            page_size_weights={"A4": 1.0},
+            header_probability=0.0,
+            footer_probability=0.0,
+            page_border_probability=0.0,
+            column_count_weights={1: 1.0},
+            toc_probability=0.0,
+            new_section_before_heading1_probability=0.0,
+            page_break_before_heading1_probability=0.0,
+        ),
+        image=ImageStyleConfig(
+            insertion_probability=1.0,
+            width_cm_range=(8.0, 8.0),
+            alignment_weights={"CENTER": 1.0},
+        ),
+    )
+
+
 class StyleSampler:
     """A single seeded RNG behind every random style decision the builder
     makes. Reuse one instance per document, never share it across
