@@ -9,7 +9,6 @@ means rewriting this file, not the content sources or the style config.
 from __future__ import annotations
 
 import io
-import random
 from datetime import date
 from typing import Dict, List, Optional, Tuple
 
@@ -204,22 +203,12 @@ def _layout_table_grid(table_content: TableContent) -> Tuple[int, int, List[Plac
     return n_rows, max_col, placements
 
 
-def _make_nested_table_content(rng: random.Random) -> TableContent:
-    """A tiny, content-free grid used when a cell is chosen to hold a
-    nested table instead of text -- not meant to look realistic, just to
-    exercise (and let a model be trained on) table-in-table structure."""
-    n_rows, n_cols = rng.randint(2, 3), rng.randint(2, 3)
-    rows = [
-        [TableCellContent(text=f"{chr(65 + c)}{r + 1}", is_header=(r == 0)) for c in range(n_cols)]
-        for r in range(n_rows)
-    ]
-    return TableContent(rows=rows)
-
-
-def _render_table(container, table_content: TableContent, sampler: StyleSampler, allow_nested: bool):
+def _render_table(container, table_content: TableContent, sampler: StyleSampler):
     """Render `table_content` into `container`, which is either a Document
-    (top-level table) or a _Cell (nested table) -- both expose
-    `.add_table(rows, cols)`, so the same code renders either."""
+    (top-level table) or a _Cell (a cell whose own content is itself a
+    table, when a content source ever sets TableCellContent.nested_table)
+    -- both expose `.add_table(rows, cols)`, so the same code renders
+    either."""
     n_rows, n_cols, placements = _layout_table_grid(table_content)
     if n_rows == 0 or n_cols == 0:
         return None
@@ -235,24 +224,8 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler,
         )
         set_cell_margins(target, padding_cm, padding_cm, padding_cm, padding_cm)
 
-        nested = cell_content.nested_table
-        # table_content.border_style is not None means this table's shape
-        # came from a real extracted template (docgen.fill) -- its cells
-        # already hold faithfully-filled data (docgen/fill/pipeline.py),
-        # so replacing one with a content-free decorative nested table
-        # (meant to add structural variety to docgen.generate's from-
-        # scratch synthetic tables) would silently destroy that data.
-        if (
-            nested is None
-            and allow_nested
-            and not cell_content.is_header
-            and table_content.border_style is None
-            and sampler.cell_should_nest_table()
-        ):
-            nested = _make_nested_table_content(sampler.rng)
-
-        if nested is not None:
-            _render_table(target, nested, sampler, allow_nested=False)
+        if cell_content.nested_table is not None:
+            _render_table(target, cell_content.nested_table, sampler)
         else:
             target.text = cell_content.text
             if target.paragraphs:
@@ -311,7 +284,7 @@ def _add_table_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSam
         caption_run.italic = True
         caption_run.font.size = Pt(max(8, sampler.body_font_size() - 1))
 
-    _render_table(doc, table_content, sampler, allow_nested=True)
+    _render_table(doc, table_content, sampler)
     doc.add_paragraph()  # breathing room so the next block doesn't hug the table
 
 
