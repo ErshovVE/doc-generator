@@ -177,7 +177,9 @@ class RandomStyleConfig:
     image: ImageStyleConfig = field(default_factory=ImageStyleConfig)
 
 
-def fill_style_config(base_font: str = "Times New Roman") -> RandomStyleConfig:
+def fill_style_config(
+    base_font: str = "Times New Roman", landscape: bool = False, page_size: str = "A4"
+) -> RandomStyleConfig:
     """A low-variance style config for docgen.fill/docgen.samples, as
     opposed to the wide-open randomization RandomStyleConfig()'s defaults
     give docgen.generate's from-scratch corpus.
@@ -195,6 +197,19 @@ def fill_style_config(base_font: str = "Times New Roman") -> RandomStyleConfig:
     or 1.0) so the *pattern* of variation this file always used (still
     driven by the same seeded StyleSampler, so nothing here is hardcoded
     into the builder) degenerates to "always the same, safe choice."
+
+    This is only ever the FALLBACK now, not the whole story: a heading/
+    paragraph/list block that carries its own extracted font_name/size/
+    bold/italic/color_rgb (docgen/extract/pdf_layout.py read those off the
+    source PDF's real glyphs; see docgen/content/base.py::ContentBlock)
+    overrides these paragraph.* settings entirely in docgen/builder.py's
+    _style_run -- base_font/color here only apply where extraction didn't
+    recover a value for that particular block (e.g. an unrecognized font,
+    or a table cell, which isn't extracted per-cell at all yet).
+    `landscape`/`page_size` should reflect the source PDF's own page
+    (see docgen/fill/pipeline.py::is_landscape_page) for the same reason:
+    the page geometry isn't a per-block thing extraction can override
+    later, so it has to be decided here, up front.
 
     Table border pattern is unaffected by this config for anything already
     carrying a real extracted table_border_style (docgen/builder.py's
@@ -235,9 +250,9 @@ def fill_style_config(base_font: str = "Times New Roman") -> RandomStyleConfig:
             cell_alignment_weights={"LEFT": 1.0},
         ),
         page=PageStyleConfig(
-            landscape_probability=0.0,
+            landscape_probability=1.0 if landscape else 0.0,
             margin_cm_range=(2.0, 2.0),
-            page_size_weights={"A4": 1.0},
+            page_size_weights={page_size: 1.0},
             header_probability=0.0,
             footer_probability=0.0,
             page_border_probability=0.0,
