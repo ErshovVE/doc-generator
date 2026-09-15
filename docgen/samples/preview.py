@@ -60,18 +60,27 @@ def _preserve_blank_run_whitespace(html_fragment: str) -> str:
 # leaving it unset avoids overriding the surrounding block's own styling.
 _ALIGNMENT_CSS = {1: "center", 2: "right", 3: "justify"}
 
-# Fonts docgen/style.py's DEFAULT_FONTS actually uses -> a CSS font stack
-# with a same-genre fallback, in case the rendering host lacks the exact
-# family (the same "font substitution" concern noted there).
+# Fonts docgen/style.py's DEFAULT_FONTS actually uses -> a CSS font stack.
+# Metric-compatible substitutes (Liberation Serif/Sans/Mono, the same ones
+# LibreOffice itself substitutes Times New Roman/Arial/Courier New with by
+# default) go FIRST, not last -- this dev sandbox has neither Times New
+# Roman nor Georgia installed (`fc-list`), so without them the browser
+# fell through past the named font entirely to a wider ungrelated serif,
+# and a line laid out flush to its real available width in the source PDF
+# (Times New Roman's actual metrics) wrapped in the preview that wouldn't
+# wrap in the real .docx (Word/LibreOffice, using Times New Roman or its
+# own Liberation Serif substitute, both narrower). DejaVu Sans is the
+# closest installed match for Verdana/Tahoma, though not metric-identical
+# the way Liberation is for the three below it.
 _FONT_FAMILY_CSS = {
-    "times new roman": "'Times New Roman', Georgia, serif",
-    "georgia": "Georgia, serif",
-    "cambria": "Cambria, Georgia, serif",
-    "calibri": "Calibri, Arial, sans-serif",
-    "verdana": "Verdana, sans-serif",
-    "tahoma": "Tahoma, sans-serif",
-    "courier new": "'Courier New', monospace",
-    "arial": "Arial, sans-serif",
+    "times new roman": "'Liberation Serif', 'Times New Roman', Georgia, serif",
+    "georgia": "'Liberation Serif', Georgia, serif",
+    "cambria": "'Liberation Serif', Cambria, Georgia, serif",
+    "calibri": "'Liberation Sans', Calibri, Arial, sans-serif",
+    "verdana": "'DejaVu Sans', Verdana, sans-serif",
+    "tahoma": "'DejaVu Sans', Tahoma, sans-serif",
+    "courier new": "'Liberation Mono', 'Courier New', monospace",
+    "arial": "'Liberation Sans', Arial, sans-serif",
 }
 
 

@@ -256,3 +256,36 @@ def test_extract_page_blocks_merges_multiple_same_row_blanks_into_one():
     assert date_block.trailing_blank_width_pt == pytest.approx(28.3 + 92.1 + 28.3 + 185.9, abs=0.5)
     # no leftover standalone blank rows from this line's own bars
     assert not any(b.text == "" for b in blocks)
+
+
+def test_extract_page_blocks_rejects_a_bar_that_starts_before_the_line_begins():
+    # Regression: a blank-bar grid row (e.g. one of several repeating rows
+    # under a DIFFERENT, earlier line) can land within the vertical
+    # attach-tolerance above an unrelated, more-indented line without
+    # actually being that line's trailing blank -- if its left edge sits
+    # well before the line's own left edge, it must not attach (it
+    # previously inflated a caption's rendered width by 200+pt, wrapping a
+    # line that fit on one row in the source PDF onto two in the .docx).
+    from types import SimpleNamespace
+
+    from docgen.extract.pdf_layout import extract_page_blocks
+
+    words = [
+        {"text": "(caption)", "x0": 317.8, "x1": 400.0, "top": 179.0, "bottom": 189.0, "size": 10.0, "fontname": "TimesNewRomanPS-ItalicMT", "non_stroking_color": (0.0,)},
+    ]
+    rects = [
+        # starts at x0=302.6 -- BEFORE the line's own x0=317.8 -- an
+        # unrelated grid-row bar, not this line's trailing blank.
+        {"x0": 302.6, "x1": 552.9, "top": 189.4, "bottom": 189.9},
+    ]
+    page = SimpleNamespace(
+        find_tables=lambda: [],
+        extract_words=lambda extra_attrs=None: words,
+        images=[],
+        rects=rects,
+    )
+    blocks = extract_page_blocks(page, page_index=0)
+    caption_block = next(b for b in blocks if b.text == "(caption)")
+    assert caption_block.trailing_blank_width_pt is None
+    # the bar becomes its own standalone blank row instead of being dropped
+    assert any(b.text == "" and b.trailing_blank_width_pt is not None for b in blocks)
