@@ -551,6 +551,24 @@ def test_render_table_sets_an_explicit_cell_alignment():
             assert cell.paragraphs[0].alignment is not None
 
 
+def test_render_table_cells_get_zero_paragraph_spacing():
+    # Table cell paragraphs never went through any paragraph-format setup
+    # at all -- Word's default "Normal" style spacing (space_after ~8-10pt)
+    # applied unmodified, making every table look visibly looser than a
+    # real form/receipt table's tight, no-gap rows.
+    from docx.shared import Pt
+
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=_table_content())], sampler)
+    docx_table = doc.tables[0]
+
+    for row in docx_table.rows:
+        for cell in row.cells:
+            pf = cell.paragraphs[0].paragraph_format
+            assert pf.space_before == Pt(0)
+            assert pf.space_after == Pt(0)
+
+
 def test_render_left_indent_override_applied():
     from docx.shared import Pt
 
