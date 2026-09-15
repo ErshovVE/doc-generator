@@ -166,6 +166,20 @@ _BLANK_BAR_MAX_HEIGHT_PT = 2.0
 # starts within this many points of that line's bottom -- i.e. it's really
 # on the same visual row ("Label: ______"), not a separate blank row.
 _BLANK_BAR_ATTACH_TOLERANCE_PT = 3.0
+# ...and only when the bar's own left edge is at or after (allowing a
+# small rounding allowance) the line's own LEFT edge -- not its right edge,
+# since a compound line's inline blanks (e.g. "«___» ________ 20__ г." --
+# day/month/year, each its own short rule positioned WITHIN the line's own
+# text span, not after it) legitimately start well before the line's text
+# ends. This still rejects a bar that starts before the line even begins:
+# a grid of repeating blank rows (several rows sharing one left edge, e.g.
+# under "от" in the form this was tuned against) can put one of those
+# rows' bars within the vertical tolerance above a *different*, unrelated,
+# more-indented line -- attaching it there without this check inflated
+# that line's rendered width by the whole bar, in one real case over
+# 200pt of pure overlap, wrapping a line that fit on one row in the source
+# PDF onto two in the rendered .docx.
+_BLANK_BAR_X_OVERLAP_TOLERANCE_PT = 5.0
 
 
 def _text_margins(lines: List[List[Dict[str, Any]]]) -> Tuple[float, float]:
@@ -423,7 +437,9 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
     for block in line_blocks:
         candidates = [
             i for i, bar in enumerate(blank_bars)
-            if i not in attached_bar_indices and 0 <= (bar["top"] - block.bbox[3]) <= _BLANK_BAR_ATTACH_TOLERANCE_PT
+            if i not in attached_bar_indices
+            and 0 <= (bar["top"] - block.bbox[3]) <= _BLANK_BAR_ATTACH_TOLERANCE_PT
+            and bar["x0"] >= block.bbox[0] - _BLANK_BAR_X_OVERLAP_TOLERANCE_PT
         ]
         if not candidates:
             continue
