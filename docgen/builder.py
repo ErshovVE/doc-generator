@@ -11,7 +11,7 @@ from __future__ import annotations
 import io
 import random
 from datetime import date
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from docx import Document
 from docx.document import Document as DocumentObject
@@ -38,13 +38,32 @@ from .oxml_extras import (
 from .style import StyleSampler
 
 
-def _style_run(run, sampler: StyleSampler, is_heading: bool, level: int = 1) -> None:
-    run.font.name = sampler.heading_font() if is_heading else sampler.body_font()
-    run.font.size = Pt(sampler.heading_font_size(level) if is_heading else sampler.body_font_size())
-    run.font.color.rgb = RGBColor(*sampler.text_color())
-    run.font.bold = sampler.is_bold()
-    run.font.italic = sampler.is_italic()
-    run.font.underline = sampler.is_underline()
+def _style_run(
+    run, sampler: StyleSampler, is_heading: bool, level: int = 1, style_override: Optional[ContentBlock] = None
+) -> None:
+    """Apply run-level styling, preferring whatever `style_override` (the
+    source ContentBlock) actually carries -- real font/size/weight/color
+    docgen/extract/pdf_layout.py read off a source PDF's glyphs, propagated
+    through by docgen/fill/pipeline.py -- over a fresh StyleSampler roll for
+    that axis. A block docgen.generate/docgen.samples builds from scratch
+    never sets these fields, so every axis there still comes from the
+    sampler exactly as before; only extraction-backed axes are overridden,
+    one at a time, not all-or-nothing."""
+    override = style_override
+
+    run.font.name = (override.font_name if override else None) or (
+        sampler.heading_font() if is_heading else sampler.body_font()
+    )
+    run.font.size = Pt(
+        override.font_size_pt if override and override.font_size_pt is not None
+        else (sampler.heading_font_size(level) if is_heading else sampler.body_font_size())
+    )
+    run.font.color.rgb = RGBColor(
+        *(override.color_rgb if override and override.color_rgb is not None else sampler.text_color())
+    )
+    run.font.bold = override.bold if override and override.bold is not None else sampler.is_bold()
+    run.font.italic = override.italic if override and override.italic is not None else sampler.is_italic()
+    run.font.underline = sampler.is_underline()  # extraction never recovers underline; always sampled
 
 
 def _style_paragraph_format(paragraph, sampler: StyleSampler) -> None:
@@ -80,7 +99,7 @@ def _add_text_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSamp
         # is kept as deliberate variety, not replaced outright.
         paragraph.style = doc.styles[f"Heading {max(1, min(block.level, 9))}"]
     run = paragraph.add_run(block.text)
-    _style_run(run, sampler, is_heading=is_heading, level=block.level)
+    _style_run(run, sampler, is_heading=is_heading, level=block.level, style_override=block)
     _style_paragraph_format(paragraph, sampler)
     _maybe_add_paragraph_border(paragraph, sampler)
 
@@ -93,7 +112,7 @@ def _add_list_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSamp
     for item in list_content.items:
         paragraph = doc.add_paragraph(style=style_name)
         run = paragraph.add_run(item)
-        _style_run(run, sampler, is_heading=False)
+        _style_run(run, sampler, is_heading=False, style_override=block)
 
 
 Placement = Tuple[int, int, int, int, TableCellContent]

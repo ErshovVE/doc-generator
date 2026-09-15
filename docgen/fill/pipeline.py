@@ -33,6 +33,7 @@ real list-item extraction.
 from __future__ import annotations
 
 import random
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -111,12 +112,23 @@ def _fill_block(
             image_content = ImageContent(source_url="", alt_text=block.image_alt or "")
         return ContentBlock(type="image", image=image_content, level=block.level)
 
-    # heading / paragraph / list all key off block.text the same way.
+    # heading / paragraph / list all key off block.text the same way, and
+    # all three carry over whatever real styling docgen.extract recovered
+    # (see docgen/extract/schema.py's TemplateBlock.font_name et al.) --
+    # docgen/builder.py::_style_run prefers these over StyleSampler when set.
     text = _substitute_slots(block.text or "", block.slots, providers, kinds)
     if block.type == "list":
         items = text.split("\n") if text else []
-        return ContentBlock(type="list", list=ListContent(items=items), level=block.level)
-    return ContentBlock(type=block.type, text=text, level=block.level)
+        return ContentBlock(
+            type="list", list=ListContent(items=items), level=block.level,
+            font_name=block.font_name, font_size_pt=block.font_size_pt,
+            bold=block.bold, italic=block.italic, color_rgb=block.color_rgb,
+        )
+    return ContentBlock(
+        type=block.type, text=text, level=block.level,
+        font_name=block.font_name, font_size_pt=block.font_size_pt,
+        bold=block.bold, italic=block.italic, color_rgb=block.color_rgb,
+    )
 
 
 def fill_template(
@@ -135,6 +147,27 @@ def fill_template(
     local_image_paths = list_local_images(local_image_dirs) if local_image_dirs else []
 
     return [_fill_block(block, providers, kinds, local_image_paths, rng) for block in doc.blocks]
+
+
+def dominant_font(blocks: List[ContentBlock], default: str = "Times New Roman") -> str:
+    """The most common extracted font_name across `blocks`, for use as the
+    fallback base font (docgen/style.py::fill_style_config's `base_font`)
+    on whichever blocks/cells didn't get their own extracted style -- e.g.
+    table cells, or a heading whose font_name normalization came back None.
+    Falls back to `default` when no block carries an extracted font at all
+    (a template with no PDF style info, or a docgen.samples build)."""
+    counts = Counter(b.font_name for b in blocks if b.font_name)
+    return counts.most_common(1)[0][0] if counts else default
+
+
+def is_landscape_page(doc: TemplateDocument) -> bool:
+    """Whether the source PDF's first page is wider than it is tall --
+    drives fill_style_config's `landscape` param so a filled document
+    keeps the source's actual orientation instead of a random one."""
+    if not doc.pages:
+        return False
+    page = doc.pages[0]
+    return page.width_pt > page.height_pt
 
 
 def _bbox_from_list(raw: Optional[List[float]]) -> Optional[BBox]:
@@ -176,6 +209,11 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
         ),
         image_alt=raw.get("image_alt"),
         table_border_style=raw.get("table_border_style"),
+        font_name=raw.get("font_name"),
+        font_size_pt=raw.get("font_size_pt"),
+        bold=raw.get("bold"),
+        italic=raw.get("italic"),
+        color_rgb=(tuple(raw["color_rgb"]) if raw.get("color_rgb") is not None else None),
     )
 
 

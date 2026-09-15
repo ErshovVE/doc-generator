@@ -75,6 +75,20 @@ class TemplateBlock:
     table_rows: Optional[List[List[TemplateTableCell]]] = None  # for table
     image_alt: Optional[str] = None  # for image (no bytes stored)
     table_border_style: Optional[TableBorderStyle] = None  # for table
+    # Real text styling read off the PDF's own glyphs (see
+    # docgen/extract/pdf_layout.py::_line_to_block) -- for heading/paragraph/
+    # list blocks only, None for table/image. font_name is already normalized
+    # to one of docgen/style.py's DEFAULT_FONTS (or None if the source font
+    # couldn't be matched to a safe substitute); color_rgb is converted from
+    # whatever colorspace the PDF used (grayscale/RGB/CMYK) to 8-bit RGB.
+    # Lets docgen.fill reproduce the source document's actual look instead
+    # of a generic fallback -- see docgen/style.py::fill_style_config, which
+    # a block still falls back to when a given axis wasn't recovered here.
+    font_name: Optional[str] = None
+    font_size_pt: Optional[float] = None
+    bold: Optional[bool] = None
+    italic: Optional[bool] = None
+    color_rgb: Optional[Tuple[int, int, int]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -91,6 +105,11 @@ class TemplateBlock:
             ),
             "image_alt": self.image_alt,
             "table_border_style": self.table_border_style,
+            "font_name": self.font_name,
+            "font_size_pt": self.font_size_pt,
+            "bold": self.bold,
+            "italic": self.italic,
+            "color_rgb": list(self.color_rgb) if self.color_rgb is not None else None,
         }
 
 

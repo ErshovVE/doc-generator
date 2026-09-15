@@ -11,13 +11,85 @@ whether to fall back to a vision backend instead (see docgen/extract/pipeline.py
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 from .schema import TableBorderStyle, TemplateBlock, TemplateTableCell
 
 _MIN_TEXT_LAYER_CHARS = 20
 _Y_TOLERANCE_PT = 2.0
 _HEADING_SIZE_RATIO = 1.3
+
+# Substring match against a PDF fontname (already lowercased, subset tag
+# stripped) -> the nearest docgen/style.py::DEFAULT_FONTS entry known to
+# render/substitute safely in both Word and LibreOffice. Order matters:
+# checked top to bottom, first hit wins ("helvetica" before a hypothetical
+# "helveticaneue" variant would still match the same entry either way, but
+# keep the more specific names first as this list grows).
+_FONT_NAME_HINTS: List[Tuple[str, str]] = [
+    ("times", "Times New Roman"),
+    ("georgia", "Georgia"),
+    ("cambria", "Cambria"),
+    ("calibri", "Calibri"),
+    ("verdana", "Verdana"),
+    ("tahoma", "Tahoma"),
+    ("consolas", "Courier New"),
+    ("courier", "Courier New"),
+    ("arial", "Arial"),
+    ("helvetica", "Arial"),
+]
+
+
+def _normalize_font_name(raw_fontname: Optional[str]) -> Optional[str]:
+    """Map a raw PDF /BaseFont name (often subsetted, e.g. "ABCDEF+Arial-
+    BoldMT") to one of docgen/style.py's known-safe font families, or None
+    if it doesn't recognizably match any of them -- callers fall back to a
+    generic default font rather than writing an arbitrary PDF-internal font
+    name into the .docx, which a rendering host may not have installed."""
+    if not raw_fontname:
+        return None
+    name = raw_fontname.split("+", 1)[-1].lower()
+    for hint, safe_name in _FONT_NAME_HINTS:
+        if hint in name:
+            return safe_name
+    return None
+
+
+def _is_italic_fontname(fontname: Optional[str]) -> bool:
+    lowered = (fontname or "").lower()
+    return "italic" in lowered or "oblique" in lowered
+
+
+def _channel_to_255(value: float) -> int:
+    return max(0, min(255, round(value * 255)))
+
+
+def _color_from_non_stroking(value: Any) -> Optional[Tuple[int, int, int]]:
+    """pdfplumber's `non_stroking_color` char attribute is colorspace-
+    dependent: a single float (grayscale), a 3-tuple (RGB), or a 4-tuple
+    (CMYK), each channel in 0.0-1.0 -- convert whichever shows up to an
+    8-bit RGB triple docx.shared.RGBColor can use directly."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        v = _channel_to_255(value)
+        return (v, v, v)
+    if len(value) == 1:
+        v = _channel_to_255(value[0])
+        return (v, v, v)
+    if len(value) == 3:
+        return tuple(_channel_to_255(c) for c in value)  # type: ignore[return-value]
+    if len(value) == 4:
+        c, m, y, k = value
+        r = _channel_to_255((1 - c) * (1 - k))
+        g = _channel_to_255((1 - m) * (1 - k))
+        b = _channel_to_255((1 - y) * (1 - k))
+        return (r, g, b)
+    return None
+
+
+def _modal(values: List[Any]) -> Optional[Any]:
+    present = [v for v in values if v is not None]
+    return Counter(present).most_common(1)[0][0] if present else None
 
 
 def has_text_layer(page: Any) -> bool:
@@ -73,12 +145,26 @@ def _line_to_block(line: List[Dict[str, Any]], page_index: int, modal_size: floa
     top = min(w["top"] for w in line)
     bottom = max(w["bottom"] for w in line)
     is_heading = _is_heading_line(line, modal_size)
+    # Majority vote across the line's words for each style axis, not just
+    # the first word's -- a line is occasionally split mid-run (e.g. a bold
+    # label followed by a plain value) and the block-level style should
+    # reflect how most of the line actually looks.
+    font_name = _normalize_font_name(_modal([w.get("fontname") for w in line]))
+    size_value = _modal([round(w["size"], 1) for w in line])
+    is_italic = any(_is_italic_fontname(w.get("fontname")) for w in line)
+    is_bold = any("bold" in (w.get("fontname") or "").lower() for w in line)
+    color_rgb = _color_from_non_stroking(_modal([w.get("non_stroking_color") for w in line]))
     return TemplateBlock(
         type="heading" if is_heading else "paragraph",
         page_index=page_index,
         text=text,
         level=1 if is_heading else 1,
         bbox=(x0, top, x1, bottom),
+        font_name=font_name,
+        font_size_pt=size_value,
+        bold=is_bold,
+        italic=is_italic,
+        color_rgb=color_rgb,
     )
 
 
@@ -129,7 +215,7 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
     tables = page.find_tables()
     table_bboxes = [tuple(t.bbox) for t in tables]
 
-    all_words = page.extract_words(extra_attrs=["size", "fontname"])
+    all_words = page.extract_words(extra_attrs=["size", "fontname", "non_stroking_color"])
     body_words = [
         w for w in all_words
         if not any(_point_in_bbox((w["x0"] + w["x1"]) / 2, (w["top"] + w["bottom"]) / 2, bbox) for bbox in table_bboxes)

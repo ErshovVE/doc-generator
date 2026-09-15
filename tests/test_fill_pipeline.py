@@ -89,6 +89,81 @@ def test_fill_template_converts_heading_and_paragraph_blocks():
     assert (blocks[1].text or "").startswith("INN ")
 
 
+def test_fill_template_propagates_extracted_style_onto_content_blocks():
+    # docgen/extract/pdf_layout.py reads real font/size/weight/color off the
+    # source PDF's glyphs onto TemplateBlock -- fill_template must carry
+    # that through to ContentBlock so docgen/builder.py can use it instead
+    # of a random StyleSampler pick (the actual point of this session's fix).
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[
+            TemplateBlock(
+                type="heading", page_index=0, text="ЗАЯВЛЕНИЕ", level=1,
+                font_name="Times New Roman", font_size_pt=14.0, bold=True, italic=False, color_rgb=(0, 0, 0),
+            ),
+        ],
+    )
+    blocks = fill_template(doc, seed=1, locale="ru_RU")
+    assert blocks[0].font_name == "Times New Roman"
+    assert blocks[0].font_size_pt == 14.0
+    assert blocks[0].bold is True
+    assert blocks[0].italic is False
+    assert blocks[0].color_rgb == (0, 0, 0)
+
+
+def test_dominant_font_picks_the_most_common_extracted_font():
+    from docgen.fill.pipeline import dominant_font
+
+    blocks = [
+        ContentBlock(type="paragraph", text="a", font_name="Arial"),
+        ContentBlock(type="paragraph", text="b", font_name="Arial"),
+        ContentBlock(type="paragraph", text="c", font_name="Tahoma"),
+    ]
+    assert dominant_font(blocks) == "Arial"
+
+
+def test_dominant_font_falls_back_to_default_when_nothing_extracted():
+    from docgen.fill.pipeline import dominant_font
+
+    blocks = [ContentBlock(type="paragraph", text="a")]
+    assert dominant_font(blocks) == "Times New Roman"
+    assert dominant_font(blocks, default="Arial") == "Arial"
+
+
+def test_is_landscape_page_reads_first_page_dimensions():
+    from docgen.fill.pipeline import is_landscape_page
+
+    portrait_doc = TemplateDocument(
+        source_pdf="x", extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)], blocks=[],
+    )
+    landscape_doc = TemplateDocument(
+        source_pdf="x", extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=842.0, height_pt=595.0, dpi=200)], blocks=[],
+    )
+    assert is_landscape_page(portrait_doc) is False
+    assert is_landscape_page(landscape_doc) is True
+
+
+def test_render_run_prefers_extracted_style_over_sampler():
+    # A block carrying its own extracted font/size/color/bold must win over
+    # whatever StyleSampler would otherwise pick -- this is what lets a
+    # filled document reproduce its source's real look block by block.
+    block = ContentBlock(
+        type="heading", text="ЗАЯВЛЕНИЕ", level=1,
+        font_name="Tahoma", font_size_pt=16.0, bold=True, italic=False, color_rgb=(10, 20, 30),
+    )
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    run = doc.paragraphs[0].runs[0]
+    assert run.font.name == "Tahoma"
+    assert run.font.size.pt == 16.0
+    assert run.font.bold is True
+    assert run.font.color.rgb[0] == 10 and run.font.color.rgb[1] == 20 and run.font.color.rgb[2] == 30
+
+
 def test_fill_template_converts_table_block_preserving_shape():
     doc = TemplateDocument(
         source_pdf="fixture.pdf",

@@ -10,7 +10,21 @@ from typing import List, Optional
 
 from ..builder import build_docx
 from ..style import StyleSampler, fill_style_config
-from .pipeline import fill_template, load_template
+from .pipeline import dominant_font, fill_template, is_landscape_page, load_template
+
+_LETTER_SIZE_PT = (612.0, 792.0)
+_PAGE_SIZE_TOLERANCE_PT = 10.0
+
+
+def _page_size_name(doc) -> str:
+    if not doc.pages:
+        return "A4"
+    page = doc.pages[0]
+    w, h = sorted((page.width_pt, page.height_pt))
+    letter_w, letter_h = sorted(_LETTER_SIZE_PT)
+    if abs(w - letter_w) < _PAGE_SIZE_TOLERANCE_PT and abs(h - letter_h) < _PAGE_SIZE_TOLERANCE_PT:
+        return "Letter"
+    return "A4"
 
 
 def _fill_one_document(
@@ -26,8 +40,15 @@ def _fill_one_document(
     # fill_style_config(), not RandomStyleConfig() -- a real extracted
     # document should render as one coherent document, not a per-block
     # random patchwork of fonts/colors/orientation (see fill_style_config's
-    # docstring for what that looked like before this fix).
-    sampler = StyleSampler(fill_style_config(), seed=doc_seed)
+    # docstring for what that looked like before this fix). base_font/
+    # landscape/page_size reflect this specific document's own extracted
+    # style/geometry -- most blocks now carry their own extracted font/
+    # size/color/weight directly (see ContentBlock.font_name et al.), so
+    # base_font here is only the fallback for anything that didn't.
+    config = fill_style_config(
+        base_font=dominant_font(blocks), landscape=is_landscape_page(doc), page_size=_page_size_name(doc)
+    )
+    sampler = StyleSampler(config, seed=doc_seed)
     docx = build_docx(blocks, sampler)
     out_path = out_dir / f"{index:04d}_{template_path.stem}_seed{doc_seed}.docx"
     docx.save(str(out_path))

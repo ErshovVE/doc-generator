@@ -12,7 +12,7 @@ was generated.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, Tuple
 
 BlockType = Literal["heading", "paragraph", "table", "image", "list"]
 
@@ -68,3 +68,16 @@ class ContentBlock:
     # optional rather than defaulting to a fake language so stats can
     # report it honestly as "unknown").
     language: Optional[str] = None
+    # Real text styling carried over from an extracted TemplateBlock (see
+    # docgen/extract/schema.py's matching fields) -- set only by
+    # docgen/fill/pipeline.py for a heading/paragraph/list block that came
+    # from a real PDF; None for anything docgen.generate builds from
+    # scratch. docgen/builder.py::_style_run uses whichever of these are
+    # not None instead of sampling that axis from StyleSampler, so a filled
+    # document reproduces its source's actual font/size/color/weight
+    # rather than a generic fallback.
+    font_name: Optional[str] = None
+    font_size_pt: Optional[float] = None
+    bold: Optional[bool] = None
+    italic: Optional[bool] = None
+    color_rgb: Optional[Tuple[int, int, int]] = None
