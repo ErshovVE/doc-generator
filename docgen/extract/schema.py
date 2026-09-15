@@ -89,6 +89,20 @@ class TemplateBlock:
     bold: Optional[bool] = None
     italic: Optional[bool] = None
     color_rgb: Optional[Tuple[int, int, int]] = None
+    # Paragraph alignment inferred from the line's bbox vs. the page's own
+    # left/right text margins (see docgen/extract/pdf_layout.py::
+    # _detect_alignment) -- "left"/"center"/"right", or None to leave the
+    # decision to docgen/style.py's StyleSampler exactly as before (most
+    # body text: the heuristic only fires confidently for a clearly
+    # indented-and-right-flush block or a clearly-centered short line).
+    alignment: Optional[str] = None
+    # Width (PDF points) of a fill-in blank -- a thin vector rule
+    # (pdfplumber `page.rects`), not text -- immediately after this line on
+    # the same row (a real form's "Label: __________"), or the whole width
+    # of a standalone blank-only line with no label at all (an empty-text
+    # block that exists only to carry this field). See
+    # docgen/extract/pdf_layout.py::_collect_blank_bars.
+    trailing_blank_width_pt: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -110,6 +124,8 @@ class TemplateBlock:
             "bold": self.bold,
             "italic": self.italic,
             "color_rgb": list(self.color_rgb) if self.color_rgb is not None else None,
+            "alignment": self.alignment,
+            "trailing_blank_width_pt": self.trailing_blank_width_pt,
         }
 
 

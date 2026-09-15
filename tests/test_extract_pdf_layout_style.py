@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from docgen.extract.pdf_layout import (
+    _collect_blank_bars,
     _color_from_non_stroking,
+    _detect_alignment,
     _line_to_block,
     _normalize_font_name,
+    _text_margins,
 )
 
 
@@ -46,7 +49,7 @@ def test_color_from_non_stroking_handles_none():
 
 def test_line_to_block_recovers_font_size_bold_italic_color():
     line = [_word("Дата:", size=14.0, fontname="ABCDEF+TimesNewRomanPS-BoldMT")]
-    block = _line_to_block(line, page_index=0, modal_size=11.0)
+    block = _line_to_block(line, page_index=0, modal_size=11.0, left_margin=0.0, right_edge=600.0)
     assert block.font_name == "Times New Roman"
     assert block.font_size_pt == 14.0
     assert block.bold is True
@@ -56,9 +59,52 @@ def test_line_to_block_recovers_font_size_bold_italic_color():
 
 def test_line_to_block_recovers_italic():
     line = [_word("примечание", size=10.0, fontname="ABCDEF+TimesNewRomanPS-ItalicMT")]
-    block = _line_to_block(line, page_index=0, modal_size=11.0)
+    block = _line_to_block(line, page_index=0, modal_size=11.0, left_margin=0.0, right_edge=600.0)
     assert block.italic is True
     assert block.bold is False
+
+
+def test_text_margins_from_min_x0_and_max_x1():
+    lines = [[_word("full", size=11.0)], [_word("short", size=11.0)]]
+    lines[0][0]["x0"], lines[0][0]["x1"] = 56.6, 552.9
+    lines[1][0]["x0"], lines[1][0]["x1"] = 400.0, 480.0
+    assert _text_margins(lines) == (56.6, 552.9)
+
+
+def test_detect_alignment_right_for_indented_block_flush_to_right_margin():
+    # Mirrors the real "Директору / ФБУ Ивановская ЛСЭ / ..." address
+    # block: heavily indented on the left, but every line's right edge
+    # lands on the same right margin as the page's full-width paragraphs.
+    assert _detect_alignment(x0=488.7, x1=553.1, left_margin=56.6, right_edge=552.9) == "right"
+
+
+def test_detect_alignment_center_for_short_centered_line():
+    # Mirrors "ЗАЯВЛЕНИЕ": short, centered on the body's own width.
+    assert _detect_alignment(x0=260.8, x1=348.8, left_margin=56.6, right_edge=552.9) == "center"
+
+
+def test_detect_alignment_none_for_a_normal_full_width_paragraph():
+    assert _detect_alignment(x0=56.6, x1=552.9, left_margin=56.6, right_edge=552.9) is None
+
+
+def test_detect_alignment_none_for_an_indented_label_not_flush_right():
+    # "телефон:" -- indented, but its right edge stops well short of the
+    # page's right margin, so it isn't a right-aligned block either.
+    assert _detect_alignment(x0=240.4, x1=297.0, left_margin=56.6, right_edge=552.9) is None
+
+
+def test_collect_blank_bars_filters_thin_wide_rects_only():
+    from types import SimpleNamespace
+
+    rects = [
+        {"x0": 302.6, "x1": 552.9, "top": 152.4, "bottom": 152.9},  # a real blank bar
+        {"x0": 10.0, "x1": 15.0, "top": 100.0, "bottom": 100.4},  # too narrow -- not a blank
+        {"x0": 0.0, "x1": 600.0, "top": 50.0, "bottom": 70.0},  # too tall -- a filled box, not a rule
+    ]
+    page = SimpleNamespace(rects=rects)
+    bars = _collect_blank_bars(page)
+    assert len(bars) == 1
+    assert bars[0]["x0"] == 302.6 and bars[0]["x1"] == 552.9
 
 
 def test_line_to_block_majority_vote_across_mixed_words():
@@ -70,6 +116,6 @@ def test_line_to_block_majority_vote_across_mixed_words():
         _word("текст", fontname="TimesNewRomanPSMT"),
         _word("жирный", fontname="TimesNewRomanPS-BoldMT"),
     ]
-    block = _line_to_block(line, page_index=0, modal_size=11.0)
+    block = _line_to_block(line, page_index=0, modal_size=11.0, left_margin=0.0, right_edge=600.0)
     assert block.font_name == "Times New Roman"
     assert block.bold is True
