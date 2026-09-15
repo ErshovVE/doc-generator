@@ -12,7 +12,7 @@ was generated.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, Tuple
 
 BlockType = Literal["heading", "paragraph", "table", "image", "list"]
 
@@ -68,3 +68,32 @@ class ContentBlock:
     # optional rather than defaulting to a fake language so stats can
     # report it honestly as "unknown").
     language: Optional[str] = None
+    # Real text styling carried over from an extracted TemplateBlock (see
+    # docgen/extract/schema.py's matching fields) -- set only by
+    # docgen/fill/pipeline.py for a heading/paragraph/list block that came
+    # from a real PDF; None for anything docgen.generate builds from
+    # scratch. docgen/builder.py::_style_run uses whichever of these are
+    # not None instead of sampling that axis from StyleSampler, so a filled
+    # document reproduces its source's actual font/size/color/weight
+    # rather than a generic fallback.
+    font_name: Optional[str] = None
+    font_size_pt: Optional[float] = None
+    bold: Optional[bool] = None
+    italic: Optional[bool] = None
+    color_rgb: Optional[Tuple[int, int, int]] = None
+    # Same idea, for the two structural facts an extracted form/letter needs
+    # that aren't a font axis: "left"/"center"/"right" alignment (None
+    # leaves it to StyleSampler, same as today), and the width (points) of
+    # a fill-in blank to render as an underlined run of spaces after this
+    # block's text (or as the block's whole content, for a standalone blank
+    # line with no label) -- see docgen/extract/schema.py's matching fields.
+    alignment: Optional[str] = None
+    trailing_blank_width_pt: Optional[float] = None
+    # Real left-indent (points), for a block indented into the page
+    # without being right-aligned/centered -- always None alongside a set
+    # `alignment` (docgen/extract/pdf_layout.py::_detect_left_indent never
+    # sets both at once).
+    left_indent_pt: Optional[float] = None
+    # Real vertical gap above this block (points), beyond a normal single-
+    # line advance -- see docgen/extract/schema.py's matching field.
+    space_before_pt: Optional[float] = None

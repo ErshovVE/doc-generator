@@ -75,6 +75,51 @@ class TemplateBlock:
     table_rows: Optional[List[List[TemplateTableCell]]] = None  # for table
     image_alt: Optional[str] = None  # for image (no bytes stored)
     table_border_style: Optional[TableBorderStyle] = None  # for table
+    # Real text styling read off the PDF's own glyphs (see
+    # docgen/extract/pdf_layout.py::_line_to_block) -- for heading/paragraph/
+    # list blocks only, None for table/image. font_name is already normalized
+    # to one of docgen/style.py's DEFAULT_FONTS (or None if the source font
+    # couldn't be matched to a safe substitute); color_rgb is converted from
+    # whatever colorspace the PDF used (grayscale/RGB/CMYK) to 8-bit RGB.
+    # Lets docgen.fill reproduce the source document's actual look instead
+    # of a generic fallback -- see docgen/style.py::fill_style_config, which
+    # a block still falls back to when a given axis wasn't recovered here.
+    font_name: Optional[str] = None
+    font_size_pt: Optional[float] = None
+    bold: Optional[bool] = None
+    italic: Optional[bool] = None
+    color_rgb: Optional[Tuple[int, int, int]] = None
+    # Paragraph alignment inferred from the line's bbox vs. the page's own
+    # left/right text margins (see docgen/extract/pdf_layout.py::
+    # _detect_alignment) -- "left"/"center"/"right", or None to leave the
+    # decision to docgen/style.py's StyleSampler exactly as before (most
+    # body text: the heuristic only fires confidently for a clearly
+    # indented-and-right-flush block or a clearly-centered short line).
+    alignment: Optional[str] = None
+    # Width (PDF points) of a fill-in blank -- a thin vector rule
+    # (pdfplumber `page.rects`), not text -- immediately after this line on
+    # the same row (a real form's "Label: __________"), or the whole width
+    # of a standalone blank-only line with no label at all (an empty-text
+    # block that exists only to carry this field). See
+    # docgen/extract/pdf_layout.py::_collect_blank_bars.
+    trailing_blank_width_pt: Optional[float] = None
+    # How far (PDF points) this line's own left edge sits past the page's
+    # left text margin, when that's real indentation rather than the
+    # right/center alignment above -- a form's field labels are routinely
+    # indented well into the page without being right-aligned or centered
+    # at all (see docgen/extract/pdf_layout.py::_detect_left_indent).
+    # Always None when `alignment` is set (the two would just fight).
+    left_indent_pt: Optional[float] = None
+    # Extra vertical gap (PDF points) above this block, beyond a normal
+    # single-line advance -- see docgen/extract/pdf_layout.py's post-sort
+    # gap pass in extract_page_blocks. None for the page's first block (no
+    # previous block to measure from). A real form/letter mixes lines that
+    # are tightly stacked (no extra gap -- a wrapped multi-line field, an
+    # address block) with lines separated by a deliberate blank line (a
+    # gap between distinct fields); without this, docgen.fill applied the
+    # same fixed spacing everywhere and every document came out visibly
+    # more spread out than its source.
+    space_before_pt: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -91,7 +136,19 @@ class TemplateBlock:
             ),
             "image_alt": self.image_alt,
             "table_border_style": self.table_border_style,
+            "font_name": self.font_name,
+            "font_size_pt": self.font_size_pt,
+            "bold": self.bold,
+            "italic": self.italic,
+            "color_rgb": list(self.color_rgb) if self.color_rgb is not None else None,
+            "alignment": self.alignment,
+            "trailing_blank_width_pt": self.trailing_blank_width_pt,
+            "left_indent_pt": self.left_indent_pt,
+            "space_before_pt": self.space_before_pt,
         }
+
+
+PageOrientation = Literal["portrait", "landscape"]
 
 
 @dataclass
@@ -101,6 +158,25 @@ class TemplatePage:
     height_pt: float
     dpi: int
     render_path: Optional[str] = None  # path to the saved PNG, if --save-renders
+    # The page-level facts docgen.fill needs to reproduce a real document's
+    # sheet, not just its content -- computed once by docgen/extract/
+    # pdf_layout.py::compute_page_geometry, alongside the per-block style
+    # fields above. orientation is derived straight from width_pt/height_pt
+    # (never None); page_size_name matches a known ISO/US paper size within
+    # a small tolerance, or None if this page doesn't correspond to one
+    # (e.g. a screenshot padded to an odd size). The four margins are each
+    # the gap, in PDF points, between the page edge and the extracted
+    # content's own bounding box on that side -- an approximation (real
+    # margins can't be recovered exactly from content alone if a page
+    # happens to have no content flush against one edge), not a value read
+    # from a PDF page-geometry attribute (PDFs don't carry one the way a
+    # printer page-setup dialog does).
+    orientation: PageOrientation = "portrait"
+    page_size_name: Optional[str] = None
+    margin_top_pt: Optional[float] = None
+    margin_bottom_pt: Optional[float] = None
+    margin_left_pt: Optional[float] = None
+    margin_right_pt: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -109,6 +185,12 @@ class TemplatePage:
             "height_pt": self.height_pt,
             "dpi": self.dpi,
             "render_path": self.render_path,
+            "orientation": self.orientation,
+            "page_size_name": self.page_size_name,
+            "margin_top_pt": self.margin_top_pt,
+            "margin_bottom_pt": self.margin_bottom_pt,
+            "margin_left_pt": self.margin_left_pt,
+            "margin_right_pt": self.margin_right_pt,
         }
 
 

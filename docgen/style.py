@@ -124,7 +124,6 @@ class TableStyleConfig:
 
     header_row_bold: bool = True
     cell_padding_cm_range: Tuple[float, float] = (0.05, 0.2)
-    nested_table_probability: float = 0.05  # chance a non-header cell holds a tiny table instead of text
     # Sampled once per cell (header and data alike) -- without this, every
     # table cell renders left-aligned regardless of what the paragraph-level
     # `alignment_weights` config says, since a cell's paragraph is created
@@ -138,6 +137,15 @@ class TableStyleConfig:
 class PageStyleConfig:
     landscape_probability: float = 0.25
     margin_cm_range: Tuple[float, float] = (1.5, 3.0)
+    # Each side falls back to margin_cm_range when left None (the default,
+    # and docgen.generate's behavior is unchanged: 4 independent samples of
+    # the same shared range) -- set all four explicitly to reproduce a real
+    # document's own actual per-side margins instead (see
+    # docgen/style.py::fill_style_config).
+    margin_top_cm_range: Optional[Tuple[float, float]] = None
+    margin_bottom_cm_range: Optional[Tuple[float, float]] = None
+    margin_left_cm_range: Optional[Tuple[float, float]] = None
+    margin_right_cm_range: Optional[Tuple[float, float]] = None
     page_size_weights: Dict[str, float] = field(default_factory=lambda: {"A4": 0.7, "Letter": 0.3})
     header_probability: float = 0.3
     header_content_weights: Dict[str, float] = field(
@@ -175,6 +183,106 @@ class RandomStyleConfig:
     table: TableStyleConfig = field(default_factory=TableStyleConfig)
     page: PageStyleConfig = field(default_factory=PageStyleConfig)
     image: ImageStyleConfig = field(default_factory=ImageStyleConfig)
+
+
+def fill_style_config(
+    base_font: str = "Times New Roman",
+    landscape: bool = False,
+    page_size: str = "A4",
+    margins_cm: Optional[Tuple[float, float, float, float]] = None,
+) -> RandomStyleConfig:
+    """A low-variance style config for docgen.fill/docgen.samples, as
+    opposed to the wide-open randomization RandomStyleConfig()'s defaults
+    give docgen.generate's from-scratch corpus.
+
+    docgen.generate wants every document -- and every block within one
+    document -- to vary, since the goal is a diverse training corpus.
+    docgen.fill's whole point is the opposite: reproduce ONE real
+    document's look with fake data swapped in, so every block should come
+    out in the SAME font/color/size/orientation, not a fresh random pick
+    per paragraph and per cell. Confirmed by actually opening filled
+    output: a real one-page form came out as multi-page A4 landscape with
+    7-9 different fonts and 6-9 different colors scattered across it --
+    every axis below collapses that same randomization down to one fixed
+    choice (or, where a knob is a probability rather than a choice, to 0.0
+    or 1.0) so the *pattern* of variation this file always used (still
+    driven by the same seeded StyleSampler, so nothing here is hardcoded
+    into the builder) degenerates to "always the same, safe choice."
+
+    This is only ever the FALLBACK now, not the whole story: a heading/
+    paragraph/list block that carries its own extracted font_name/size/
+    bold/italic/color_rgb (docgen/extract/pdf_layout.py read those off the
+    source PDF's real glyphs; see docgen/content/base.py::ContentBlock)
+    overrides these paragraph.* settings entirely in docgen/builder.py's
+    _style_run -- base_font/color here only apply where extraction didn't
+    recover a value for that particular block (e.g. an unrecognized font,
+    or a table cell, which isn't extracted per-cell at all yet).
+    `landscape`/`page_size`/`margins_cm` should reflect the source PDF's
+    own page (see docgen/fill/pipeline.py::is_landscape_page,
+    page_size_name, page_margins_cm) for the same reason: page geometry
+    isn't a per-block thing extraction can override later, so it has to be
+    decided here, up front. margins_cm is (top, bottom, left, right); left
+    None (the default) to use a uniform, generic 2cm on every side.
+
+    Table border pattern is unaffected by this config for anything already
+    carrying a real extracted table_border_style (docgen/builder.py's
+    _render_table forces that regardless of table.* here) -- these table
+    settings only govern a table with no forced style, e.g. one docgen.fill
+    filled from a template whose extraction never classified a border."""
+    return RandomStyleConfig(
+        paragraph=ParagraphStyleConfig(
+            font_choices=[base_font],
+            heading_font_choices=[base_font],
+            body_font_size_pt_range=(11, 11),
+            heading_font_size_pt_range=(14, 14),
+            color_palette=[(0, 0, 0)],
+            random_color_probability=0.0,
+            bold_probability=0.0,
+            italic_probability=0.0,
+            underline_probability=0.0,
+            alignment_weights={"LEFT": 1.0},
+            first_line_indent_cm_range=(0.0, 0.0),
+            space_before_pt_range=(4.0, 4.0),
+            space_after_pt_range=(4.0, 4.0),
+            line_spacing_range=(1.15, 1.15),
+            border_probability=0.0,
+            named_heading_style_probability=1.0,
+        ),
+        table=TableStyleConfig(
+            named_style_probability=0.0,
+            border_probability=1.0,
+            border_style_choices=["single"],
+            border_width_pt_range=(1.0, 1.0),
+            border_color_palette=[(0, 0, 0)],
+            random_border_color_probability=0.0,
+            cell_shading_probability=0.0,
+            header_row_shading_probability=0.0,
+            header_row_bold=True,
+            cell_padding_cm_range=(0.1, 0.1),
+            cell_alignment_weights={"LEFT": 1.0},
+        ),
+        page=PageStyleConfig(
+            landscape_probability=1.0 if landscape else 0.0,
+            margin_cm_range=(2.0, 2.0),
+            margin_top_cm_range=(margins_cm[0], margins_cm[0]) if margins_cm else None,
+            margin_bottom_cm_range=(margins_cm[1], margins_cm[1]) if margins_cm else None,
+            margin_left_cm_range=(margins_cm[2], margins_cm[2]) if margins_cm else None,
+            margin_right_cm_range=(margins_cm[3], margins_cm[3]) if margins_cm else None,
+            page_size_weights={page_size: 1.0},
+            header_probability=0.0,
+            footer_probability=0.0,
+            page_border_probability=0.0,
+            column_count_weights={1: 1.0},
+            toc_probability=0.0,
+            new_section_before_heading1_probability=0.0,
+            page_break_before_heading1_probability=0.0,
+        ),
+        image=ImageStyleConfig(
+            insertion_probability=1.0,
+            width_cm_range=(8.0, 8.0),
+            alignment_weights={"CENTER": 1.0},
+        ),
+    )
 
 
 class StyleSampler:
@@ -318,9 +426,6 @@ class StyleSampler:
     def cell_padding_cm(self) -> float:
         return self._record("cell_padding_cm", self.uniform(self.config.table.cell_padding_cm_range))
 
-    def cell_should_nest_table(self) -> bool:
-        return self._record("cell_nested_table", self.flip(self.config.table.nested_table_probability))
-
     def cell_alignment(self) -> str:
         return self._record("cell_alignment", self.weighted_choice(self.config.table.cell_alignment_weights))
 
@@ -335,6 +440,28 @@ class StyleSampler:
 
     def margin_cm(self) -> float:
         return self._record("margin_cm", self.uniform(self.config.page.margin_cm_range))
+
+    def margin_top_cm(self) -> float:
+        return self._record(
+            "margin_top_cm", self.uniform(self.config.page.margin_top_cm_range or self.config.page.margin_cm_range)
+        )
+
+    def margin_bottom_cm(self) -> float:
+        return self._record(
+            "margin_bottom_cm",
+            self.uniform(self.config.page.margin_bottom_cm_range or self.config.page.margin_cm_range),
+        )
+
+    def margin_left_cm(self) -> float:
+        return self._record(
+            "margin_left_cm", self.uniform(self.config.page.margin_left_cm_range or self.config.page.margin_cm_range)
+        )
+
+    def margin_right_cm(self) -> float:
+        return self._record(
+            "margin_right_cm",
+            self.uniform(self.config.page.margin_right_cm_range or self.config.page.margin_cm_range),
+        )
 
     def should_have_header(self) -> bool:
         return self._record("has_header", self.flip(self.config.page.header_probability))

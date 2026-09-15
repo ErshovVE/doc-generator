@@ -11,13 +11,277 @@ whether to fall back to a vision backend instead (see docgen/extract/pipeline.py
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
-from .schema import TableBorderStyle, TemplateBlock, TemplateTableCell
+from .schema import TableBorderStyle, TemplateBlock, TemplatePage, TemplateTableCell
 
 _MIN_TEXT_LAYER_CHARS = 20
 _Y_TOLERANCE_PT = 2.0
 _HEADING_SIZE_RATIO = 1.3
+
+# Known ISO/US paper sizes, in PDF points (72pt/inch), portrait
+# orientation -- matched against a page's own (width, height) regardless
+# of which way round they come in (see _match_page_size_name).
+_KNOWN_PAGE_SIZES_PT: Dict[str, Tuple[float, float]] = {
+    "A3": (841.89, 1190.55),
+    "A4": (595.28, 841.89),
+    "A5": (419.53, 595.28),
+    "Letter": (612.0, 792.0),
+    "Legal": (612.0, 1008.0),
+}
+_PAGE_SIZE_MATCH_TOLERANCE_PT = 5.0
+
+
+def _match_page_size_name(width_pt: float, height_pt: float) -> Optional[str]:
+    """The known paper size (A3/A4/A5/Letter/Legal) this page's own
+    dimensions match within a few points, in either orientation, or None
+    if it doesn't correspond to one at all (a screenshot padded to an odd
+    size, an unusual custom page)."""
+    lo, hi = sorted((width_pt, height_pt))
+    for name, (name_w, name_h) in _KNOWN_PAGE_SIZES_PT.items():
+        name_lo, name_hi = sorted((name_w, name_h))
+        if abs(lo - name_lo) <= _PAGE_SIZE_MATCH_TOLERANCE_PT and abs(hi - name_hi) <= _PAGE_SIZE_MATCH_TOLERANCE_PT:
+            return name
+    return None
+
+
+def compute_page_geometry(page: TemplatePage, page_blocks: List[TemplateBlock]) -> None:
+    """Fill in `page`'s orientation/page_size_name/margin_*_pt fields in
+    place, from its own width/height and the bounding box of everything
+    docgen.extract found on it. Margins are approximated as the gap
+    between the page edge and the extracted content's own bbox on that
+    side -- there's no PDF page-geometry attribute to read them from
+    directly. A page with no extracted blocks (e.g. a blank page) leaves
+    the margin fields at their None default."""
+    page.orientation = "landscape" if page.width_pt > page.height_pt else "portrait"
+    page.page_size_name = _match_page_size_name(page.width_pt, page.height_pt)
+
+    bboxes = [b.bbox for b in page_blocks if b.bbox is not None]
+    if not bboxes:
+        return
+    content_x0 = min(bbox[0] for bbox in bboxes)
+    content_top = min(bbox[1] for bbox in bboxes)
+    content_x1 = max(bbox[2] for bbox in bboxes)
+    content_bottom = max(bbox[3] for bbox in bboxes)
+    # A real PDF's content can extend right up to (or, via rounding or a
+    # wide table, fractionally past) the nominal page edge -- clamp at 0
+    # rather than let a page like that produce a negative margin, which
+    # crashes python-docx outright (Cm(negative) -> the underlying OOXML
+    # int type rejects negative EMU values) the moment it's fed to
+    # section.*_margin.
+    page.margin_left_pt = max(0.0, round(content_x0, 1))
+    page.margin_top_pt = max(0.0, round(content_top, 1))
+    page.margin_right_pt = max(0.0, round(page.width_pt - content_x1, 1))
+    page.margin_bottom_pt = max(0.0, round(page.height_pt - content_bottom, 1))
+
+# Substring match against a PDF fontname (already lowercased, subset tag
+# stripped) -> the nearest docgen/style.py::DEFAULT_FONTS entry known to
+# render/substitute safely in both Word and LibreOffice. Order matters:
+# checked top to bottom, first hit wins ("helvetica" before a hypothetical
+# "helveticaneue" variant would still match the same entry either way, but
+# keep the more specific names first as this list grows).
+_FONT_NAME_HINTS: List[Tuple[str, str]] = [
+    ("times", "Times New Roman"),
+    ("georgia", "Georgia"),
+    ("cambria", "Cambria"),
+    ("calibri", "Calibri"),
+    ("verdana", "Verdana"),
+    ("tahoma", "Tahoma"),
+    ("consolas", "Courier New"),
+    ("courier", "Courier New"),
+    ("arial", "Arial"),
+    ("helvetica", "Arial"),
+]
+
+
+def _normalize_font_name(raw_fontname: Optional[str]) -> Optional[str]:
+    """Map a raw PDF /BaseFont name (often subsetted, e.g. "ABCDEF+Arial-
+    BoldMT") to one of docgen/style.py's known-safe font families, or None
+    if it doesn't recognizably match any of them -- callers fall back to a
+    generic default font rather than writing an arbitrary PDF-internal font
+    name into the .docx, which a rendering host may not have installed."""
+    if not raw_fontname:
+        return None
+    name = raw_fontname.split("+", 1)[-1].lower()
+    for hint, safe_name in _FONT_NAME_HINTS:
+        if hint in name:
+            return safe_name
+    return None
+
+
+def _is_italic_fontname(fontname: Optional[str]) -> bool:
+    lowered = (fontname or "").lower()
+    return "italic" in lowered or "oblique" in lowered
+
+
+def _channel_to_255(value: float) -> int:
+    return max(0, min(255, round(value * 255)))
+
+
+def _color_from_non_stroking(value: Any) -> Optional[Tuple[int, int, int]]:
+    """pdfplumber's `non_stroking_color` char attribute is colorspace-
+    dependent: a single float (grayscale), a 3-tuple (RGB), or a 4-tuple
+    (CMYK), each channel in 0.0-1.0 -- convert whichever shows up to an
+    8-bit RGB triple docx.shared.RGBColor can use directly."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        v = _channel_to_255(value)
+        return (v, v, v)
+    if len(value) == 1:
+        v = _channel_to_255(value[0])
+        return (v, v, v)
+    if len(value) == 3:
+        return tuple(_channel_to_255(c) for c in value)  # type: ignore[return-value]
+    if len(value) == 4:
+        c, m, y, k = value
+        r = _channel_to_255((1 - c) * (1 - k))
+        g = _channel_to_255((1 - m) * (1 - k))
+        b = _channel_to_255((1 - y) * (1 - k))
+        return (r, g, b)
+    return None
+
+
+def _modal(values: List[Any]) -> Optional[Any]:
+    present = [v for v in values if v is not None]
+    return Counter(present).most_common(1)[0][0] if present else None
+
+
+# How close a line's own right edge must be to the page's right text
+# margin, and how far its left edge must sit past the page's left text
+# margin, before it's confidently called "right-aligned" rather than a
+# normal left-margin-anchored line that just happens to wrap short (e.g.
+# an indented field label like "от" or "телефон:") -- both in PDF points.
+_RIGHT_ALIGN_EDGE_TOLERANCE_PT = 15.0
+_RIGHT_ALIGN_MIN_LEFT_INDENT_PT = 80.0
+# Tighter than the right-align edge tolerance above: a short, merely-
+# indented label (e.g. "от" at 14.75pt off page-center in the real form
+# this was tuned against) can coincidentally land within a loose center
+# tolerance without actually being a centered line -- 10pt still catches
+# genuinely centered headings/captions (typically within a couple points)
+# while excluding that case.
+_CENTER_TOLERANCE_PT = 10.0
+_CENTER_MAX_WIDTH_FRACTION = 0.6
+
+# Minimum width for a vector rect to count as a fill-in-the-blank underline
+# rather than some other thin decorative line (a table rule, a divider) --
+# and the max height for a rect to be "thin" (a rule, not a filled box).
+_BLANK_BAR_MIN_WIDTH_PT = 8.0
+_BLANK_BAR_MAX_HEIGHT_PT = 2.0
+# A blank bar attaches to the text line directly above it only when it
+# starts within this many points of that line's bottom -- i.e. it's really
+# on the same visual row ("Label: ______"), not a separate blank row.
+_BLANK_BAR_ATTACH_TOLERANCE_PT = 3.0
+# ...and only when the bar's own left edge is at or after (allowing a
+# small rounding allowance) the line's own LEFT edge -- not its right edge,
+# since a compound line's inline blanks (e.g. "«___» ________ 20__ г." --
+# day/month/year, each its own short rule positioned WITHIN the line's own
+# text span, not after it) legitimately start well before the line's text
+# ends. This still rejects a bar that starts before the line even begins:
+# a grid of repeating blank rows (several rows sharing one left edge, e.g.
+# under "от" in the form this was tuned against) can put one of those
+# rows' bars within the vertical tolerance above a *different*, unrelated,
+# more-indented line -- attaching it there without this check inflated
+# that line's rendered width by the whole bar, in one real case over
+# 200pt of pure overlap, wrapping a line that fit on one row in the source
+# PDF onto two in the rendered .docx.
+_BLANK_BAR_X_OVERLAP_TOLERANCE_PT = 5.0
+
+
+def _text_margins(lines: List[List[Dict[str, Any]]]) -> Tuple[float, float]:
+    """(left_margin, right_edge) for the page's body text -- the minimum
+    x0 and maximum x1 across every line. Deliberately simple (not a modal/
+    majority vote): a single full-width paragraph line is enough to pin
+    down both true margins, and this page's shortest, most-indented lines
+    are exactly the ones _detect_alignment needs to compare against them."""
+    if not lines:
+        return 0.0, 0.0
+    left_margin = min(min(w["x0"] for w in line) for line in lines)
+    right_edge = max(max(w["x1"] for w in line) for line in lines)
+    return left_margin, right_edge
+
+
+def _detect_alignment(x0: float, x1: float, left_margin: float, right_edge: float) -> Optional[str]:
+    """None means "don't override" -- leave the existing StyleSampler-driven
+    left/justify roll in place, which is right for the common case (a
+    normal paragraph anchored to the left margin). Only overrides for the
+    two patterns a real form/letter needs and a page-margin heuristic can
+    actually tell apart confidently: a block indented well past the left
+    margin whose right edge still hits the page's right margin (a
+    right-aligned address block), or a short line centered on the body's
+    own width (a centered heading or centered caption)."""
+    if x1 >= right_edge - _RIGHT_ALIGN_EDGE_TOLERANCE_PT and x0 - left_margin >= _RIGHT_ALIGN_MIN_LEFT_INDENT_PT:
+        return "right"
+    body_width = right_edge - left_margin
+    if body_width <= 0:
+        return None
+    center = (x0 + x1) / 2
+    page_center = (left_margin + right_edge) / 2
+    if abs(center - page_center) <= _CENTER_TOLERANCE_PT and (x1 - x0) <= _CENTER_MAX_WIDTH_FRACTION * body_width:
+        return "center"
+    return None
+
+
+# A line indented at least this far past the page's own left text margin,
+# but not flagged "right" or "center" by _detect_alignment, gets that
+# indent reproduced as a real left-indent rather than snapping to the
+# margin -- a real form's field labels are routinely indented into the
+# page (e.g. "от" starting ~226pt/8cm in from the margin in the form this
+# was tuned against) without being right-aligned or centered at all.
+_LEFT_INDENT_MIN_PT = 20.0
+
+
+def _detect_left_indent(x0: float, left_margin: float, alignment: Optional[str]) -> Optional[float]:
+    if alignment is not None:
+        return None  # left_indent and CENTER/RIGHT jc would just fight each other
+    indent = x0 - left_margin
+    return round(indent, 1) if indent >= _LEFT_INDENT_MIN_PT else None
+
+
+# A gap at or below this (PDF points) between one block's bottom and the
+# next block's top is just the normal advance from one line to the next
+# within the same visual grouping (a wrapped multi-line field, tightly
+# stacked address lines) -- not a deliberate blank-line separator. Tuned
+# against the real form's own numbers: ~2.2pt within a tight group vs.
+# ~17-18pt between distinct fields (a full blank line at that font size).
+_TIGHT_LINE_GAP_PT = 4.0
+
+
+def _assign_space_before(blocks: List[TemplateBlock]) -> None:
+    """Sets space_before_pt in place, in document order, from the real
+    vertical gap between each consecutive pair of blocks (already sorted
+    by top) -- the part of the gap beyond a normal single-line advance
+    (_TIGHT_LINE_GAP_PT), so a tight group of lines gets ~0 extra space
+    and a deliberate blank-line separator gets it reproduced close to its
+    real size, instead of docgen.fill applying the same fixed spacing
+    everywhere regardless of what the source actually did."""
+    prev_bottom: Optional[float] = None
+    for block in blocks:
+        if block.bbox is None:
+            continue
+        top = block.bbox[1]
+        if prev_bottom is not None:
+            gap = top - prev_bottom
+            if gap > _TIGHT_LINE_GAP_PT:
+                block.space_before_pt = round(gap - _TIGHT_LINE_GAP_PT, 1)
+            else:
+                block.space_before_pt = 0.0
+        prev_bottom = block.bbox[3]
+
+
+def _collect_blank_bars(page: Any) -> List[Dict[str, float]]:
+    """Fill-in-the-blank underlines in a real form are drawn as thin filled
+    vector rectangles (pdfplumber `page.rects`), not text -- pdfplumber's
+    word/line extraction never sees them at all. Filtered to "thin and wide
+    enough to plausibly be a blank line", not any of a page's other rects
+    (table cell borders, decorative boxes)."""
+    bars = []
+    for r in page.rects:
+        width = r["x1"] - r["x0"]
+        height = r["bottom"] - r["top"]
+        if height <= _BLANK_BAR_MAX_HEIGHT_PT and width >= _BLANK_BAR_MIN_WIDTH_PT:
+            bars.append({"x0": r["x0"], "x1": r["x1"], "top": r["top"], "bottom": r["bottom"]})
+    return bars
 
 
 def has_text_layer(page: Any) -> bool:
@@ -32,22 +296,85 @@ def _point_in_bbox(x: float, y: float, bbox: tuple) -> bool:
     return x0 <= x <= x1 and top <= y <= bottom
 
 
-def _group_words_into_lines(words: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
+# A horizontal gap this wide (PDF points) between two words that landed in
+# the same y-band is never just normal word-spacing (even a generously
+# tracked heading rarely exceeds 15-20pt between words) -- it means the
+# y-clustering pass below grouped together two SEPARATE columns' content
+# that only happen to sit at the same height (a document header with an
+# address block on the left and payment/sender details on the right, e.g.
+# the real utility-bill receipt this was tuned against, where "ЕРШОВА" at
+# x1=95.8 and "Расчетный" at x0=350.8 landed in the same y-band and got
+# silently concatenated into one garbled string: "...НИКОЛАЕВНА
+# Расчетный период..."). Splitting on this gap doesn't reconstruct true
+# side-by-side columns (docgen.builder has no such layout), but it stops
+# unrelated columns' text from merging into one unreadable line -- each
+# fragment becomes its own block instead, ordered top-to-bottom with the
+# left fragment before the right one on a shared row (both still true to
+# each fragment's own real content, just not laid out side by side).
+_COLUMN_GAP_MIN_PT = 50.0
+
+
+def _gap_has_blank_bar(gap_x0: float, gap_x1: float, band_top: float, band_bottom: float, blank_bars: List[Dict[str, float]]) -> bool:
+    """True if a fill-in-the-blank underline (see _collect_blank_bars)
+    already fills this horizontal gap on this row -- a real form's
+    compound line ("«___» ________ 20__ г.        _____") can have gaps
+    this wide between words that are legitimate inline blanks, not two
+    separate columns' content that only happen to share a row."""
+    for bar in blank_bars:
+        if bar["x0"] < gap_x1 and bar["x1"] > gap_x0 and band_top - 5 <= bar["top"] <= band_bottom + 5:
+            return True
+    return False
+
+
+def _split_line_by_column_gap(
+    line: List[Dict[str, Any]], blank_bars: List[Dict[str, float]]
+) -> List[List[Dict[str, Any]]]:
+    ordered = sorted(line, key=lambda w: w["x0"])
+    band_top = min(w["top"] for w in line)
+    band_bottom = max(w["bottom"] for w in line)
+    fragments: List[List[Dict[str, Any]]] = []
+    current: List[Dict[str, Any]] = []
+    prev_x1 = None
+    for word in ordered:
+        if (
+            current and prev_x1 is not None and (word["x0"] - prev_x1) > _COLUMN_GAP_MIN_PT
+            and not _gap_has_blank_bar(prev_x1, word["x0"], band_top, band_bottom, blank_bars)
+        ):
+            fragments.append(current)
+            current = []
+        current.append(word)
+        prev_x1 = word["x1"]
+    if current:
+        fragments.append(current)
+    return fragments
+
+
+def _group_words_into_lines(
+    words: List[Dict[str, Any]], blank_bars: List[Dict[str, float]]
+) -> List[List[Dict[str, Any]]]:
     """Cluster words into lines by y-proximity, then left-to-right within a
     line -- pdfplumber gives individual words, not lines, when font metadata
-    (needed for the heading heuristic below) is requested."""
+    (needed for the heading heuristic below) is requested. A y-band whose
+    words actually belong to two unrelated columns (see
+    _COLUMN_GAP_MIN_PT) is split back apart into separate lines rather
+    than joined into one garbled string, unless a fill-in-the-blank
+    underline already accounts for the gap (_gap_has_blank_bar)."""
     ordered = sorted(words, key=lambda w: (round(w["top"], 1), w["x0"]))
-    lines: List[List[Dict[str, Any]]] = []
+    y_bands: List[List[Dict[str, Any]]] = []
     current: List[Dict[str, Any]] = []
     current_top = None
     for word in ordered:
         if current and current_top is not None and abs(word["top"] - current_top) > _Y_TOLERANCE_PT:
-            lines.append(current)
+            y_bands.append(current)
             current = []
         current.append(word)
         current_top = word["top"]
     if current:
-        lines.append(current)
+        y_bands.append(current)
+
+    lines: List[List[Dict[str, Any]]] = []
+    for band in y_bands:
+        lines.extend(_split_line_by_column_gap(band, blank_bars))
     return lines
 
 
@@ -66,19 +393,39 @@ def _is_heading_line(line: List[Dict[str, Any]], modal_size: float) -> bool:
     return max_size >= modal_size * _HEADING_SIZE_RATIO or (is_bold and max_size >= modal_size)
 
 
-def _line_to_block(line: List[Dict[str, Any]], page_index: int, modal_size: float) -> TemplateBlock:
+def _line_to_block(
+    line: List[Dict[str, Any]], page_index: int, modal_size: float, left_margin: float, right_edge: float
+) -> TemplateBlock:
     text = " ".join(w["text"] for w in line)
     x0 = min(w["x0"] for w in line)
     x1 = max(w["x1"] for w in line)
     top = min(w["top"] for w in line)
     bottom = max(w["bottom"] for w in line)
     is_heading = _is_heading_line(line, modal_size)
+    # Majority vote across the line's words for each style axis, not just
+    # the first word's -- a line is occasionally split mid-run (e.g. a bold
+    # label followed by a plain value) and the block-level style should
+    # reflect how most of the line actually looks.
+    font_name = _normalize_font_name(_modal([w.get("fontname") for w in line]))
+    size_value = _modal([round(w["size"], 1) for w in line])
+    is_italic = any(_is_italic_fontname(w.get("fontname")) for w in line)
+    is_bold = any("bold" in (w.get("fontname") or "").lower() for w in line)
+    color_rgb = _color_from_non_stroking(_modal([w.get("non_stroking_color") for w in line]))
+    alignment = _detect_alignment(x0, x1, left_margin, right_edge)
+    left_indent_pt = _detect_left_indent(x0, left_margin, alignment)
     return TemplateBlock(
         type="heading" if is_heading else "paragraph",
         page_index=page_index,
         text=text,
         level=1 if is_heading else 1,
         bbox=(x0, top, x1, bottom),
+        font_name=font_name,
+        font_size_pt=size_value,
+        bold=is_bold,
+        italic=is_italic,
+        color_rgb=color_rgb,
+        left_indent_pt=left_indent_pt,
+        alignment=alignment,
     )
 
 
@@ -129,17 +476,66 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
     tables = page.find_tables()
     table_bboxes = [tuple(t.bbox) for t in tables]
 
-    all_words = page.extract_words(extra_attrs=["size", "fontname"])
+    all_words = page.extract_words(extra_attrs=["size", "fontname", "non_stroking_color"])
     body_words = [
         w for w in all_words
         if not any(_point_in_bbox((w["x0"] + w["x1"]) / 2, (w["top"] + w["bottom"]) / 2, bbox) for bbox in table_bboxes)
     ]
     modal_size = _modal_body_size(body_words)
-    lines = _group_words_into_lines(body_words)
+    # Collected before line-grouping (not after, as with the blank-bar
+    # ATTACH pass just below) -- _group_words_into_lines needs to know
+    # where a blank already fills a wide gap so it doesn't mistake a
+    # compound line's genuinely inline blanks for a column split (see
+    # _split_line_by_column_gap / _gap_has_blank_bar).
+    blank_bars = _collect_blank_bars(page)
+    lines = _group_words_into_lines(body_words, blank_bars)
+    left_margin, right_edge = _text_margins(lines)
+
+    line_blocks = [_line_to_block(line, page_index, modal_size, left_margin, right_edge) for line in lines]
+
+    # Fill-in-the-blank underlines each attach to whichever line block sits
+    # directly above it on the same visual row ("Label: ______"); a bar
+    # with no line close enough above it is a standalone blank row (e.g. a
+    # second blank line under a label, for a longer answer) and becomes its
+    # own empty-text block so docgen.builder still renders an underline
+    # there. A row with SEVERAL same-row bars (a compound line like
+    # "«___» ________ 20__ г.        ______" -- day/month/year/signature,
+    # each its own short rule) gets them all summed into one combined
+    # trailing blank rather than only the widest one, with the rest
+    # otherwise falling through to standalone rows below the line -- a
+    # form's compound line rendering as 3 stray extra blank lines
+    # underneath it looked far worse than one wider-than-real blank.
+    attached_bar_indices: set = set()
+    standalone_blanks: List[TemplateBlock] = []
+    for block in line_blocks:
+        candidates = [
+            i for i, bar in enumerate(blank_bars)
+            if i not in attached_bar_indices
+            and 0 <= (bar["top"] - block.bbox[3]) <= _BLANK_BAR_ATTACH_TOLERANCE_PT
+            and bar["x0"] >= block.bbox[0] - _BLANK_BAR_X_OVERLAP_TOLERANCE_PT
+        ]
+        if not candidates:
+            continue
+        total_width = sum(blank_bars[i]["x1"] - blank_bars[i]["x0"] for i in candidates)
+        block.trailing_blank_width_pt = round(total_width, 1)
+        attached_bar_indices.update(candidates)
+    for i, bar in enumerate(blank_bars):
+        if i in attached_bar_indices:
+            continue
+        standalone_blanks.append(
+            TemplateBlock(
+                type="paragraph",
+                page_index=page_index,
+                text="",
+                bbox=(bar["x0"], bar["top"], bar["x1"], bar["bottom"]),
+                trailing_blank_width_pt=round(bar["x1"] - bar["x0"], 1),
+            )
+        )
 
     entries: List[tuple] = []  # (top, TemplateBlock)
-    for line in lines:
-        block = _line_to_block(line, page_index, modal_size)
+    for block in line_blocks:
+        entries.append((block.bbox[1], block))
+    for block in standalone_blanks:
         entries.append((block.bbox[1], block))
     for table in tables:
         block = _table_to_block(table, page_index, page)
@@ -153,4 +549,6 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
         entries.append((block.bbox[1], block))
 
     entries.sort(key=lambda pair: pair[0])
-    return [block for _, block in entries]
+    final_blocks = [block for _, block in entries]
+    _assign_space_before(final_blocks)
+    return final_blocks

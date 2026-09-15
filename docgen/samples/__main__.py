@@ -18,7 +18,7 @@ from typing import List, Optional
 from ..builder import build_docx
 from ..extract.schema import TemplateDocument, TemplatePage
 from ..fill.pipeline import fill_template
-from ..style import RandomStyleConfig, StyleSampler
+from ..style import StyleSampler, fill_style_config
 from .templates import DEFAULT_LOGO_DIR, SAMPLE_KINDS, build_sample_blocks
 
 
@@ -32,7 +32,11 @@ def _generate_one(
         blocks=build_sample_blocks(kind),
     )
     blocks = fill_template(doc, seed=doc_seed, locale=locale, local_image_dirs=local_image_dirs)
-    sampler = StyleSampler(RandomStyleConfig(), seed=doc_seed)
+    # fill_style_config(), not RandomStyleConfig() -- these sample documents
+    # should render as one coherent document, not a per-block random
+    # patchwork of fonts/colors/orientation (see fill_style_config's
+    # docstring in docgen/style.py for what that looked like before this fix).
+    sampler = StyleSampler(fill_style_config(), seed=doc_seed)
     docx = build_docx(blocks, sampler)
     out_path = out_dir / f"{index:04d}_{kind}_seed{doc_seed}.docx"
     docx.save(str(out_path))

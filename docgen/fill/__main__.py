@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from ..builder import build_docx
-from ..style import RandomStyleConfig, StyleSampler
-from .pipeline import fill_template, load_template
+from ..style import StyleSampler, fill_style_config
+from .pipeline import dominant_font, fill_template, is_landscape_page, load_template, page_margins_cm, page_size_name
 
 
 def _fill_one_document(
@@ -23,7 +23,22 @@ def _fill_one_document(
 ) -> str:
     doc = load_template(template_path)
     blocks = fill_template(doc, seed=doc_seed, locale=locale, local_image_dirs=local_image_dirs)
-    sampler = StyleSampler(RandomStyleConfig(), seed=doc_seed)
+    # fill_style_config(), not RandomStyleConfig() -- a real extracted
+    # document should render as one coherent document, not a per-block
+    # random patchwork of fonts/colors/orientation (see fill_style_config's
+    # docstring for what that looked like before this fix). base_font/
+    # landscape/page_size/margins_cm reflect this specific document's own
+    # extracted style/geometry -- most blocks now carry their own
+    # extracted font/size/color/weight directly (see ContentBlock.font_name
+    # et al.), so base_font here is only the fallback for anything that
+    # didn't.
+    config = fill_style_config(
+        base_font=dominant_font(blocks),
+        landscape=is_landscape_page(doc),
+        page_size=page_size_name(doc),
+        margins_cm=page_margins_cm(doc),
+    )
+    sampler = StyleSampler(config, seed=doc_seed)
     docx = build_docx(blocks, sampler)
     out_path = out_dir / f"{index:04d}_{template_path.stem}_seed{doc_seed}.docx"
     docx.save(str(out_path))
