@@ -9,9 +9,8 @@ means rewriting this file, not the content sources or the style config.
 from __future__ import annotations
 
 import io
-import random
 from datetime import date
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from docx import Document
 from docx.document import Document as DocumentObject
@@ -38,22 +37,90 @@ from .oxml_extras import (
 from .style import StyleSampler
 
 
-def _style_run(run, sampler: StyleSampler, is_heading: bool, level: int = 1) -> None:
-    run.font.name = sampler.heading_font() if is_heading else sampler.body_font()
-    run.font.size = Pt(sampler.heading_font_size(level) if is_heading else sampler.body_font_size())
-    run.font.color.rgb = RGBColor(*sampler.text_color())
-    run.font.bold = sampler.is_bold()
-    run.font.italic = sampler.is_italic()
-    run.font.underline = sampler.is_underline()
+def _style_run(
+    run, sampler: StyleSampler, is_heading: bool, level: int = 1, style_override: Optional[ContentBlock] = None
+) -> None:
+    """Apply run-level styling, preferring whatever `style_override` (the
+    source ContentBlock) actually carries -- real font/size/weight/color
+    docgen/extract/pdf_layout.py read off a source PDF's glyphs, propagated
+    through by docgen/fill/pipeline.py -- over a fresh StyleSampler roll for
+    that axis. A block docgen.generate/docgen.samples builds from scratch
+    never sets these fields, so every axis there still comes from the
+    sampler exactly as before; only extraction-backed axes are overridden,
+    one at a time, not all-or-nothing."""
+    override = style_override
+
+    run.font.name = (override.font_name if override else None) or (
+        sampler.heading_font() if is_heading else sampler.body_font()
+    )
+    run.font.size = Pt(
+        override.font_size_pt if override and override.font_size_pt is not None
+        else (sampler.heading_font_size(level) if is_heading else sampler.body_font_size())
+    )
+    run.font.color.rgb = RGBColor(
+        *(override.color_rgb if override and override.color_rgb is not None else sampler.text_color())
+    )
+    run.font.bold = override.bold if override and override.bold is not None else sampler.is_bold()
+    run.font.italic = override.italic if override and override.italic is not None else sampler.is_italic()
+    run.font.underline = sampler.is_underline()  # extraction never recovers underline; always sampled
 
 
-def _style_paragraph_format(paragraph, sampler: StyleSampler) -> None:
+def _style_paragraph_format(
+    paragraph,
+    sampler: StyleSampler,
+    alignment_override: Optional[str] = None,
+    left_indent_pt: Optional[float] = None,
+    space_before_pt: Optional[float] = None,
+) -> None:
     pf = paragraph.paragraph_format
-    pf.alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.alignment())
+    pf.alignment = getattr(WD_ALIGN_PARAGRAPH, alignment_override.upper() if alignment_override else sampler.alignment())
+    if left_indent_pt is not None:
+        # A real extracted left-indent (docgen/extract/pdf_layout.py::
+        # _detect_left_indent) -- e.g. a form's field label starting well
+        # into the page without being right-aligned or centered. Only ever
+        # set alongside alignment_override=None (the extractor never sets
+        # both), so this never fights the alignment branch above.
+        pf.left_indent = Pt(left_indent_pt)
     pf.first_line_indent = Cm(sampler.first_line_indent_cm())
-    pf.space_before = Pt(sampler.space_before_pt())
-    pf.space_after = Pt(sampler.space_after_pt())
+    if space_before_pt is not None:
+        # A real extracted gap (docgen/extract/pdf_layout.py::
+        # _assign_space_before) -- 0 for a tightly-stacked line (a wrapped
+        # field, an address block), the real gap size for a deliberate
+        # blank-line separator between fields. space_after is forced to 0
+        # alongside it so the two don't stack into double spacing (the
+        # sampler's own fixed values would otherwise still apply on top).
+        pf.space_before = Pt(space_before_pt)
+        pf.space_after = Pt(0)
+    else:
+        pf.space_before = Pt(sampler.space_before_pt())
+        pf.space_after = Pt(sampler.space_after_pt())
     pf.line_spacing = sampler.line_spacing()
+
+
+# PDF points per character of an underlined-spaces "fill in the blank" run,
+# at a nominal font_size_pt -- used to size the run's char count when a
+# block carries no font_size_pt of its own (e.g. a standalone blank-only
+# line -- see docgen/extract/pdf_layout.py::_collect_blank_bars). Roughly
+# half the font's point size, the usual rule of thumb for a space glyph's
+# advance width in a serif/sans body font.
+_BLANK_RUN_PT_PER_CHAR_AT_11PT = 5.5
+_DEFAULT_BLANK_FONT_SIZE_PT = 11.0
+
+
+def _add_trailing_blank_run(paragraph, block: ContentBlock, sampler: StyleSampler) -> None:
+    """Render an extracted fill-in-the-blank underline (block.trailing_
+    blank_width_pt -- a vector rule in the source PDF, not text) as an
+    underlined run of spaces, roughly as wide as the original rule. Exact
+    character-width matching a PDF's true glyph metrics isn't the goal --
+    a close visual approximation of "there's blank space to write in
+    here" is."""
+    size = block.font_size_pt or _DEFAULT_BLANK_FONT_SIZE_PT
+    pt_per_char = _BLANK_RUN_PT_PER_CHAR_AT_11PT * (size / _DEFAULT_BLANK_FONT_SIZE_PT)
+    chars = max(3, round(block.trailing_blank_width_pt / pt_per_char))
+    prefix = " " if block.text else ""
+    run = paragraph.add_run(prefix + " " * chars)
+    _style_run(run, sampler, is_heading=False, style_override=block)
+    run.font.underline = True  # always -- this run's entire purpose is to look like a blank line
 
 
 def _maybe_add_paragraph_border(paragraph, sampler: StyleSampler) -> None:
@@ -63,25 +130,31 @@ def _maybe_add_paragraph_border(paragraph, sampler: StyleSampler) -> None:
 
 
 def _add_text_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSampler) -> None:
-    if not block.text:
+    if not block.text and not block.trailing_blank_width_pt:
         return
     paragraph = doc.add_paragraph()
     is_heading = block.type == "heading"
-    if is_heading and sampler.should_use_named_heading_style():
-        # python-docx's built-in "Heading N" styles exist on every Document()
-        # by default (Heading 1..9). Assigning one gives the paragraph real
-        # semantic outline-level metadata (Word's Navigation pane, a live
-        # TOC field if one were ever added, screen readers, tools like
-        # pandoc/mammoth that map HTML headings from paragraph *styles* --
-        # not from direct formatting) without changing how it looks: the
-        # direct run formatting below still overrides size/color/bold/etc.
-        # Not applied unconditionally -- see named_heading_style_probability
-        # in docgen/style.py for why the "manually formatted heading" look
-        # is kept as deliberate variety, not replaced outright.
-        paragraph.style = doc.styles[f"Heading {max(1, min(block.level, 9))}"]
-    run = paragraph.add_run(block.text)
-    _style_run(run, sampler, is_heading=is_heading, level=block.level)
-    _style_paragraph_format(paragraph, sampler)
+    if block.text:
+        if is_heading and sampler.should_use_named_heading_style():
+            # python-docx's built-in "Heading N" styles exist on every Document()
+            # by default (Heading 1..9). Assigning one gives the paragraph real
+            # semantic outline-level metadata (Word's Navigation pane, a live
+            # TOC field if one were ever added, screen readers, tools like
+            # pandoc/mammoth that map HTML headings from paragraph *styles* --
+            # not from direct formatting) without changing how it looks: the
+            # direct run formatting below still overrides size/color/bold/etc.
+            # Not applied unconditionally -- see named_heading_style_probability
+            # in docgen/style.py for why the "manually formatted heading" look
+            # is kept as deliberate variety, not replaced outright.
+            paragraph.style = doc.styles[f"Heading {max(1, min(block.level, 9))}"]
+        run = paragraph.add_run(block.text)
+        _style_run(run, sampler, is_heading=is_heading, level=block.level, style_override=block)
+    if block.trailing_blank_width_pt:
+        _add_trailing_blank_run(paragraph, block, sampler)
+    _style_paragraph_format(
+        paragraph, sampler, alignment_override=block.alignment, left_indent_pt=block.left_indent_pt,
+        space_before_pt=block.space_before_pt,
+    )
     _maybe_add_paragraph_border(paragraph, sampler)
 
 
@@ -93,7 +166,7 @@ def _add_list_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSamp
     for item in list_content.items:
         paragraph = doc.add_paragraph(style=style_name)
         run = paragraph.add_run(item)
-        _style_run(run, sampler, is_heading=False)
+        _style_run(run, sampler, is_heading=False, style_override=block)
 
 
 Placement = Tuple[int, int, int, int, TableCellContent]
@@ -130,22 +203,12 @@ def _layout_table_grid(table_content: TableContent) -> Tuple[int, int, List[Plac
     return n_rows, max_col, placements
 
 
-def _make_nested_table_content(rng: random.Random) -> TableContent:
-    """A tiny, content-free grid used when a cell is chosen to hold a
-    nested table instead of text -- not meant to look realistic, just to
-    exercise (and let a model be trained on) table-in-table structure."""
-    n_rows, n_cols = rng.randint(2, 3), rng.randint(2, 3)
-    rows = [
-        [TableCellContent(text=f"{chr(65 + c)}{r + 1}", is_header=(r == 0)) for c in range(n_cols)]
-        for r in range(n_rows)
-    ]
-    return TableContent(rows=rows)
-
-
-def _render_table(container, table_content: TableContent, sampler: StyleSampler, allow_nested: bool):
+def _render_table(container, table_content: TableContent, sampler: StyleSampler):
     """Render `table_content` into `container`, which is either a Document
-    (top-level table) or a _Cell (nested table) -- both expose
-    `.add_table(rows, cols)`, so the same code renders either."""
+    (top-level table) or a _Cell (a cell whose own content is itself a
+    table, when a content source ever sets TableCellContent.nested_table)
+    -- both expose `.add_table(rows, cols)`, so the same code renders
+    either."""
     n_rows, n_cols, placements = _layout_table_grid(table_content)
     if n_rows == 0 or n_cols == 0:
         return None
@@ -161,28 +224,26 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler,
         )
         set_cell_margins(target, padding_cm, padding_cm, padding_cm, padding_cm)
 
-        nested = cell_content.nested_table
-        # table_content.border_style is not None means this table's shape
-        # came from a real extracted template (docgen.fill) -- its cells
-        # already hold faithfully-filled data (docgen/fill/pipeline.py),
-        # so replacing one with a content-free decorative nested table
-        # (meant to add structural variety to docgen.generate's from-
-        # scratch synthetic tables) would silently destroy that data.
-        if (
-            nested is None
-            and allow_nested
-            and not cell_content.is_header
-            and table_content.border_style is None
-            and sampler.cell_should_nest_table()
-        ):
-            nested = _make_nested_table_content(sampler.rng)
-
-        if nested is not None:
-            _render_table(target, nested, sampler, allow_nested=False)
+        if cell_content.nested_table is not None:
+            _render_table(target, cell_content.nested_table, sampler)
         else:
             target.text = cell_content.text
             if target.paragraphs:
-                target.paragraphs[0].alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.cell_alignment())
+                cell_paragraph = target.paragraphs[0]
+                cell_paragraph.alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.cell_alignment())
+                # Word's default "Normal" style (space_after ~8-10pt,
+                # line_spacing ~1.08) otherwise applies unmodified inside a
+                # table cell -- every other paragraph in the document goes
+                # through _style_paragraph_format, but a cell's paragraph
+                # never did, so a table's rows came out visibly looser than
+                # the tight, no-gap look a real form/receipt table actually
+                # uses. Cells don't get first-line-indent or a page-level
+                # space_before override (neither means anything inside a
+                # cell); just kill the two spacing axes that visibly showed.
+                cell_pf = cell_paragraph.paragraph_format
+                cell_pf.space_before = Pt(0)
+                cell_pf.space_after = Pt(0)
+                cell_pf.line_spacing = sampler.line_spacing()
             if target.paragraphs and target.paragraphs[0].runs:
                 run = target.paragraphs[0].runs[0]
                 _style_run(run, sampler, is_heading=False)
@@ -237,7 +298,7 @@ def _add_table_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSam
         caption_run.italic = True
         caption_run.font.size = Pt(max(8, sampler.body_font_size() - 1))
 
-    _render_table(doc, table_content, sampler, allow_nested=True)
+    _render_table(doc, table_content, sampler)
     doc.add_paragraph()  # breathing room so the next block doesn't hug the table
 
 
@@ -273,10 +334,10 @@ def _configure_section_page(section, sampler: StyleSampler) -> None:
     orientation/size/margins/border/columns rather than inheriting the
     previous section's."""
     configure_page(section, sampler.page_size(), sampler.page_orientation())
-    section.left_margin = Cm(sampler.margin_cm())
-    section.right_margin = Cm(sampler.margin_cm())
-    section.top_margin = Cm(sampler.margin_cm())
-    section.bottom_margin = Cm(sampler.margin_cm())
+    section.left_margin = Cm(sampler.margin_left_cm())
+    section.right_margin = Cm(sampler.margin_right_cm())
+    section.top_margin = Cm(sampler.margin_top_cm())
+    section.bottom_margin = Cm(sampler.margin_bottom_cm())
 
     if sampler.should_have_page_border():
         spec = border_spec(sampler.border_style(), sampler.border_width_pt(), sampler.border_color())

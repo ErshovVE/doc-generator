@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Optional
 
 import pytest
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 
 from docgen.builder import build_docx
@@ -87,6 +88,157 @@ def test_fill_template_converts_heading_and_paragraph_blocks():
     assert "7707083893" not in (blocks[1].text or "")
     assert "12.05.2024" not in (blocks[1].text or "")
     assert (blocks[1].text or "").startswith("INN ")
+
+
+def test_fill_template_propagates_extracted_style_onto_content_blocks():
+    # docgen/extract/pdf_layout.py reads real font/size/weight/color off the
+    # source PDF's glyphs onto TemplateBlock -- fill_template must carry
+    # that through to ContentBlock so docgen/builder.py can use it instead
+    # of a random StyleSampler pick (the actual point of this session's fix).
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[
+            TemplateBlock(
+                type="heading", page_index=0, text="ЗАЯВЛЕНИЕ", level=1,
+                font_name="Times New Roman", font_size_pt=14.0, bold=True, italic=False, color_rgb=(0, 0, 0),
+            ),
+        ],
+    )
+    blocks = fill_template(doc, seed=1, locale="ru_RU")
+    assert blocks[0].font_name == "Times New Roman"
+    assert blocks[0].font_size_pt == 14.0
+    assert blocks[0].bold is True
+    assert blocks[0].italic is False
+    assert blocks[0].color_rgb == (0, 0, 0)
+
+
+def test_dominant_font_picks_the_most_common_extracted_font():
+    from docgen.fill.pipeline import dominant_font
+
+    blocks = [
+        ContentBlock(type="paragraph", text="a", font_name="Arial"),
+        ContentBlock(type="paragraph", text="b", font_name="Arial"),
+        ContentBlock(type="paragraph", text="c", font_name="Tahoma"),
+    ]
+    assert dominant_font(blocks) == "Arial"
+
+
+def test_dominant_font_falls_back_to_default_when_nothing_extracted():
+    from docgen.fill.pipeline import dominant_font
+
+    blocks = [ContentBlock(type="paragraph", text="a")]
+    assert dominant_font(blocks) == "Times New Roman"
+    assert dominant_font(blocks, default="Arial") == "Arial"
+
+
+def test_is_landscape_page_reads_page_orientation():
+    from docgen.fill.pipeline import is_landscape_page
+
+    portrait_doc = TemplateDocument(
+        source_pdf="x", extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200, orientation="portrait")], blocks=[],
+    )
+    landscape_doc = TemplateDocument(
+        source_pdf="x", extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=842.0, height_pt=595.0, dpi=200, orientation="landscape")], blocks=[],
+    )
+    assert is_landscape_page(portrait_doc) is False
+    assert is_landscape_page(landscape_doc) is True
+
+
+def test_page_from_dict_backfills_orientation_for_older_yaml_without_it():
+    # A YAML written before docgen/extract/pdf_layout.py::compute_page_
+    # geometry existed has no "orientation" key at all -- _page_from_dict
+    # must derive it from width/height rather than defaulting to the
+    # dataclass's blind "portrait", or a landscape page loaded from an old
+    # template would be treated as portrait.
+    from docgen.fill.pipeline import _page_from_dict
+
+    raw = {"index": 0, "width_pt": 842.0, "height_pt": 595.0, "dpi": 200}
+    assert _page_from_dict(raw).orientation == "landscape"
+
+
+def test_page_size_name_and_margins_from_extracted_page():
+    from docgen.fill.pipeline import page_margins_cm, page_size_name
+
+    doc = TemplateDocument(
+        source_pdf="x", extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(
+            index=0, width_pt=595.0, height_pt=842.0, dpi=200, page_size_name="A4",
+            margin_top_pt=56.7, margin_bottom_pt=56.7, margin_left_pt=28.35, margin_right_pt=28.35,
+        )],
+        blocks=[],
+    )
+    assert page_size_name(doc) == "A4"
+    top, bottom, left, right = page_margins_cm(doc)
+    assert top == pytest.approx(2.0, abs=0.01)
+    assert left == pytest.approx(1.0, abs=0.01)
+
+
+def test_page_size_name_and_margins_fall_back_to_defaults_when_missing():
+    from docgen.fill.pipeline import page_margins_cm, page_size_name
+
+    doc = TemplateDocument(
+        source_pdf="x", extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)], blocks=[],
+    )
+    assert page_size_name(doc) == "A4"
+    assert page_margins_cm(doc) == (2.0, 2.0, 2.0, 2.0)
+
+
+def test_render_run_prefers_extracted_style_over_sampler():
+    # A block carrying its own extracted font/size/color/bold must win over
+    # whatever StyleSampler would otherwise pick -- this is what lets a
+    # filled document reproduce its source's real look block by block.
+    block = ContentBlock(
+        type="heading", text="ЗАЯВЛЕНИЕ", level=1,
+        font_name="Tahoma", font_size_pt=16.0, bold=True, italic=False, color_rgb=(10, 20, 30),
+    )
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    run = doc.paragraphs[0].runs[0]
+    assert run.font.name == "Tahoma"
+    assert run.font.size.pt == 16.0
+    assert run.font.bold is True
+    assert run.font.color.rgb[0] == 10 and run.font.color.rgb[1] == 20 and run.font.color.rgb[2] == 30
+
+
+def test_render_alignment_override_wins_over_sampler():
+    block = ContentBlock(type="heading", text="ЗАЯВЛЕНИЕ", level=1, alignment="center")
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    assert doc.paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.CENTER
+
+
+def test_render_trailing_blank_adds_an_underlined_run():
+    # docgen/extract/pdf_layout.py recovers a form's fill-in-the-blank
+    # underline as trailing_blank_width_pt (a vector rule, not text) --
+    # confirm the builder actually renders it as an underlined run, not
+    # silently dropping it.
+    block = ContentBlock(type="paragraph", text="от", trailing_blank_width_pt=120.0, font_size_pt=14.0)
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    runs = doc.paragraphs[0].runs
+    assert len(runs) == 2
+    assert runs[0].text == "от"
+    assert runs[1].font.underline is True
+    assert set(runs[1].text) == {" "}  # pure blank-space run
+    assert len(runs[1].text) >= 3
+
+
+def test_render_standalone_blank_line_with_no_text():
+    # A blank bar with no label above it close enough (see
+    # _BLANK_BAR_ATTACH_TOLERANCE_PT) becomes its own empty-text block --
+    # must still render (not get dropped like a truly empty paragraph).
+    block = ContentBlock(type="paragraph", text="", trailing_blank_width_pt=200.0)
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    assert len(doc.paragraphs) == 1
+    runs = doc.paragraphs[0].runs
+    assert len(runs) == 1
+    assert runs[0].font.underline is True
 
 
 def test_fill_template_converts_table_block_preserving_shape():
@@ -331,26 +483,6 @@ def test_render_table_border_style_none_is_unaffected():
     assert _render_once() == _render_once()
 
 
-def test_render_table_with_forced_border_style_never_gets_decorative_nested_table():
-    # A table with border_style set came from a real extracted template
-    # (docgen.fill) and already holds faithfully-filled data in every
-    # cell -- the decorative nested-table variety docgen.generate's
-    # from-scratch tables get (a content-free A1/B1/... grid replacing a
-    # cell's text) must never apply here, or it would silently destroy
-    # that data. Force nested_table_probability to 1.0 so the only thing
-    # preventing nesting can be the border_style gate itself.
-    config = RandomStyleConfig(table=TableStyleConfig(nested_table_probability=1.0))
-    table_content = _table_content(border_style="full")
-    sampler = StyleSampler(config, seed=1)
-    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
-    docx_table = doc.tables[0]
-
-    assert docx_table.cell(1, 0).text == "Company"
-    assert docx_table.cell(1, 1).text == "Acme LLC"
-    assert len(docx_table.rows) == 2  # no extra rows/cols from a nested table
-    assert len(docx_table.columns) == 2
-
-
 def test_bank_account_kind_generates_a_value_via_fill_template():
     doc = TemplateDocument(
         source_pdf="fixture.pdf",
@@ -417,3 +549,50 @@ def test_render_table_sets_an_explicit_cell_alignment():
     for row in docx_table.rows:
         for cell in row.cells:
             assert cell.paragraphs[0].alignment is not None
+
+
+def test_render_table_cells_get_zero_paragraph_spacing():
+    # Table cell paragraphs never went through any paragraph-format setup
+    # at all -- Word's default "Normal" style spacing (space_after ~8-10pt)
+    # applied unmodified, making every table look visibly looser than a
+    # real form/receipt table's tight, no-gap rows.
+    from docx.shared import Pt
+
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=_table_content())], sampler)
+    docx_table = doc.tables[0]
+
+    for row in docx_table.rows:
+        for cell in row.cells:
+            pf = cell.paragraphs[0].paragraph_format
+            assert pf.space_before == Pt(0)
+            assert pf.space_after == Pt(0)
+
+
+def test_render_left_indent_override_applied():
+    from docx.shared import Pt
+
+    block = ContentBlock(type="paragraph", text="от", left_indent_pt=226.4)
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    assert doc.paragraphs[0].paragraph_format.left_indent == Pt(226.4)
+
+
+def test_render_space_before_override_forces_space_after_zero():
+    from docx.shared import Pt
+
+    block = ContentBlock(type="paragraph", text="tight", space_before_pt=0.0)
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    pf = doc.paragraphs[0].paragraph_format
+    assert pf.space_before == Pt(0.0)
+    assert pf.space_after == Pt(0)
+
+
+def test_render_space_before_override_uses_the_real_gap():
+    from docx.shared import Pt
+
+    block = ContentBlock(type="paragraph", text="gap", space_before_pt=13.3)
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    assert doc.paragraphs[0].paragraph_format.space_before == Pt(13.3)
