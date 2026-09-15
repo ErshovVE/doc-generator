@@ -289,3 +289,43 @@ def test_extract_page_blocks_rejects_a_bar_that_starts_before_the_line_begins():
     assert caption_block.trailing_blank_width_pt is None
     # the bar becomes its own standalone blank row instead of being dropped
     assert any(b.text == "" and b.trailing_blank_width_pt is not None for b in blocks)
+
+
+def test_group_words_into_lines_splits_unrelated_columns():
+    from docgen.extract.pdf_layout import _group_words_into_lines
+
+    # Mirrors the real utility-bill receipt this was tuned against:
+    # "ЕРШОВА" (left column, x1=95.8) and "Расчетный" (right column,
+    # x0=350.8) landed in the same y-band and were silently concatenated
+    # into one garbled string before this fix.
+    words = [
+        {"text": "ЕРШОВА", "x0": 50.4, "x1": 95.8, "top": 73.9, "bottom": 86.9, "size": 13.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "Расчетный", "x0": 350.8, "x1": 390.6, "top": 73.8, "bottom": 86.8, "size": 13.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+    ]
+    lines = _group_words_into_lines(words, blank_bars=[])
+    assert len(lines) == 2
+    assert lines[0][0]["text"] == "ЕРШОВА"
+    assert lines[1][0]["text"] == "Расчетный"
+
+
+def test_group_words_into_lines_keeps_a_compound_line_together_when_blanks_fill_the_gaps():
+    from docgen.extract.pdf_layout import _group_words_into_lines
+
+    # Mirrors the real "«___» ________ 20__ г.        _____" date line --
+    # huge word-to-word gaps (up to 183pt), but each one is a genuine
+    # inline blank (a fill-in rule), not a second column -- must stay one
+    # line, not get shredded into fragments by _COLUMN_GAP_MIN_PT alone.
+    words = [
+        {"text": "«", "x0": 56.6, "x1": 63.7, "top": 650.4, "bottom": 664.5, "size": 14.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "»", "x0": 93.6, "x1": 100.6, "top": 650.4, "bottom": 664.5, "size": 14.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "20", "x0": 205.2, "x1": 219.4, "top": 650.4, "bottom": 664.5, "size": 14.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "г.", "x0": 247.6, "x1": 256.9, "top": 650.4, "bottom": 664.5, "size": 14.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+    ]
+    blank_bars = [
+        {"x0": 65.2, "x1": 93.5, "top": 664.8, "bottom": 665.3},
+        {"x0": 107.7, "x1": 199.8, "top": 664.8, "bottom": 665.3},
+        {"x0": 219.3, "x1": 247.6, "top": 664.8, "bottom": 665.3},
+    ]
+    lines = _group_words_into_lines(words, blank_bars)
+    assert len(lines) == 1
+    assert [w["text"] for w in lines[0]] == ["«", "»", "20", "г."]

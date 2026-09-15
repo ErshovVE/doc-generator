@@ -290,22 +290,85 @@ def _point_in_bbox(x: float, y: float, bbox: tuple) -> bool:
     return x0 <= x <= x1 and top <= y <= bottom
 
 
-def _group_words_into_lines(words: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
+# A horizontal gap this wide (PDF points) between two words that landed in
+# the same y-band is never just normal word-spacing (even a generously
+# tracked heading rarely exceeds 15-20pt between words) -- it means the
+# y-clustering pass below grouped together two SEPARATE columns' content
+# that only happen to sit at the same height (a document header with an
+# address block on the left and payment/sender details on the right, e.g.
+# the real utility-bill receipt this was tuned against, where "ЕРШОВА" at
+# x1=95.8 and "Расчетный" at x0=350.8 landed in the same y-band and got
+# silently concatenated into one garbled string: "...НИКОЛАЕВНА
+# Расчетный период..."). Splitting on this gap doesn't reconstruct true
+# side-by-side columns (docgen.builder has no such layout), but it stops
+# unrelated columns' text from merging into one unreadable line -- each
+# fragment becomes its own block instead, ordered top-to-bottom with the
+# left fragment before the right one on a shared row (both still true to
+# each fragment's own real content, just not laid out side by side).
+_COLUMN_GAP_MIN_PT = 50.0
+
+
+def _gap_has_blank_bar(gap_x0: float, gap_x1: float, band_top: float, band_bottom: float, blank_bars: List[Dict[str, float]]) -> bool:
+    """True if a fill-in-the-blank underline (see _collect_blank_bars)
+    already fills this horizontal gap on this row -- a real form's
+    compound line ("«___» ________ 20__ г.        _____") can have gaps
+    this wide between words that are legitimate inline blanks, not two
+    separate columns' content that only happen to share a row."""
+    for bar in blank_bars:
+        if bar["x0"] < gap_x1 and bar["x1"] > gap_x0 and band_top - 5 <= bar["top"] <= band_bottom + 5:
+            return True
+    return False
+
+
+def _split_line_by_column_gap(
+    line: List[Dict[str, Any]], blank_bars: List[Dict[str, float]]
+) -> List[List[Dict[str, Any]]]:
+    ordered = sorted(line, key=lambda w: w["x0"])
+    band_top = min(w["top"] for w in line)
+    band_bottom = max(w["bottom"] for w in line)
+    fragments: List[List[Dict[str, Any]]] = []
+    current: List[Dict[str, Any]] = []
+    prev_x1 = None
+    for word in ordered:
+        if (
+            current and prev_x1 is not None and (word["x0"] - prev_x1) > _COLUMN_GAP_MIN_PT
+            and not _gap_has_blank_bar(prev_x1, word["x0"], band_top, band_bottom, blank_bars)
+        ):
+            fragments.append(current)
+            current = []
+        current.append(word)
+        prev_x1 = word["x1"]
+    if current:
+        fragments.append(current)
+    return fragments
+
+
+def _group_words_into_lines(
+    words: List[Dict[str, Any]], blank_bars: List[Dict[str, float]]
+) -> List[List[Dict[str, Any]]]:
     """Cluster words into lines by y-proximity, then left-to-right within a
     line -- pdfplumber gives individual words, not lines, when font metadata
-    (needed for the heading heuristic below) is requested."""
+    (needed for the heading heuristic below) is requested. A y-band whose
+    words actually belong to two unrelated columns (see
+    _COLUMN_GAP_MIN_PT) is split back apart into separate lines rather
+    than joined into one garbled string, unless a fill-in-the-blank
+    underline already accounts for the gap (_gap_has_blank_bar)."""
     ordered = sorted(words, key=lambda w: (round(w["top"], 1), w["x0"]))
-    lines: List[List[Dict[str, Any]]] = []
+    y_bands: List[List[Dict[str, Any]]] = []
     current: List[Dict[str, Any]] = []
     current_top = None
     for word in ordered:
         if current and current_top is not None and abs(word["top"] - current_top) > _Y_TOLERANCE_PT:
-            lines.append(current)
+            y_bands.append(current)
             current = []
         current.append(word)
         current_top = word["top"]
     if current:
-        lines.append(current)
+        y_bands.append(current)
+
+    lines: List[List[Dict[str, Any]]] = []
+    for band in y_bands:
+        lines.extend(_split_line_by_column_gap(band, blank_bars))
     return lines
 
 
@@ -413,13 +476,18 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
         if not any(_point_in_bbox((w["x0"] + w["x1"]) / 2, (w["top"] + w["bottom"]) / 2, bbox) for bbox in table_bboxes)
     ]
     modal_size = _modal_body_size(body_words)
-    lines = _group_words_into_lines(body_words)
+    # Collected before line-grouping (not after, as with the blank-bar
+    # ATTACH pass just below) -- _group_words_into_lines needs to know
+    # where a blank already fills a wide gap so it doesn't mistake a
+    # compound line's genuinely inline blanks for a column split (see
+    # _split_line_by_column_gap / _gap_has_blank_bar).
+    blank_bars = _collect_blank_bars(page)
+    lines = _group_words_into_lines(body_words, blank_bars)
     left_margin, right_edge = _text_margins(lines)
 
     line_blocks = [_line_to_block(line, page_index, modal_size, left_margin, right_edge) for line in lines]
 
-    # Fill-in-the-blank underlines (page.rects, not text -- see
-    # _collect_blank_bars) each attach to whichever line block sits
+    # Fill-in-the-blank underlines each attach to whichever line block sits
     # directly above it on the same visual row ("Label: ______"); a bar
     # with no line close enough above it is a standalone blank row (e.g. a
     # second blank line under a label, for a longer answer) and becomes its
@@ -431,7 +499,6 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
     # otherwise falling through to standalone rows below the line -- a
     # form's compound line rendering as 3 stray extra blank lines
     # underneath it looked far worse than one wider-than-real blank.
-    blank_bars = _collect_blank_bars(page)
     attached_bar_indices: set = set()
     standalone_blanks: List[TemplateBlock] = []
     for block in line_blocks:
