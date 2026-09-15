@@ -89,6 +89,15 @@ class ParagraphStyleConfig:
     space_after_pt_range: Tuple[float, float] = (0.0, 10.0)
     line_spacing_range: Tuple[float, float] = (1.0, 1.5)
     border_probability: float = 0.03  # rare decorative box around a paragraph
+    # Chance a heading paragraph also gets python-docx's built-in "Heading N"
+    # paragraph style (direct run formatting -- size/color/bold/etc -- is
+    # applied on top regardless, so this never changes how a heading looks;
+    # it only changes whether the paragraph carries real semantic "this is
+    # a heading" metadata). Not 1.0 by design: plenty of real business
+    # documents have headings that are only manually bolded/enlarged text,
+    # never touched the Word Styles gallery -- that "manual" look is
+    # deliberately kept as part of the variety, not treated as a defect.
+    named_heading_style_probability: float = 0.5
 
 
 @dataclass
@@ -116,6 +125,13 @@ class TableStyleConfig:
     header_row_bold: bool = True
     cell_padding_cm_range: Tuple[float, float] = (0.05, 0.2)
     nested_table_probability: float = 0.05  # chance a non-header cell holds a tiny table instead of text
+    # Sampled once per cell (header and data alike) -- without this, every
+    # table cell renders left-aligned regardless of what the paragraph-level
+    # `alignment_weights` config says, since a cell's paragraph is created
+    # fresh by python-docx and never goes through _style_paragraph_format.
+    cell_alignment_weights: Dict[str, float] = field(
+        default_factory=lambda: {"LEFT": 0.45, "CENTER": 0.4, "JUSTIFY": 0.15}
+    )
 
 
 @dataclass
@@ -246,6 +262,11 @@ class StyleSampler:
     def is_underline(self) -> bool:
         return self._record("underline", self.flip(self.config.paragraph.underline_probability))
 
+    def should_use_named_heading_style(self) -> bool:
+        return self._record(
+            "named_heading_style_used", self.flip(self.config.paragraph.named_heading_style_probability)
+        )
+
     def first_line_indent_cm(self) -> float:
         return self._record("first_line_indent_cm", self.uniform(self.config.paragraph.first_line_indent_cm_range))
 
@@ -299,6 +320,9 @@ class StyleSampler:
 
     def cell_should_nest_table(self) -> bool:
         return self._record("cell_nested_table", self.flip(self.config.table.nested_table_probability))
+
+    def cell_alignment(self) -> str:
+        return self._record("cell_alignment", self.weighted_choice(self.config.table.cell_alignment_weights))
 
     # -- page-level ---------------------------------------------------
 

@@ -1,0 +1,207 @@
+"""
+Refills an extracted docgen.extract.TemplateDocument with synthetic
+content, producing a List[ContentBlock] ready for docgen.builder.build_docx.
+
+    from docgen.fill.pipeline import fill_template, load_template
+    doc = load_template(Path("templates/contract_v1.yaml"))
+    blocks = fill_template(doc, seed=1, locale="ru_RU")
+    docx = build_docx(blocks, StyleSampler(RandomStyleConfig(), seed=1))
+
+Every TemplateBlock becomes one ContentBlock of the same `type`/`level`;
+text outside a FieldSlot is copied verbatim (it's structural/template
+text, not PII -- see docgen/extract/schema.py's module docstring), while
+each FieldSlot span is replaced with a freshly generated value of the
+same `kind`, via the same registry docgen/content/synthetic_table.py uses
+(docgen/content/kinds.py) so a "date" or "tax_id" here looks exactly like
+one in a from-scratch synthetic table.
+
+KNOWN LIMITATION: a FieldSlot.kind that classify.py doesn't (or doesn't
+yet) have a generator for is left as its original raw_text rather than
+dropped or replaced (see _fill_value). This is safe for slots produced
+from synthetic test fixtures, but if this module is ever pointed at a
+template extracted from a real, non-anonymized document, any span the
+classifier missed or mis-typed reaches the generated output unchanged.
+Nothing in this module re-checks that -- it trusts docgen.extract's
+classification completely.
+
+docgen.extract never actually emits `type == "list"` blocks today (only
+docgen/extract/schema.py's BlockType Literal allows for it), so the list
+branch below is a thin, best-effort placeholder: it splits the
+(slot-substituted) block text on newlines rather than implementing any
+real list-item extraction.
+"""
+from __future__ import annotations
+
+import random
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import yaml
+
+from ..content.base import ContentBlock, ImageContent, ListContent, TableCellContent, TableContent
+from ..content.kinds import Providers, column_kinds
+from ..content.local_images import list_local_images, pick_local_image
+from ..extract.schema import BBox, FieldSlot, TemplateBlock, TemplateDocument, TemplatePage, TemplateTableCell
+
+_unknown_kind_warned: set = set()
+
+
+def _fill_value(providers: Providers, kinds: Dict[str, Any], slot: FieldSlot) -> str:
+    entry = kinds.get(slot.kind)
+    if entry is None:
+        # Unknown kind (e.g. classify.py grew a new one this registry
+        # hasn't caught up with yet) -- keep the original span rather than
+        # crash a whole fill run over one unmapped slot; warn once per kind
+        # per process (mirrors generate.py's wikipedia-fallback pattern) so
+        # the gap is visible without being noisy.
+        if slot.kind not in _unknown_kind_warned:
+            print(f"WARNING: no generator for FieldSlot.kind={slot.kind!r}; keeping original text for this slot")
+            _unknown_kind_warned.add(slot.kind)
+        return slot.raw_text
+    _, generator = entry
+    return generator(providers)
+
+
+def _substitute_slots(text: str, slots: List[FieldSlot], providers: Providers, kinds: Dict[str, Any]) -> str:
+    if not slots:
+        return text
+    # Replace from the end of the string backwards so earlier (start, end)
+    # offsets stay valid after a replacement whose length differs from the
+    # original span's length -- replacing left-to-right would silently
+    # corrupt every later slot's offsets the moment one substitution
+    # changes the string's length.
+    result = text
+    for slot in sorted(slots, key=lambda s: s.start, reverse=True):
+        value = _fill_value(providers, kinds, slot)
+        result = result[: slot.start] + value + result[slot.end :]
+    return result
+
+
+def _fill_table_cell(cell: TemplateTableCell, providers: Providers, kinds: Dict[str, Any]) -> TableCellContent:
+    return TableCellContent(
+        text=_substitute_slots(cell.text, cell.slots, providers, kinds),
+        row_span=cell.row_span,
+        col_span=cell.col_span,
+        is_header=cell.is_header,
+    )
+
+
+def _fill_block(
+    block: TemplateBlock,
+    providers: Providers,
+    kinds: Dict[str, Any],
+    local_image_paths: List[Path],
+    rng: random.Random,
+) -> ContentBlock:
+    if block.type == "table":
+        rows = [[_fill_table_cell(cell, providers, kinds) for cell in row] for row in (block.table_rows or [])]
+        return ContentBlock(
+            type="table",
+            table=TableContent(rows=rows, border_style=block.table_border_style),
+            level=block.level,
+        )
+
+    if block.type == "image":
+        image_content = pick_local_image(local_image_paths, rng) if local_image_paths else None
+        if image_content is None:
+            # No bytes were ever captured by docgen.extract for this block
+            # (schema.py's TemplateBlock.image_alt: "for image (no bytes
+            # stored)") -- builder.py's _add_image_block silently skips any
+            # ImageContent with no `data`, so this is a safe no-op image.
+            image_content = ImageContent(source_url="", alt_text=block.image_alt or "")
+        return ContentBlock(type="image", image=image_content, level=block.level)
+
+    # heading / paragraph / list all key off block.text the same way.
+    text = _substitute_slots(block.text or "", block.slots, providers, kinds)
+    if block.type == "list":
+        items = text.split("\n") if text else []
+        return ContentBlock(type="list", list=ListContent(items=items), level=block.level)
+    return ContentBlock(type=block.type, text=text, level=block.level)
+
+
+def fill_template(
+    doc: TemplateDocument,
+    seed: Optional[int] = None,
+    locale: str = "en_US",
+    local_image_dirs: Optional[List[str]] = None,
+) -> List[ContentBlock]:
+    """Turn every TemplateBlock in `doc` into a ContentBlock, replacing each
+    FieldSlot with a synthetic value of the same kind. `seed` drives both
+    which values are generated and (when local_image_dirs is given) which
+    local image file is picked per image block."""
+    providers = Providers(locale, seed)
+    kinds = column_kinds(providers.is_ru)
+    rng = random.Random(seed)
+    local_image_paths = list_local_images(local_image_dirs) if local_image_dirs else []
+
+    return [_fill_block(block, providers, kinds, local_image_paths, rng) for block in doc.blocks]
+
+
+def _bbox_from_list(raw: Optional[List[float]]) -> Optional[BBox]:
+    return tuple(raw) if raw is not None else None  # type: ignore[return-value]
+
+
+def _slot_from_dict(raw: Dict[str, Any]) -> FieldSlot:
+    return FieldSlot(
+        start=raw["start"],
+        end=raw["end"],
+        kind=raw["kind"],
+        raw_text=raw["raw_text"],
+        confidence=raw.get("confidence", 1.0),
+        bbox=_bbox_from_list(raw.get("bbox")),
+    )
+
+
+def _cell_from_dict(raw: Dict[str, Any]) -> TemplateTableCell:
+    return TemplateTableCell(
+        text=raw["text"],
+        row_span=raw.get("row_span", 1),
+        col_span=raw.get("col_span", 1),
+        is_header=raw.get("is_header", False),
+        slots=[_slot_from_dict(s) for s in raw.get("slots", [])],
+    )
+
+
+def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
+    table_rows = raw.get("table_rows")
+    return TemplateBlock(
+        type=raw["type"],
+        page_index=raw["page_index"],
+        text=raw.get("text"),
+        level=raw.get("level", 1),
+        bbox=_bbox_from_list(raw.get("bbox")),
+        slots=[_slot_from_dict(s) for s in raw.get("slots", [])],
+        table_rows=(
+            [[_cell_from_dict(cell) for cell in row] for row in table_rows] if table_rows is not None else None
+        ),
+        image_alt=raw.get("image_alt"),
+        table_border_style=raw.get("table_border_style"),
+    )
+
+
+def _page_from_dict(raw: Dict[str, Any]) -> TemplatePage:
+    return TemplatePage(
+        index=raw["index"],
+        width_pt=raw["width_pt"],
+        height_pt=raw["height_pt"],
+        dpi=raw["dpi"],
+        render_path=raw.get("render_path"),
+    )
+
+
+def load_template(path: Path) -> TemplateDocument:
+    """Inverse of docgen.extract.pipeline.write_template -- reads the plain-
+    dict YAML shape TemplateDocument.to_dict() produces back into the
+    TemplateDocument/TemplateBlock/FieldSlot/TemplateTableCell dataclasses.
+    Written as explicit per-class construction (not a generic reflection-
+    based loader), matching docgen/config.py's own stated preference for
+    spelling out which YAML key maps to which field rather than deriving it
+    by walking the dataclass tree."""
+    with open(path, "r", encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    return TemplateDocument(
+        source_pdf=raw["source_pdf"],
+        extracted_at=raw["extracted_at"],
+        pages=[_page_from_dict(p) for p in raw["pages"]],
+        blocks=[_block_from_dict(b) for b in raw["blocks"]],
+    )

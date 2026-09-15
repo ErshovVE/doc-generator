@@ -19,10 +19,13 @@ import random
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+import requests
+
 from .builder import build_docx
 from .config import AppConfig, load_config
 from .content import get_content_source
 from .content.base import ContentBlock
+from .content.fake import generate_fake_article
 from .content.local_images import list_local_images, pick_local_image
 from .content.synthetic_table import generate_synthetic_table
 from .estimate import estimate_pages
@@ -31,6 +34,11 @@ from .style import StyleSampler
 
 _MIN_CONTENT_BATCHES = 12
 _ABSOLUTE_MAX_CONTENT_BATCHES = 300
+
+# Printed at most once per process (so a whole multiprocessing.Pool run
+# doesn't spam one line per failed batch) the first time the wikipedia
+# source falls back to fake content.
+_wikipedia_fallback_warned = False
 
 
 def _max_batches_for_target(target_pages: float) -> int:
@@ -55,13 +63,29 @@ def _fetch_batch(
     sentences_range: Tuple[int, int],
     rng: random.Random,
 ) -> List[ContentBlock]:
+    global _wikipedia_fallback_warned
     batch_seed = None if seed is None else seed + batch_index
     if source == "wikipedia":
         # One language per fetched article, not per paragraph -- each batch
         # is one API call for one whole article, so per-paragraph language
         # switching isn't practical here the way it is for `fake`.
         lang = rng.choice(locales).split("_")[0]
-        return content_fn(lang=lang, seed=batch_seed, max_blocks=60, sentences_range=sentences_range)
+        try:
+            return content_fn(lang=lang, seed=batch_seed, max_blocks=60, sentences_range=sentences_range)
+        except (RuntimeError, requests.RequestException) as exc:
+            # RuntimeError: _get_with_retry in content/wikipedia.py gave up
+            # after exhausting its own retries; requests.RequestException:
+            # a non-retried failure (e.g. a 404, a connection error raised
+            # outside _get_with_retry). Either way the Wikipedia API is
+            # unreachable right now -- fall back to synthetic (Faker/
+            # Mimesis) content for this batch rather than aborting the
+            # whole generation run over a transient outage.
+            if not _wikipedia_fallback_warned:
+                print(f"WARNING: Wikipedia API unavailable ({exc}); falling back to fake content for this and any further failing batches")
+                _wikipedia_fallback_warned = True
+            return generate_fake_article(
+                seed=batch_seed, locales=tuple(locales), n_sections=5, sentences_range=sentences_range
+            )
     return content_fn(locales=tuple(locales), seed=batch_seed, n_sections=5, sentences_range=sentences_range)
 
 

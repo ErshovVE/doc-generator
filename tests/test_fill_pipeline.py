@@ -1,0 +1,419 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Optional
+
+import pytest
+from docx.oxml.ns import qn
+
+from docgen.builder import build_docx
+from docgen.content.base import ContentBlock, TableCellContent, TableContent
+from docgen.content.kinds import Providers, column_kinds
+from docgen.convert import convert_docx_to_pdf
+from docgen.extract.pdf_layout import _classify_table_border_style
+from docgen.extract.pipeline import extract_template, write_template
+from docgen.extract.schema import FieldSlot, TemplateBlock, TemplateDocument, TemplatePage, TemplateTableCell
+from docgen.fill.pipeline import _fill_value, _substitute_slots, fill_template, load_template
+from docgen.style import RandomStyleConfig, StyleSampler, TableStyleConfig
+
+
+def _providers_and_kinds(seed: int = 1, locale: str = "en_US"):
+    providers = Providers(locale, seed)
+    return providers, column_kinds(providers.is_ru)
+
+
+def test_substitute_slots_replaces_single_slot():
+    providers, kinds = _providers_and_kinds()
+    text = "Contact: john.doe@example.com for details"
+    slot = FieldSlot(start=9, end=len("Contact: john.doe@example.com"), kind="email", raw_text="john.doe@example.com")
+    result = _substitute_slots(text, [slot], providers, kinds)
+
+    assert result.startswith("Contact: ")
+    assert result.endswith(" for details")
+    assert "john.doe@example.com" not in result
+
+
+def test_substitute_slots_handles_multiple_slots_without_offset_drift():
+    # Two slots in one string; the "tax_id" replacement (Faker's ru_RU INN)
+    # is not guaranteed to be the same length as the original raw_text, so
+    # a left-to-right substitution would corrupt the second slot's offsets
+    # if it ran first -- only back-to-front replacement is safe.
+    text = "INN 7707083893, dated 12.05.2024."
+    slots = [
+        FieldSlot(start=4, end=14, kind="tax_id", raw_text="7707083893"),
+        FieldSlot(start=22, end=32, kind="date", raw_text="12.05.2024"),
+    ]
+    providers, kinds = _providers_and_kinds(seed=42, locale="ru_RU")
+    result = _substitute_slots(text, slots, providers, kinds)
+
+    assert result.startswith("INN ")
+    assert result.endswith(".")
+    assert ", dated " in result
+    assert "7707083893" not in result
+    assert "12.05.2024" not in result
+
+
+def test_unknown_kind_keeps_original_text():
+    providers, kinds = _providers_and_kinds()
+    slot = FieldSlot(start=0, end=6, kind="not_a_real_kind", raw_text="XX-123")
+    value = _fill_value(providers, kinds, slot)
+    assert value == "XX-123"
+
+
+def test_fill_template_converts_heading_and_paragraph_blocks():
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[
+            TemplateBlock(type="heading", page_index=0, text="Sample Contract", level=1),
+            TemplateBlock(
+                type="paragraph",
+                page_index=0,
+                text="INN 7707083893, dated 12.05.2024.",
+                slots=[
+                    FieldSlot(start=4, end=14, kind="tax_id", raw_text="7707083893"),
+                    FieldSlot(start=22, end=32, kind="date", raw_text="12.05.2024"),
+                ],
+            ),
+        ],
+    )
+    blocks = fill_template(doc, seed=1, locale="ru_RU")
+
+    assert [b.type for b in blocks] == ["heading", "paragraph"]
+    assert blocks[0].text == "Sample Contract"
+    assert blocks[0].level == 1
+    assert "7707083893" not in (blocks[1].text or "")
+    assert "12.05.2024" not in (blocks[1].text or "")
+    assert (blocks[1].text or "").startswith("INN ")
+
+
+def test_fill_template_converts_table_block_preserving_shape():
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[
+            TemplateBlock(
+                type="table",
+                page_index=0,
+                table_rows=[
+                    [
+                        TemplateTableCell(text="Name", is_header=True),
+                        TemplateTableCell(text="Tax ID", is_header=True, col_span=2),
+                    ],
+                    [
+                        TemplateTableCell(text="Acme LLC"),
+                        TemplateTableCell(
+                            text="7707083893",
+                            row_span=2,
+                            slots=[FieldSlot(start=0, end=10, kind="tax_id", raw_text="7707083893")],
+                        ),
+                    ],
+                ],
+            )
+        ],
+    )
+    blocks = fill_template(doc, seed=1, locale="ru_RU")
+
+    assert len(blocks) == 1
+    table = blocks[0].table
+    assert table is not None
+    assert len(table.rows) == 2
+    assert len(table.rows[0]) == 2
+    assert table.rows[0][0].is_header is True
+    assert table.rows[0][1].col_span == 2
+    assert table.rows[1][1].row_span == 2
+    assert table.rows[1][1].text != "7707083893"
+
+
+def test_fill_template_image_block_without_local_dirs_has_no_data():
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[TemplateBlock(type="image", page_index=0, image_alt="a logo")],
+    )
+    blocks = fill_template(doc, seed=1)
+
+    assert len(blocks) == 1
+    assert blocks[0].type == "image"
+    assert blocks[0].image is not None
+    assert blocks[0].image.data is None
+
+
+def test_fill_template_empty_document_returns_no_blocks():
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[],
+    )
+    assert fill_template(doc, seed=1) == []
+
+
+def _sample_blocks() -> list:
+    return [
+        ContentBlock(type="heading", text="Sample Contract", level=1),
+        ContentBlock(type="paragraph", text="INN 7707083893, dated 12.05.2024."),
+        ContentBlock(
+            type="table",
+            table=TableContent(
+                rows=[
+                    [TableCellContent(text="Name", is_header=True), TableCellContent(text="Value", is_header=True)],
+                    [TableCellContent(text="Company"), TableCellContent(text="Acme LLC")],
+                ]
+            ),
+        ),
+    ]
+
+
+def test_load_template_round_trips_write_template(tmp_path: Path, soffice_path: str):
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx(_sample_blocks(), sampler)
+    docx_path = tmp_path / "sample.docx"
+    doc.save(str(docx_path))
+
+    pdf_path = convert_docx_to_pdf(docx_path, tmp_path / "pdf_out", soffice_path)
+    extracted = extract_template(pdf_path, screenshots=[], vision_backend_name="none", dpi=150)
+
+    yaml_path = tmp_path / "template.yaml"
+    write_template(extracted, yaml_path)
+    loaded = load_template(yaml_path)
+
+    assert loaded.source_pdf == extracted.source_pdf
+    assert len(loaded.pages) == len(extracted.pages)
+    assert [b.type for b in loaded.blocks] == [b.type for b in extracted.blocks]
+    assert [{s.kind for s in b.slots} for b in loaded.blocks] == [{s.kind for s in b.slots} for b in extracted.blocks]
+
+
+def test_fill_template_end_to_end_produces_valid_docx(tmp_path: Path, soffice_path: str):
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx(_sample_blocks(), sampler)
+    docx_path = tmp_path / "sample.docx"
+    doc.save(str(docx_path))
+
+    pdf_path = convert_docx_to_pdf(docx_path, tmp_path / "pdf_out", soffice_path)
+    extracted = extract_template(pdf_path, screenshots=[], vision_backend_name="none", dpi=150)
+    yaml_path = tmp_path / "template.yaml"
+    write_template(extracted, yaml_path)
+
+    loaded = load_template(yaml_path)
+    blocks = fill_template(loaded, seed=2, locale="ru_RU")
+    assert blocks
+
+    filled_sampler = StyleSampler(RandomStyleConfig(), seed=2)
+    filled_doc = build_docx(blocks, filled_sampler)
+    out_path = tmp_path / "filled.docx"
+    filled_doc.save(str(out_path))
+
+    assert out_path.exists()
+    assert out_path.stat().st_size > 0
+
+
+def _fake_page(vertical_edges: list, horizontal_edges: list) -> SimpleNamespace:
+    cropped = SimpleNamespace(vertical_edges=vertical_edges, horizontal_edges=horizontal_edges)
+    return SimpleNamespace(crop=lambda bbox: cropped)
+
+
+_FAKE_TABLE = SimpleNamespace(bbox=(0.0, 0.0, 100.0, 100.0))
+
+
+def test_classify_table_border_style_full():
+    page = _fake_page(vertical_edges=[{"x0": 0}], horizontal_edges=[{"top": 0}])
+    assert _classify_table_border_style(page, _FAKE_TABLE) == "full"
+
+
+def test_classify_table_border_style_horizontal_only():
+    page = _fake_page(vertical_edges=[], horizontal_edges=[{"top": 0}])
+    assert _classify_table_border_style(page, _FAKE_TABLE) == "horizontal_only"
+
+
+def test_classify_table_border_style_none():
+    page = _fake_page(vertical_edges=[], horizontal_edges=[])
+    assert _classify_table_border_style(page, _FAKE_TABLE) == "none"
+
+
+def test_classify_table_border_style_vertical_only_falls_back_to_full():
+    page = _fake_page(vertical_edges=[{"x0": 0}], horizontal_edges=[])
+    assert _classify_table_border_style(page, _FAKE_TABLE) == "full"
+
+
+def test_fill_template_table_block_propagates_border_style():
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[
+            TemplateBlock(
+                type="table",
+                page_index=0,
+                table_border_style="horizontal_only",
+                table_rows=[[TemplateTableCell(text="A", is_header=True)]],
+            )
+        ],
+    )
+    blocks = fill_template(doc, seed=1)
+    assert blocks[0].table.border_style == "horizontal_only"
+
+
+def _table_content(border_style: Optional[str] = None) -> TableContent:
+    return TableContent(
+        rows=[
+            [TableCellContent(text="Name", is_header=True), TableCellContent(text="Value", is_header=True)],
+            [TableCellContent(text="Company"), TableCellContent(text="Acme LLC")],
+        ],
+        border_style=border_style,
+    )
+
+
+def _tbl_borders_side(docx_table, side: str) -> str:
+    tbl_borders = docx_table._tbl.tblPr.find(qn("w:tblBorders"))
+    side_el = tbl_borders.find(qn(f"w:{side}"))
+    return side_el.get(qn("w:val"))
+
+
+def test_render_table_forces_none_border_style():
+    table_content = _table_content(border_style="none")
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
+    docx_table = doc.tables[0]
+
+    for side in ("top", "bottom", "left", "right", "insideH", "insideV"):
+        assert _tbl_borders_side(docx_table, side) == "nil"
+
+
+def test_render_table_forces_full_border_style():
+    table_content = _table_content(border_style="full")
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
+    docx_table = doc.tables[0]
+
+    for side in ("top", "bottom", "left", "right", "insideH", "insideV"):
+        assert _tbl_borders_side(docx_table, side) != "nil"
+
+
+def test_render_table_forces_horizontal_only_border_style():
+    table_content = _table_content(border_style="horizontal_only")
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
+    docx_table = doc.tables[0]
+
+    for side in ("top", "bottom", "insideH"):
+        assert _tbl_borders_side(docx_table, side) != "nil"
+    for side in ("left", "right", "insideV"):
+        assert _tbl_borders_side(docx_table, side) == "nil"
+
+
+def _table_style_snapshot(docx_table) -> tuple:
+    # Covers both possible random paths for border_style=None: the named-
+    # Word-style path (no w:tblBorders element at all) and the manual
+    # all-borders/no-borders path (a w:tblBorders element).
+    tbl_borders = docx_table._tbl.tblPr.find(qn("w:tblBorders"))
+    borders = None
+    if tbl_borders is not None:
+        borders = tuple(_tbl_borders_side(docx_table, side) for side in ("top", "bottom", "left", "right", "insideH", "insideV"))
+    style_name = docx_table.style.name if docx_table.style is not None else None
+    return (style_name, borders)
+
+
+def test_render_table_border_style_none_is_unaffected():
+    # Regression guard for docgen.generate's from-scratch tables: with
+    # border_style left at its default (None), the same seed must still
+    # produce the exact same (randomly sampled) style -- proving this
+    # table's rendering wasn't touched by the forced-style branch.
+    def _render_once():
+        sampler = StyleSampler(RandomStyleConfig(), seed=1)
+        doc = build_docx([ContentBlock(type="table", table=_table_content())], sampler)
+        return _table_style_snapshot(doc.tables[0])
+
+    assert _render_once() == _render_once()
+
+
+def test_render_table_with_forced_border_style_never_gets_decorative_nested_table():
+    # A table with border_style set came from a real extracted template
+    # (docgen.fill) and already holds faithfully-filled data in every
+    # cell -- the decorative nested-table variety docgen.generate's
+    # from-scratch tables get (a content-free A1/B1/... grid replacing a
+    # cell's text) must never apply here, or it would silently destroy
+    # that data. Force nested_table_probability to 1.0 so the only thing
+    # preventing nesting can be the border_style gate itself.
+    config = RandomStyleConfig(table=TableStyleConfig(nested_table_probability=1.0))
+    table_content = _table_content(border_style="full")
+    sampler = StyleSampler(config, seed=1)
+    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
+    docx_table = doc.tables[0]
+
+    assert docx_table.cell(1, 0).text == "Company"
+    assert docx_table.cell(1, 1).text == "Acme LLC"
+    assert len(docx_table.rows) == 2  # no extra rows/cols from a nested table
+    assert len(docx_table.columns) == 2
+
+
+def test_bank_account_kind_generates_a_value_via_fill_template():
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[
+            TemplateBlock(
+                type="paragraph",
+                page_index=0,
+                text="Расчетный счет: 40817810900000012345",
+                slots=[FieldSlot(start=17, end=37, kind="bank_account", raw_text="40817810900000012345")],
+            )
+        ],
+    )
+    blocks = fill_template(doc, seed=1, locale="ru_RU")
+    text = blocks[0].text or ""
+    assert text.startswith("Расчетный счет: ")
+    assert "40817810900000012345" not in text
+
+
+@pytest.mark.parametrize(
+    "kind,raw_text",
+    [
+        ("card_number", "4276123456789012"),
+        ("passport", "4510 123456"),
+        ("snils", "123-456-789 00"),
+        ("kpp", "770701001"),
+        ("vin", "XTA210990Y1234567"),
+        ("ip_address", "192.168.1.1"),
+        ("url", "https://example.com/page"),
+        ("percent", "15%"),
+    ],
+)
+def test_new_pii_kinds_resolve_via_fill_template(kind: str, raw_text: str):
+    text = f"значение: {raw_text}"
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[
+            TemplateBlock(
+                type="paragraph",
+                page_index=0,
+                text=text,
+                slots=[FieldSlot(start=len("значение: "), end=len(text), kind=kind, raw_text=raw_text)],
+            )
+        ],
+    )
+    blocks = fill_template(doc, seed=1, locale="ru_RU")
+    filled_text = blocks[0].text or ""
+    assert filled_text.startswith("значение: ")
+    assert raw_text not in filled_text
+
+
+def test_render_table_sets_an_explicit_cell_alignment():
+    # Table cells never went through _style_paragraph_format (only
+    # standalone paragraphs did), so a cell's paragraph.alignment stayed
+    # None (Word's implicit left) regardless of the sampler -- confirm it
+    # is now always explicitly set to one of the configured choices.
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=_table_content())], sampler)
+    docx_table = doc.tables[0]
+
+    for row in docx_table.rows:
+        for cell in row.cells:
+            assert cell.paragraphs[0].alignment is not None

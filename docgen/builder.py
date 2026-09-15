@@ -17,6 +17,7 @@ from docx import Document
 from docx.document import Document as DocumentObject
 from docx.enum.section import WD_SECTION_START
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
+from docx.image.exceptions import InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError
 from docx.shared import Cm, Pt, RGBColor
 
 from .content.base import ContentBlock, TableCellContent, TableContent
@@ -32,6 +33,7 @@ from .oxml_extras import (
     set_page_border,
     set_paragraph_border,
     set_table_borders,
+    set_table_width_full,
 )
 from .style import StyleSampler
 
@@ -64,8 +66,21 @@ def _add_text_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSamp
     if not block.text:
         return
     paragraph = doc.add_paragraph()
+    is_heading = block.type == "heading"
+    if is_heading and sampler.should_use_named_heading_style():
+        # python-docx's built-in "Heading N" styles exist on every Document()
+        # by default (Heading 1..9). Assigning one gives the paragraph real
+        # semantic outline-level metadata (Word's Navigation pane, a live
+        # TOC field if one were ever added, screen readers, tools like
+        # pandoc/mammoth that map HTML headings from paragraph *styles* --
+        # not from direct formatting) without changing how it looks: the
+        # direct run formatting below still overrides size/color/bold/etc.
+        # Not applied unconditionally -- see named_heading_style_probability
+        # in docgen/style.py for why the "manually formatted heading" look
+        # is kept as deliberate variety, not replaced outright.
+        paragraph.style = doc.styles[f"Heading {max(1, min(block.level, 9))}"]
     run = paragraph.add_run(block.text)
-    _style_run(run, sampler, is_heading=(block.type == "heading"), level=block.level)
+    _style_run(run, sampler, is_heading=is_heading, level=block.level)
     _style_paragraph_format(paragraph, sampler)
     _maybe_add_paragraph_border(paragraph, sampler)
 
@@ -136,6 +151,7 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler,
         return None
 
     docx_table = container.add_table(rows=n_rows, cols=n_cols)
+    set_table_width_full(docx_table)
     padding_cm = sampler.cell_padding_cm()
 
     for r, c, row_span, col_span, cell_content in placements:
@@ -146,13 +162,27 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler,
         set_cell_margins(target, padding_cm, padding_cm, padding_cm, padding_cm)
 
         nested = cell_content.nested_table
-        if nested is None and allow_nested and not cell_content.is_header and sampler.cell_should_nest_table():
+        # table_content.border_style is not None means this table's shape
+        # came from a real extracted template (docgen.fill) -- its cells
+        # already hold faithfully-filled data (docgen/fill/pipeline.py),
+        # so replacing one with a content-free decorative nested table
+        # (meant to add structural variety to docgen.generate's from-
+        # scratch synthetic tables) would silently destroy that data.
+        if (
+            nested is None
+            and allow_nested
+            and not cell_content.is_header
+            and table_content.border_style is None
+            and sampler.cell_should_nest_table()
+        ):
             nested = _make_nested_table_content(sampler.rng)
 
         if nested is not None:
             _render_table(target, nested, sampler, allow_nested=False)
         else:
             target.text = cell_content.text
+            if target.paragraphs:
+                target.paragraphs[0].alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.cell_alignment())
             if target.paragraphs and target.paragraphs[0].runs:
                 run = target.paragraphs[0].runs[0]
                 _style_run(run, sampler, is_heading=False)
@@ -167,7 +197,21 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler,
         if shade is not None:
             set_cell_shading(target, shade)
 
-    if sampler.table_should_use_named_style():
+    if table_content.border_style is not None:
+        # An extracted template already knows the source table's real
+        # border pattern (docgen/extract/pdf_layout.py::_classify_table_border_style)
+        # -- reproduce that pattern exactly instead of sampling one, and
+        # skip the named-Word-style path entirely: a named style bakes in
+        # its own borders/banding, which would fight a forced side pattern.
+        # Line thickness/color are still sampled, same as the random path.
+        spec = border_spec(sampler.border_style(), sampler.border_width_pt(), sampler.border_color())
+        if table_content.border_style == "full":
+            set_table_borders(docx_table, top=spec, bottom=spec, left=spec, right=spec, insideH=spec, insideV=spec)
+        elif table_content.border_style == "horizontal_only":
+            set_table_borders(docx_table, top=spec, bottom=spec, insideH=spec, left=None, right=None, insideV=None)
+        else:  # "none", or any unrecognized value -- fail safe to borderless
+            set_table_borders(docx_table, top=None, bottom=None, left=None, right=None, insideH=None, insideV=None)
+    elif sampler.table_should_use_named_style():
         # A named style (Word's Table Styles gallery) already bakes in its
         # own borders/banding -- setting manual w:tblBorders on top of it
         # would just fight the style, so this is the default look and the
@@ -202,7 +246,14 @@ def _add_image_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSam
         return
     if not sampler.should_insert_image():
         return
-    doc.add_picture(io.BytesIO(block.image.data), width=Cm(sampler.image_width_cm()))
+    try:
+        doc.add_picture(io.BytesIO(block.image.data), width=Cm(sampler.image_width_cm()))
+    except (InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError):
+        # A source can hand us bytes that pass its own check (Content-Type
+        # header for Wikipedia, file extension for local_images.py) but
+        # aren't actually a decodable image -- skip this one block rather
+        # than losing an entire batch generation run to it.
+        return
     doc.paragraphs[-1].alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.image_alignment())
 
 
@@ -237,9 +288,19 @@ def _configure_section_page(section, sampler: StyleSampler) -> None:
 
 
 def _configure_header_footer(doc: DocumentObject, section, title: str, sampler: StyleSampler) -> None:
+    """Note: python-docx's add_section() strips the new section's own
+    header/footer references so it "inherits" the prior section's by
+    default (see docx.oxml.document.CT_Body.add_section_break) -- writing
+    to section.header/.footer without first unlinking would silently
+    overwrite the *previous* section's header/footer instead of giving
+    this section its own, since both then resolve to the same underlying
+    part. is_linked_to_previous = False forces a fresh, independent
+    definition for this section before anything is written to it; it's a
+    no-op for the document's first section, which already owns its own."""
     today = date.today().isoformat()
 
     if sampler.should_have_header():
+        section.header.is_linked_to_previous = False
         header_paragraph = section.header.paragraphs[0]
         header_paragraph.alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.alignment())
         kind = sampler.header_content_kind()
@@ -251,6 +312,7 @@ def _configure_header_footer(doc: DocumentObject, section, title: str, sampler: 
             header_paragraph.text = title
 
     if sampler.should_have_footer():
+        section.footer.is_linked_to_previous = False
         footer_paragraph = section.footer.paragraphs[0]
         footer_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
         kind = sampler.footer_content_kind()
