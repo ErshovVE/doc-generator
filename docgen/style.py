@@ -124,7 +124,6 @@ class TableStyleConfig:
 
     header_row_bold: bool = True
     cell_padding_cm_range: Tuple[float, float] = (0.05, 0.2)
-    nested_table_probability: float = 0.05  # chance a non-header cell holds a tiny table instead of text
     # Sampled once per cell (header and data alike) -- without this, every
     # table cell renders left-aligned regardless of what the paragraph-level
     # `alignment_weights` config says, since a cell's paragraph is created
@@ -260,7 +259,6 @@ def fill_style_config(
             header_row_shading_probability=0.0,
             header_row_bold=True,
             cell_padding_cm_range=(0.1, 0.1),
-            nested_table_probability=0.0,
             cell_alignment_weights={"LEFT": 1.0},
         ),
         page=PageStyleConfig(
@@ -427,9 +425,6 @@ class StyleSampler:
 
     def cell_padding_cm(self) -> float:
         return self._record("cell_padding_cm", self.uniform(self.config.table.cell_padding_cm_range))
-
-    def cell_should_nest_table(self) -> bool:
-        return self._record("cell_nested_table", self.flip(self.config.table.nested_table_probability))
 
     def cell_alignment(self) -> str:
         return self._record("cell_alignment", self.weighted_choice(self.config.table.cell_alignment_weights))
