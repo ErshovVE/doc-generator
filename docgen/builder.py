@@ -67,7 +67,11 @@ def _style_run(
 
 
 def _style_paragraph_format(
-    paragraph, sampler: StyleSampler, alignment_override: Optional[str] = None, left_indent_pt: Optional[float] = None
+    paragraph,
+    sampler: StyleSampler,
+    alignment_override: Optional[str] = None,
+    left_indent_pt: Optional[float] = None,
+    space_before_pt: Optional[float] = None,
 ) -> None:
     pf = paragraph.paragraph_format
     pf.alignment = getattr(WD_ALIGN_PARAGRAPH, alignment_override.upper() if alignment_override else sampler.alignment())
@@ -79,8 +83,18 @@ def _style_paragraph_format(
         # both), so this never fights the alignment branch above.
         pf.left_indent = Pt(left_indent_pt)
     pf.first_line_indent = Cm(sampler.first_line_indent_cm())
-    pf.space_before = Pt(sampler.space_before_pt())
-    pf.space_after = Pt(sampler.space_after_pt())
+    if space_before_pt is not None:
+        # A real extracted gap (docgen/extract/pdf_layout.py::
+        # _assign_space_before) -- 0 for a tightly-stacked line (a wrapped
+        # field, an address block), the real gap size for a deliberate
+        # blank-line separator between fields. space_after is forced to 0
+        # alongside it so the two don't stack into double spacing (the
+        # sampler's own fixed values would otherwise still apply on top).
+        pf.space_before = Pt(space_before_pt)
+        pf.space_after = Pt(0)
+    else:
+        pf.space_before = Pt(sampler.space_before_pt())
+        pf.space_after = Pt(sampler.space_after_pt())
     pf.line_spacing = sampler.line_spacing()
 
 
@@ -138,7 +152,10 @@ def _add_text_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSamp
         _style_run(run, sampler, is_heading=is_heading, level=block.level, style_override=block)
     if block.trailing_blank_width_pt:
         _add_trailing_blank_run(paragraph, block, sampler)
-    _style_paragraph_format(paragraph, sampler, alignment_override=block.alignment, left_indent_pt=block.left_indent_pt)
+    _style_paragraph_format(
+        paragraph, sampler, alignment_override=block.alignment, left_indent_pt=block.left_indent_pt,
+        space_before_pt=block.space_before_pt,
+    )
     _maybe_add_paragraph_border(paragraph, sampler)
 
 
