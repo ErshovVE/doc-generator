@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Optional
 
 import pytest
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 
 from docgen.builder import build_docx
@@ -162,6 +163,42 @@ def test_render_run_prefers_extracted_style_over_sampler():
     assert run.font.size.pt == 16.0
     assert run.font.bold is True
     assert run.font.color.rgb[0] == 10 and run.font.color.rgb[1] == 20 and run.font.color.rgb[2] == 30
+
+
+def test_render_alignment_override_wins_over_sampler():
+    block = ContentBlock(type="heading", text="ЗАЯВЛЕНИЕ", level=1, alignment="center")
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    assert doc.paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.CENTER
+
+
+def test_render_trailing_blank_adds_an_underlined_run():
+    # docgen/extract/pdf_layout.py recovers a form's fill-in-the-blank
+    # underline as trailing_blank_width_pt (a vector rule, not text) --
+    # confirm the builder actually renders it as an underlined run, not
+    # silently dropping it.
+    block = ContentBlock(type="paragraph", text="от", trailing_blank_width_pt=120.0, font_size_pt=14.0)
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    runs = doc.paragraphs[0].runs
+    assert len(runs) == 2
+    assert runs[0].text == "от"
+    assert runs[1].font.underline is True
+    assert set(runs[1].text) == {" "}  # pure blank-space run
+    assert len(runs[1].text) >= 3
+
+
+def test_render_standalone_blank_line_with_no_text():
+    # A blank bar with no label above it close enough (see
+    # _BLANK_BAR_ATTACH_TOLERANCE_PT) becomes its own empty-text block --
+    # must still render (not get dropped like a truly empty paragraph).
+    block = ContentBlock(type="paragraph", text="", trailing_blank_width_pt=200.0)
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    assert len(doc.paragraphs) == 1
+    runs = doc.paragraphs[0].runs
+    assert len(runs) == 1
+    assert runs[0].font.underline is True
 
 
 def test_fill_template_converts_table_block_preserving_shape():

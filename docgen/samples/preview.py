@@ -11,12 +11,16 @@ convenience, not something docgen.fill itself needs. Install with:
 
 CAVEAT -- this is an approximation, not a faithful Word/LibreOffice
 render: mammoth converts .docx to *semantic* HTML and deliberately drops
-most direct/inline formatting that isn't a named paragraph style. In
-particular it does NOT preserve:
+most direct/inline formatting that isn't a named paragraph style. Two of
+the properties that used to be silently dropped -- paragraph alignment and
+run underline -- are now patched back in (see _inject_paragraph_alignment
+and the "u => u" style_map below), since docgen.fill relies on both to
+reproduce a real form's actual layout. Still NOT preserved:
   - table width (`w:tblW`) -- a table will look full-width in the PNG
     preview regardless of what's actually stored in the .docx;
-  - paragraph/cell alignment (`w:jc`) -- everything renders left-aligned
-    in the PNG preview even when the .docx has CENTER/JUSTIFY set;
+  - cell-level alignment inside a table (only top-level body paragraphs
+    are corrected, see _inject_paragraph_alignment's docstring);
+  - run color -- every run renders in the browser's default black;
   - heading font size when no named "Heading N" paragraph style is set
     (docgen.builder styles headings via direct run formatting, not named
     styles) -- headings render as plain paragraphs in the PNG.
@@ -26,7 +30,54 @@ trust this preview for those properties.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+# HTML parsers collapse a run of plain spaces to a single space while
+# building the DOM -- not just at render time -- so a fill-in-blank run
+# (docgen/builder.py::_add_trailing_blank_run writes plain spaces) would
+# lose its width the moment BeautifulSoup parses it, before the `u {
+# white-space: pre }` CSS rule ever gets a chance to matter. Swap those
+# spaces for U+00A0 (non-breaking space), which no HTML parser collapses,
+# right after mammoth hands back its HTML and before anything parses it.
+_SPACE_RUN_INSIDE_U_TAG = re.compile(r"(<u>)( +)(</u>)")
+
+
+def _preserve_blank_run_whitespace(html_fragment: str) -> str:
+    return _SPACE_RUN_INSIDE_U_TAG.sub(lambda m: m.group(1) + " " * len(m.group(2)) + m.group(3), html_fragment)
+
+# WD_ALIGN_PARAGRAPH's underlying int values -> the CSS that reproduces
+# them; None (LEFT) is omitted since it's the browser's default anyway and
+# leaving it unset avoids overriding the surrounding block's own styling.
+_ALIGNMENT_CSS = {1: "center", 2: "right", 3: "justify"}
+
+
+def _inject_paragraph_alignment(html_fragment: str, docx_path: Path) -> str:
+    """mammoth drops `w:jc` (paragraph alignment) entirely -- read it back
+    off the real .docx via python-docx and stamp a matching inline
+    `text-align` onto each top-level HTML block, by *position*: mammoth
+    emits one p/h1-h6 tag per top-level body paragraph, in the same order
+    python-docx's `Document.paragraphs` lists them, as long as nothing
+    else (a table, a list) is interleaved at the top level. When that
+    count doesn't match (a table or list block is present), this bails
+    out and returns the HTML unchanged rather than mismatching alignment
+    to the wrong paragraph -- silently wrong positioning would be worse
+    than the pre-existing "everything looks left-aligned" caveat."""
+    from bs4 import BeautifulSoup
+    from docx import Document
+
+    doc = Document(str(docx_path))
+    paragraphs = doc.paragraphs
+    soup = BeautifulSoup(html_fragment, "html.parser")
+    top_level_text_tags = [el for el in soup.contents if getattr(el, "name", None) in
+                            ("p", "h1", "h2", "h3", "h4", "h5", "h6")]
+    if len(top_level_text_tags) != len(paragraphs):
+        return html_fragment
+    for tag, paragraph in zip(top_level_text_tags, paragraphs):
+        css = _ALIGNMENT_CSS.get(int(paragraph.alignment)) if paragraph.alignment is not None else None
+        if css:
+            tag["style"] = f"text-align:{css}"
+    return str(soup)
 
 _HTML_TEMPLATE = """<!doctype html><html><head><meta charset="utf-8">
 <style>
@@ -34,6 +85,12 @@ body {{ width: 816px; margin: 40px auto; font-family: Georgia, serif; font-size:
        border: 1px solid #ccc; padding: 60px; }}
 table {{ border-collapse: collapse; }}
 td, th {{ border: 1px solid #999; padding: 4px 8px; }}
+/* A fill-in-blank run is a run of plain spaces (see docgen/builder.py::
+   _add_trailing_blank_run) -- HTML collapses runs of whitespace to a
+   single space by default, which would make an underlined blank
+   invisible. white-space:pre keeps every space, so the underline
+   actually shows at roughly its real width. */
+u {{ white-space: pre; }}
 </style></head><body>{body}</body></html>"""
 
 
@@ -54,9 +111,14 @@ def render_preview_png(docx_path: Path, out_png_path: Path, chromium_executable:
         raise RuntimeError("render_preview_png requires 'playwright' -- pip install playwright && playwright install chromium") from exc
 
     with open(docx_path, "rb") as f:
-        result = mammoth.convert_to_html(f)
+        # "u => u" -- mammoth otherwise drops underline entirely; every
+        # other direct-formatting caveat in this module's docstring still
+        # applies (mammoth has no equivalent style_map rule for alignment,
+        # hence _inject_paragraph_alignment doing that one separately).
+        result = mammoth.convert_to_html(f, style_map="u => u")
+    body_html = _inject_paragraph_alignment(_preserve_blank_run_whitespace(result.value), docx_path)
     html_path = out_png_path.with_suffix(".html")
-    html_path.write_text(_HTML_TEMPLATE.format(body=result.value), encoding="utf-8")
+    html_path.write_text(_HTML_TEMPLATE.format(body=body_html), encoding="utf-8")
 
     with sync_playwright() as p:
         launch_kwargs = {"executable_path": chromium_executable} if chromium_executable else {}

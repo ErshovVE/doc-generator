@@ -66,13 +66,39 @@ def _style_run(
     run.font.underline = sampler.is_underline()  # extraction never recovers underline; always sampled
 
 
-def _style_paragraph_format(paragraph, sampler: StyleSampler) -> None:
+def _style_paragraph_format(paragraph, sampler: StyleSampler, alignment_override: Optional[str] = None) -> None:
     pf = paragraph.paragraph_format
-    pf.alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.alignment())
+    pf.alignment = getattr(WD_ALIGN_PARAGRAPH, alignment_override.upper() if alignment_override else sampler.alignment())
     pf.first_line_indent = Cm(sampler.first_line_indent_cm())
     pf.space_before = Pt(sampler.space_before_pt())
     pf.space_after = Pt(sampler.space_after_pt())
     pf.line_spacing = sampler.line_spacing()
+
+
+# PDF points per character of an underlined-spaces "fill in the blank" run,
+# at a nominal font_size_pt -- used to size the run's char count when a
+# block carries no font_size_pt of its own (e.g. a standalone blank-only
+# line -- see docgen/extract/pdf_layout.py::_collect_blank_bars). Roughly
+# half the font's point size, the usual rule of thumb for a space glyph's
+# advance width in a serif/sans body font.
+_BLANK_RUN_PT_PER_CHAR_AT_11PT = 5.5
+_DEFAULT_BLANK_FONT_SIZE_PT = 11.0
+
+
+def _add_trailing_blank_run(paragraph, block: ContentBlock, sampler: StyleSampler) -> None:
+    """Render an extracted fill-in-the-blank underline (block.trailing_
+    blank_width_pt -- a vector rule in the source PDF, not text) as an
+    underlined run of spaces, roughly as wide as the original rule. Exact
+    character-width matching a PDF's true glyph metrics isn't the goal --
+    a close visual approximation of "there's blank space to write in
+    here" is."""
+    size = block.font_size_pt or _DEFAULT_BLANK_FONT_SIZE_PT
+    pt_per_char = _BLANK_RUN_PT_PER_CHAR_AT_11PT * (size / _DEFAULT_BLANK_FONT_SIZE_PT)
+    chars = max(3, round(block.trailing_blank_width_pt / pt_per_char))
+    prefix = " " if block.text else ""
+    run = paragraph.add_run(prefix + " " * chars)
+    _style_run(run, sampler, is_heading=False, style_override=block)
+    run.font.underline = True  # always -- this run's entire purpose is to look like a blank line
 
 
 def _maybe_add_paragraph_border(paragraph, sampler: StyleSampler) -> None:
@@ -82,25 +108,28 @@ def _maybe_add_paragraph_border(paragraph, sampler: StyleSampler) -> None:
 
 
 def _add_text_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSampler) -> None:
-    if not block.text:
+    if not block.text and not block.trailing_blank_width_pt:
         return
     paragraph = doc.add_paragraph()
     is_heading = block.type == "heading"
-    if is_heading and sampler.should_use_named_heading_style():
-        # python-docx's built-in "Heading N" styles exist on every Document()
-        # by default (Heading 1..9). Assigning one gives the paragraph real
-        # semantic outline-level metadata (Word's Navigation pane, a live
-        # TOC field if one were ever added, screen readers, tools like
-        # pandoc/mammoth that map HTML headings from paragraph *styles* --
-        # not from direct formatting) without changing how it looks: the
-        # direct run formatting below still overrides size/color/bold/etc.
-        # Not applied unconditionally -- see named_heading_style_probability
-        # in docgen/style.py for why the "manually formatted heading" look
-        # is kept as deliberate variety, not replaced outright.
-        paragraph.style = doc.styles[f"Heading {max(1, min(block.level, 9))}"]
-    run = paragraph.add_run(block.text)
-    _style_run(run, sampler, is_heading=is_heading, level=block.level, style_override=block)
-    _style_paragraph_format(paragraph, sampler)
+    if block.text:
+        if is_heading and sampler.should_use_named_heading_style():
+            # python-docx's built-in "Heading N" styles exist on every Document()
+            # by default (Heading 1..9). Assigning one gives the paragraph real
+            # semantic outline-level metadata (Word's Navigation pane, a live
+            # TOC field if one were ever added, screen readers, tools like
+            # pandoc/mammoth that map HTML headings from paragraph *styles* --
+            # not from direct formatting) without changing how it looks: the
+            # direct run formatting below still overrides size/color/bold/etc.
+            # Not applied unconditionally -- see named_heading_style_probability
+            # in docgen/style.py for why the "manually formatted heading" look
+            # is kept as deliberate variety, not replaced outright.
+            paragraph.style = doc.styles[f"Heading {max(1, min(block.level, 9))}"]
+        run = paragraph.add_run(block.text)
+        _style_run(run, sampler, is_heading=is_heading, level=block.level, style_override=block)
+    if block.trailing_blank_width_pt:
+        _add_trailing_blank_run(paragraph, block, sampler)
+    _style_paragraph_format(paragraph, sampler, alignment_override=block.alignment)
     _maybe_add_paragraph_border(paragraph, sampler)
 
 

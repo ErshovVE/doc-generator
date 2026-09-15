@@ -92,6 +92,82 @@ def _modal(values: List[Any]) -> Optional[Any]:
     return Counter(present).most_common(1)[0][0] if present else None
 
 
+# How close a line's own right edge must be to the page's right text
+# margin, and how far its left edge must sit past the page's left text
+# margin, before it's confidently called "right-aligned" rather than a
+# normal left-margin-anchored line that just happens to wrap short (e.g.
+# an indented field label like "от" or "телефон:") -- both in PDF points.
+_RIGHT_ALIGN_EDGE_TOLERANCE_PT = 15.0
+_RIGHT_ALIGN_MIN_LEFT_INDENT_PT = 80.0
+# Tighter than the right-align edge tolerance above: a short, merely-
+# indented label (e.g. "от" at 14.75pt off page-center in the real form
+# this was tuned against) can coincidentally land within a loose center
+# tolerance without actually being a centered line -- 10pt still catches
+# genuinely centered headings/captions (typically within a couple points)
+# while excluding that case.
+_CENTER_TOLERANCE_PT = 10.0
+_CENTER_MAX_WIDTH_FRACTION = 0.6
+
+# Minimum width for a vector rect to count as a fill-in-the-blank underline
+# rather than some other thin decorative line (a table rule, a divider) --
+# and the max height for a rect to be "thin" (a rule, not a filled box).
+_BLANK_BAR_MIN_WIDTH_PT = 8.0
+_BLANK_BAR_MAX_HEIGHT_PT = 2.0
+# A blank bar attaches to the text line directly above it only when it
+# starts within this many points of that line's bottom -- i.e. it's really
+# on the same visual row ("Label: ______"), not a separate blank row.
+_BLANK_BAR_ATTACH_TOLERANCE_PT = 3.0
+
+
+def _text_margins(lines: List[List[Dict[str, Any]]]) -> Tuple[float, float]:
+    """(left_margin, right_edge) for the page's body text -- the minimum
+    x0 and maximum x1 across every line. Deliberately simple (not a modal/
+    majority vote): a single full-width paragraph line is enough to pin
+    down both true margins, and this page's shortest, most-indented lines
+    are exactly the ones _detect_alignment needs to compare against them."""
+    if not lines:
+        return 0.0, 0.0
+    left_margin = min(min(w["x0"] for w in line) for line in lines)
+    right_edge = max(max(w["x1"] for w in line) for line in lines)
+    return left_margin, right_edge
+
+
+def _detect_alignment(x0: float, x1: float, left_margin: float, right_edge: float) -> Optional[str]:
+    """None means "don't override" -- leave the existing StyleSampler-driven
+    left/justify roll in place, which is right for the common case (a
+    normal paragraph anchored to the left margin). Only overrides for the
+    two patterns a real form/letter needs and a page-margin heuristic can
+    actually tell apart confidently: a block indented well past the left
+    margin whose right edge still hits the page's right margin (a
+    right-aligned address block), or a short line centered on the body's
+    own width (a centered heading or centered caption)."""
+    if x1 >= right_edge - _RIGHT_ALIGN_EDGE_TOLERANCE_PT and x0 - left_margin >= _RIGHT_ALIGN_MIN_LEFT_INDENT_PT:
+        return "right"
+    body_width = right_edge - left_margin
+    if body_width <= 0:
+        return None
+    center = (x0 + x1) / 2
+    page_center = (left_margin + right_edge) / 2
+    if abs(center - page_center) <= _CENTER_TOLERANCE_PT and (x1 - x0) <= _CENTER_MAX_WIDTH_FRACTION * body_width:
+        return "center"
+    return None
+
+
+def _collect_blank_bars(page: Any) -> List[Dict[str, float]]:
+    """Fill-in-the-blank underlines in a real form are drawn as thin filled
+    vector rectangles (pdfplumber `page.rects`), not text -- pdfplumber's
+    word/line extraction never sees them at all. Filtered to "thin and wide
+    enough to plausibly be a blank line", not any of a page's other rects
+    (table cell borders, decorative boxes)."""
+    bars = []
+    for r in page.rects:
+        width = r["x1"] - r["x0"]
+        height = r["bottom"] - r["top"]
+        if height <= _BLANK_BAR_MAX_HEIGHT_PT and width >= _BLANK_BAR_MIN_WIDTH_PT:
+            bars.append({"x0": r["x0"], "x1": r["x1"], "top": r["top"], "bottom": r["bottom"]})
+    return bars
+
+
 def has_text_layer(page: Any) -> bool:
     """True if extract_text() yields a non-trivial amount of real text --
     scanned/photographed pages have no text layer at all, only an image."""
@@ -138,7 +214,9 @@ def _is_heading_line(line: List[Dict[str, Any]], modal_size: float) -> bool:
     return max_size >= modal_size * _HEADING_SIZE_RATIO or (is_bold and max_size >= modal_size)
 
 
-def _line_to_block(line: List[Dict[str, Any]], page_index: int, modal_size: float) -> TemplateBlock:
+def _line_to_block(
+    line: List[Dict[str, Any]], page_index: int, modal_size: float, left_margin: float, right_edge: float
+) -> TemplateBlock:
     text = " ".join(w["text"] for w in line)
     x0 = min(w["x0"] for w in line)
     x1 = max(w["x1"] for w in line)
@@ -154,6 +232,7 @@ def _line_to_block(line: List[Dict[str, Any]], page_index: int, modal_size: floa
     is_italic = any(_is_italic_fontname(w.get("fontname")) for w in line)
     is_bold = any("bold" in (w.get("fontname") or "").lower() for w in line)
     color_rgb = _color_from_non_stroking(_modal([w.get("non_stroking_color") for w in line]))
+    alignment = _detect_alignment(x0, x1, left_margin, right_edge)
     return TemplateBlock(
         type="heading" if is_heading else "paragraph",
         page_index=page_index,
@@ -165,6 +244,7 @@ def _line_to_block(line: List[Dict[str, Any]], page_index: int, modal_size: floa
         bold=is_bold,
         italic=is_italic,
         color_rgb=color_rgb,
+        alignment=alignment,
     )
 
 
@@ -222,10 +302,48 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
     ]
     modal_size = _modal_body_size(body_words)
     lines = _group_words_into_lines(body_words)
+    left_margin, right_edge = _text_margins(lines)
+
+    line_blocks = [_line_to_block(line, page_index, modal_size, left_margin, right_edge) for line in lines]
+
+    # Fill-in-the-blank underlines (page.rects, not text -- see
+    # _collect_blank_bars) each attach to whichever line block sits
+    # directly above it on the same visual row ("Label: ______"); a bar
+    # with no line close enough above it is a standalone blank row (e.g. a
+    # second blank line under a label, for a longer answer) and becomes its
+    # own empty-text block so docgen.builder still renders an underline
+    # there.
+    blank_bars = _collect_blank_bars(page)
+    attached_bar_indices: set = set()
+    standalone_blanks: List[TemplateBlock] = []
+    for block in line_blocks:
+        candidates = [
+            i for i, bar in enumerate(blank_bars)
+            if i not in attached_bar_indices and 0 <= (bar["top"] - block.bbox[3]) <= _BLANK_BAR_ATTACH_TOLERANCE_PT
+        ]
+        if not candidates:
+            continue
+        best = max(candidates, key=lambda i: blank_bars[i]["x1"] - blank_bars[i]["x0"])
+        bar = blank_bars[best]
+        block.trailing_blank_width_pt = round(bar["x1"] - bar["x0"], 1)
+        attached_bar_indices.add(best)
+    for i, bar in enumerate(blank_bars):
+        if i in attached_bar_indices:
+            continue
+        standalone_blanks.append(
+            TemplateBlock(
+                type="paragraph",
+                page_index=page_index,
+                text="",
+                bbox=(bar["x0"], bar["top"], bar["x1"], bar["bottom"]),
+                trailing_blank_width_pt=round(bar["x1"] - bar["x0"], 1),
+            )
+        )
 
     entries: List[tuple] = []  # (top, TemplateBlock)
-    for line in lines:
-        block = _line_to_block(line, page_index, modal_size)
+    for block in line_blocks:
+        entries.append((block.bbox[1], block))
+    for block in standalone_blanks:
         entries.append((block.bbox[1], block))
     for table in tables:
         block = _table_to_block(table, page_index, page)

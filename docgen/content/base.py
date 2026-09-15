@@ -81,3 +81,11 @@ class ContentBlock:
     bold: Optional[bool] = None
     italic: Optional[bool] = None
     color_rgb: Optional[Tuple[int, int, int]] = None
+    # Same idea, for the two structural facts an extracted form/letter needs
+    # that aren't a font axis: "left"/"center"/"right" alignment (None
+    # leaves it to StyleSampler, same as today), and the width (points) of
+    # a fill-in blank to render as an underlined run of spaces after this
+    # block's text (or as the block's whole content, for a standalone blank
+    # line with no label) -- see docgen/extract/schema.py's matching fields.
+    alignment: Optional[str] = None
+    trailing_blank_width_pt: Optional[float] = None

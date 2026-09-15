@@ -123,11 +123,13 @@ def _fill_block(
             type="list", list=ListContent(items=items), level=block.level,
             font_name=block.font_name, font_size_pt=block.font_size_pt,
             bold=block.bold, italic=block.italic, color_rgb=block.color_rgb,
+            alignment=block.alignment, trailing_blank_width_pt=block.trailing_blank_width_pt,
         )
     return ContentBlock(
         type=block.type, text=text, level=block.level,
         font_name=block.font_name, font_size_pt=block.font_size_pt,
         bold=block.bold, italic=block.italic, color_rgb=block.color_rgb,
+        alignment=block.alignment, trailing_blank_width_pt=block.trailing_blank_width_pt,
     )
 
 
@@ -214,6 +216,8 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
         bold=raw.get("bold"),
         italic=raw.get("italic"),
         color_rgb=(tuple(raw["color_rgb"]) if raw.get("color_rgb") is not None else None),
+        alignment=raw.get("alignment"),
+        trailing_blank_width_pt=raw.get("trailing_blank_width_pt"),
     )
 
 
