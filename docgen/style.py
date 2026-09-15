@@ -138,6 +138,15 @@ class TableStyleConfig:
 class PageStyleConfig:
     landscape_probability: float = 0.25
     margin_cm_range: Tuple[float, float] = (1.5, 3.0)
+    # Each side falls back to margin_cm_range when left None (the default,
+    # and docgen.generate's behavior is unchanged: 4 independent samples of
+    # the same shared range) -- set all four explicitly to reproduce a real
+    # document's own actual per-side margins instead (see
+    # docgen/style.py::fill_style_config).
+    margin_top_cm_range: Optional[Tuple[float, float]] = None
+    margin_bottom_cm_range: Optional[Tuple[float, float]] = None
+    margin_left_cm_range: Optional[Tuple[float, float]] = None
+    margin_right_cm_range: Optional[Tuple[float, float]] = None
     page_size_weights: Dict[str, float] = field(default_factory=lambda: {"A4": 0.7, "Letter": 0.3})
     header_probability: float = 0.3
     header_content_weights: Dict[str, float] = field(
@@ -178,7 +187,10 @@ class RandomStyleConfig:
 
 
 def fill_style_config(
-    base_font: str = "Times New Roman", landscape: bool = False, page_size: str = "A4"
+    base_font: str = "Times New Roman",
+    landscape: bool = False,
+    page_size: str = "A4",
+    margins_cm: Optional[Tuple[float, float, float, float]] = None,
 ) -> RandomStyleConfig:
     """A low-variance style config for docgen.fill/docgen.samples, as
     opposed to the wide-open randomization RandomStyleConfig()'s defaults
@@ -206,10 +218,12 @@ def fill_style_config(
     _style_run -- base_font/color here only apply where extraction didn't
     recover a value for that particular block (e.g. an unrecognized font,
     or a table cell, which isn't extracted per-cell at all yet).
-    `landscape`/`page_size` should reflect the source PDF's own page
-    (see docgen/fill/pipeline.py::is_landscape_page) for the same reason:
-    the page geometry isn't a per-block thing extraction can override
-    later, so it has to be decided here, up front.
+    `landscape`/`page_size`/`margins_cm` should reflect the source PDF's
+    own page (see docgen/fill/pipeline.py::is_landscape_page,
+    page_size_name, page_margins_cm) for the same reason: page geometry
+    isn't a per-block thing extraction can override later, so it has to be
+    decided here, up front. margins_cm is (top, bottom, left, right); left
+    None (the default) to use a uniform, generic 2cm on every side.
 
     Table border pattern is unaffected by this config for anything already
     carrying a real extracted table_border_style (docgen/builder.py's
@@ -252,6 +266,10 @@ def fill_style_config(
         page=PageStyleConfig(
             landscape_probability=1.0 if landscape else 0.0,
             margin_cm_range=(2.0, 2.0),
+            margin_top_cm_range=(margins_cm[0], margins_cm[0]) if margins_cm else None,
+            margin_bottom_cm_range=(margins_cm[1], margins_cm[1]) if margins_cm else None,
+            margin_left_cm_range=(margins_cm[2], margins_cm[2]) if margins_cm else None,
+            margin_right_cm_range=(margins_cm[3], margins_cm[3]) if margins_cm else None,
             page_size_weights={page_size: 1.0},
             header_probability=0.0,
             footer_probability=0.0,
@@ -427,6 +445,28 @@ class StyleSampler:
 
     def margin_cm(self) -> float:
         return self._record("margin_cm", self.uniform(self.config.page.margin_cm_range))
+
+    def margin_top_cm(self) -> float:
+        return self._record(
+            "margin_top_cm", self.uniform(self.config.page.margin_top_cm_range or self.config.page.margin_cm_range)
+        )
+
+    def margin_bottom_cm(self) -> float:
+        return self._record(
+            "margin_bottom_cm",
+            self.uniform(self.config.page.margin_bottom_cm_range or self.config.page.margin_cm_range),
+        )
+
+    def margin_left_cm(self) -> float:
+        return self._record(
+            "margin_left_cm", self.uniform(self.config.page.margin_left_cm_range or self.config.page.margin_cm_range)
+        )
+
+    def margin_right_cm(self) -> float:
+        return self._record(
+            "margin_right_cm",
+            self.uniform(self.config.page.margin_right_cm_range or self.config.page.margin_cm_range),
+        )
 
     def should_have_header(self) -> bool:
         return self._record("has_header", self.flip(self.config.page.header_probability))

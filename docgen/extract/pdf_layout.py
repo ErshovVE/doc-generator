@@ -13,11 +13,60 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
-from .schema import TableBorderStyle, TemplateBlock, TemplateTableCell
+from .schema import TableBorderStyle, TemplateBlock, TemplatePage, TemplateTableCell
 
 _MIN_TEXT_LAYER_CHARS = 20
 _Y_TOLERANCE_PT = 2.0
 _HEADING_SIZE_RATIO = 1.3
+
+# Known ISO/US paper sizes, in PDF points (72pt/inch), portrait
+# orientation -- matched against a page's own (width, height) regardless
+# of which way round they come in (see _match_page_size_name).
+_KNOWN_PAGE_SIZES_PT: Dict[str, Tuple[float, float]] = {
+    "A3": (841.89, 1190.55),
+    "A4": (595.28, 841.89),
+    "A5": (419.53, 595.28),
+    "Letter": (612.0, 792.0),
+    "Legal": (612.0, 1008.0),
+}
+_PAGE_SIZE_MATCH_TOLERANCE_PT = 5.0
+
+
+def _match_page_size_name(width_pt: float, height_pt: float) -> Optional[str]:
+    """The known paper size (A3/A4/A5/Letter/Legal) this page's own
+    dimensions match within a few points, in either orientation, or None
+    if it doesn't correspond to one at all (a screenshot padded to an odd
+    size, an unusual custom page)."""
+    lo, hi = sorted((width_pt, height_pt))
+    for name, (name_w, name_h) in _KNOWN_PAGE_SIZES_PT.items():
+        name_lo, name_hi = sorted((name_w, name_h))
+        if abs(lo - name_lo) <= _PAGE_SIZE_MATCH_TOLERANCE_PT and abs(hi - name_hi) <= _PAGE_SIZE_MATCH_TOLERANCE_PT:
+            return name
+    return None
+
+
+def compute_page_geometry(page: TemplatePage, page_blocks: List[TemplateBlock]) -> None:
+    """Fill in `page`'s orientation/page_size_name/margin_*_pt fields in
+    place, from its own width/height and the bounding box of everything
+    docgen.extract found on it. Margins are approximated as the gap
+    between the page edge and the extracted content's own bbox on that
+    side -- there's no PDF page-geometry attribute to read them from
+    directly. A page with no extracted blocks (e.g. a blank page) leaves
+    the margin fields at their None default."""
+    page.orientation = "landscape" if page.width_pt > page.height_pt else "portrait"
+    page.page_size_name = _match_page_size_name(page.width_pt, page.height_pt)
+
+    bboxes = [b.bbox for b in page_blocks if b.bbox is not None]
+    if not bboxes:
+        return
+    content_x0 = min(bbox[0] for bbox in bboxes)
+    content_top = min(bbox[1] for bbox in bboxes)
+    content_x1 = max(bbox[2] for bbox in bboxes)
+    content_bottom = max(bbox[3] for bbox in bboxes)
+    page.margin_left_pt = round(content_x0, 1)
+    page.margin_top_pt = round(content_top, 1)
+    page.margin_right_pt = round(page.width_pt - content_x1, 1)
+    page.margin_bottom_pt = round(page.height_pt - content_bottom, 1)
 
 # Substring match against a PDF fontname (already lowercased, subset tag
 # stripped) -> the nearest docgen/style.py::DEFAULT_FONTS entry known to

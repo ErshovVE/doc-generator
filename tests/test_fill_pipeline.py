@@ -133,19 +133,59 @@ def test_dominant_font_falls_back_to_default_when_nothing_extracted():
     assert dominant_font(blocks, default="Arial") == "Arial"
 
 
-def test_is_landscape_page_reads_first_page_dimensions():
+def test_is_landscape_page_reads_page_orientation():
     from docgen.fill.pipeline import is_landscape_page
 
     portrait_doc = TemplateDocument(
         source_pdf="x", extracted_at="2024-01-01T00:00:00+00:00",
-        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)], blocks=[],
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200, orientation="portrait")], blocks=[],
     )
     landscape_doc = TemplateDocument(
         source_pdf="x", extracted_at="2024-01-01T00:00:00+00:00",
-        pages=[TemplatePage(index=0, width_pt=842.0, height_pt=595.0, dpi=200)], blocks=[],
+        pages=[TemplatePage(index=0, width_pt=842.0, height_pt=595.0, dpi=200, orientation="landscape")], blocks=[],
     )
     assert is_landscape_page(portrait_doc) is False
     assert is_landscape_page(landscape_doc) is True
+
+
+def test_page_from_dict_backfills_orientation_for_older_yaml_without_it():
+    # A YAML written before docgen/extract/pdf_layout.py::compute_page_
+    # geometry existed has no "orientation" key at all -- _page_from_dict
+    # must derive it from width/height rather than defaulting to the
+    # dataclass's blind "portrait", or a landscape page loaded from an old
+    # template would be treated as portrait.
+    from docgen.fill.pipeline import _page_from_dict
+
+    raw = {"index": 0, "width_pt": 842.0, "height_pt": 595.0, "dpi": 200}
+    assert _page_from_dict(raw).orientation == "landscape"
+
+
+def test_page_size_name_and_margins_from_extracted_page():
+    from docgen.fill.pipeline import page_margins_cm, page_size_name
+
+    doc = TemplateDocument(
+        source_pdf="x", extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(
+            index=0, width_pt=595.0, height_pt=842.0, dpi=200, page_size_name="A4",
+            margin_top_pt=56.7, margin_bottom_pt=56.7, margin_left_pt=28.35, margin_right_pt=28.35,
+        )],
+        blocks=[],
+    )
+    assert page_size_name(doc) == "A4"
+    top, bottom, left, right = page_margins_cm(doc)
+    assert top == pytest.approx(2.0, abs=0.01)
+    assert left == pytest.approx(1.0, abs=0.01)
+
+
+def test_page_size_name_and_margins_fall_back_to_defaults_when_missing():
+    from docgen.fill.pipeline import page_margins_cm, page_size_name
+
+    doc = TemplateDocument(
+        source_pdf="x", extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)], blocks=[],
+    )
+    assert page_size_name(doc) == "A4"
+    assert page_margins_cm(doc) == (2.0, 2.0, 2.0, 2.0)
 
 
 def test_render_run_prefers_extracted_style_over_sampler():

@@ -129,6 +129,9 @@ class TemplateBlock:
         }
 
 
+PageOrientation = Literal["portrait", "landscape"]
+
+
 @dataclass
 class TemplatePage:
     index: int
@@ -136,6 +139,25 @@ class TemplatePage:
     height_pt: float
     dpi: int
     render_path: Optional[str] = None  # path to the saved PNG, if --save-renders
+    # The page-level facts docgen.fill needs to reproduce a real document's
+    # sheet, not just its content -- computed once by docgen/extract/
+    # pdf_layout.py::compute_page_geometry, alongside the per-block style
+    # fields above. orientation is derived straight from width_pt/height_pt
+    # (never None); page_size_name matches a known ISO/US paper size within
+    # a small tolerance, or None if this page doesn't correspond to one
+    # (e.g. a screenshot padded to an odd size). The four margins are each
+    # the gap, in PDF points, between the page edge and the extracted
+    # content's own bounding box on that side -- an approximation (real
+    # margins can't be recovered exactly from content alone if a page
+    # happens to have no content flush against one edge), not a value read
+    # from a PDF page-geometry attribute (PDFs don't carry one the way a
+    # printer page-setup dialog does).
+    orientation: PageOrientation = "portrait"
+    page_size_name: Optional[str] = None
+    margin_top_pt: Optional[float] = None
+    margin_bottom_pt: Optional[float] = None
+    margin_left_pt: Optional[float] = None
+    margin_right_pt: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -144,6 +166,12 @@ class TemplatePage:
             "height_pt": self.height_pt,
             "dpi": self.dpi,
             "render_path": self.render_path,
+            "orientation": self.orientation,
+            "page_size_name": self.page_size_name,
+            "margin_top_pt": self.margin_top_pt,
+            "margin_bottom_pt": self.margin_bottom_pt,
+            "margin_left_pt": self.margin_left_pt,
+            "margin_right_pt": self.margin_right_pt,
         }
 
 

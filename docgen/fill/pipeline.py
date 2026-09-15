@@ -35,7 +35,7 @@ from __future__ import annotations
 import random
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
@@ -163,13 +163,43 @@ def dominant_font(blocks: List[ContentBlock], default: str = "Times New Roman") 
 
 
 def is_landscape_page(doc: TemplateDocument) -> bool:
-    """Whether the source PDF's first page is wider than it is tall --
-    drives fill_style_config's `landscape` param so a filled document
-    keeps the source's actual orientation instead of a random one."""
+    """Whether the source PDF's first page is landscape -- drives
+    fill_style_config's `landscape` param so a filled document keeps the
+    source's actual orientation instead of a random one. Reads
+    TemplatePage.orientation (computed once by docgen/extract/pdf_layout.py
+    ::compute_page_geometry, or backfilled from width/height for an older
+    YAML by _page_from_dict) rather than re-deriving it from width/height
+    here -- one source of truth."""
     if not doc.pages:
         return False
+    return doc.pages[0].orientation == "landscape"
+
+
+def page_size_name(doc: TemplateDocument, default: str = "A4") -> str:
+    """The source PDF's own paper size (A4/A3/A5/Letter/Legal), for
+    fill_style_config's `page_size` param -- falls back to `default` when
+    the page didn't match a known size closely enough (see
+    docgen/extract/pdf_layout.py::_match_page_size_name) or there's no
+    page info at all."""
+    if not doc.pages:
+        return default
+    return doc.pages[0].page_size_name or default
+
+
+def page_margins_cm(doc: TemplateDocument, default_cm: float = 2.0) -> Tuple[float, float, float, float]:
+    """(top, bottom, left, right) margins in cm, from the source PDF's own
+    extracted content bounding box (docgen/extract/pdf_layout.py::
+    compute_page_geometry) -- falls back to `default_cm` per side that
+    wasn't recovered (no pages, or a page with no extracted content at
+    all, e.g. blank)."""
+    if not doc.pages:
+        return (default_cm, default_cm, default_cm, default_cm)
     page = doc.pages[0]
-    return page.width_pt > page.height_pt
+    _PT_PER_CM = 28.3465
+    return tuple(  # type: ignore[return-value]
+        (pt / _PT_PER_CM) if pt is not None else default_cm
+        for pt in (page.margin_top_pt, page.margin_bottom_pt, page.margin_left_pt, page.margin_right_pt)
+    )
 
 
 def _bbox_from_list(raw: Optional[List[float]]) -> Optional[BBox]:
@@ -222,12 +252,25 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
 
 
 def _page_from_dict(raw: Dict[str, Any]) -> TemplatePage:
+    width_pt = raw["width_pt"]
+    height_pt = raw["height_pt"]
+    # "orientation" is absent in a YAML written before this field existed --
+    # derive it from width/height rather than defaulting blindly to
+    # "portrait" (TemplatePage's own dataclass default), which would be
+    # silently wrong for an old landscape-page template.
+    orientation = raw.get("orientation") or ("landscape" if width_pt > height_pt else "portrait")
     return TemplatePage(
         index=raw["index"],
-        width_pt=raw["width_pt"],
-        height_pt=raw["height_pt"],
+        width_pt=width_pt,
+        height_pt=height_pt,
         dpi=raw["dpi"],
         render_path=raw.get("render_path"),
+        orientation=orientation,
+        page_size_name=raw.get("page_size_name"),
+        margin_top_pt=raw.get("margin_top_pt"),
+        margin_bottom_pt=raw.get("margin_bottom_pt"),
+        margin_left_pt=raw.get("margin_left_pt"),
+        margin_right_pt=raw.get("margin_right_pt"),
     )
 
 

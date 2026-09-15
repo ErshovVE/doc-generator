@@ -62,3 +62,22 @@ def test_fill_style_config_uses_the_requested_base_font():
     config = fill_style_config(base_font="Arial")
     assert config.paragraph.font_choices == ["Arial"]
     assert config.paragraph.heading_font_choices == ["Arial"]
+
+
+def test_fill_style_config_uses_distinct_per_side_margins():
+    config = fill_style_config(margins_cm=(3.0, 1.0, 2.0, 0.5))
+    from docgen.style import StyleSampler
+
+    sampler = StyleSampler(config, seed=1)
+    assert sampler.margin_top_cm() == 3.0
+    assert sampler.margin_bottom_cm() == 1.0
+    assert sampler.margin_left_cm() == 2.0
+    assert sampler.margin_right_cm() == 0.5
+
+
+def test_fill_style_config_margins_default_to_uniform_2cm():
+    config = fill_style_config()
+    from docgen.style import StyleSampler
+
+    sampler = StyleSampler(config, seed=1)
+    assert sampler.margin_top_cm() == sampler.margin_bottom_cm() == sampler.margin_left_cm() == sampler.margin_right_cm() == 2.0

@@ -321,10 +321,10 @@ def _configure_section_page(section, sampler: StyleSampler) -> None:
     orientation/size/margins/border/columns rather than inheriting the
     previous section's."""
     configure_page(section, sampler.page_size(), sampler.page_orientation())
-    section.left_margin = Cm(sampler.margin_cm())
-    section.right_margin = Cm(sampler.margin_cm())
-    section.top_margin = Cm(sampler.margin_cm())
-    section.bottom_margin = Cm(sampler.margin_cm())
+    section.left_margin = Cm(sampler.margin_left_cm())
+    section.right_margin = Cm(sampler.margin_right_cm())
+    section.top_margin = Cm(sampler.margin_top_cm())
+    section.bottom_margin = Cm(sampler.margin_bottom_cm())
 
     if sampler.should_have_page_border():
         spec = border_spec(sampler.border_style(), sampler.border_width_pt(), sampler.border_color())
