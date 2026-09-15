@@ -202,6 +202,22 @@ def _detect_alignment(x0: float, x1: float, left_margin: float, right_edge: floa
     return None
 
 
+# A line indented at least this far past the page's own left text margin,
+# but not flagged "right" or "center" by _detect_alignment, gets that
+# indent reproduced as a real left-indent rather than snapping to the
+# margin -- a real form's field labels are routinely indented into the
+# page (e.g. "от" starting ~226pt/8cm in from the margin in the form this
+# was tuned against) without being right-aligned or centered at all.
+_LEFT_INDENT_MIN_PT = 20.0
+
+
+def _detect_left_indent(x0: float, left_margin: float, alignment: Optional[str]) -> Optional[float]:
+    if alignment is not None:
+        return None  # left_indent and CENTER/RIGHT jc would just fight each other
+    indent = x0 - left_margin
+    return round(indent, 1) if indent >= _LEFT_INDENT_MIN_PT else None
+
+
 def _collect_blank_bars(page: Any) -> List[Dict[str, float]]:
     """Fill-in-the-blank underlines in a real form are drawn as thin filled
     vector rectangles (pdfplumber `page.rects`), not text -- pdfplumber's
@@ -282,6 +298,7 @@ def _line_to_block(
     is_bold = any("bold" in (w.get("fontname") or "").lower() for w in line)
     color_rgb = _color_from_non_stroking(_modal([w.get("non_stroking_color") for w in line]))
     alignment = _detect_alignment(x0, x1, left_margin, right_edge)
+    left_indent_pt = _detect_left_indent(x0, left_margin, alignment)
     return TemplateBlock(
         type="heading" if is_heading else "paragraph",
         page_index=page_index,
@@ -293,6 +310,7 @@ def _line_to_block(
         bold=is_bold,
         italic=is_italic,
         color_rgb=color_rgb,
+        left_indent_pt=left_indent_pt,
         alignment=alignment,
     )
 

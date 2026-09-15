@@ -66,9 +66,18 @@ def _style_run(
     run.font.underline = sampler.is_underline()  # extraction never recovers underline; always sampled
 
 
-def _style_paragraph_format(paragraph, sampler: StyleSampler, alignment_override: Optional[str] = None) -> None:
+def _style_paragraph_format(
+    paragraph, sampler: StyleSampler, alignment_override: Optional[str] = None, left_indent_pt: Optional[float] = None
+) -> None:
     pf = paragraph.paragraph_format
     pf.alignment = getattr(WD_ALIGN_PARAGRAPH, alignment_override.upper() if alignment_override else sampler.alignment())
+    if left_indent_pt is not None:
+        # A real extracted left-indent (docgen/extract/pdf_layout.py::
+        # _detect_left_indent) -- e.g. a form's field label starting well
+        # into the page without being right-aligned or centered. Only ever
+        # set alongside alignment_override=None (the extractor never sets
+        # both), so this never fights the alignment branch above.
+        pf.left_indent = Pt(left_indent_pt)
     pf.first_line_indent = Cm(sampler.first_line_indent_cm())
     pf.space_before = Pt(sampler.space_before_pt())
     pf.space_after = Pt(sampler.space_after_pt())
@@ -129,7 +138,7 @@ def _add_text_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSamp
         _style_run(run, sampler, is_heading=is_heading, level=block.level, style_override=block)
     if block.trailing_blank_width_pt:
         _add_trailing_blank_run(paragraph, block, sampler)
-    _style_paragraph_format(paragraph, sampler, alignment_override=block.alignment)
+    _style_paragraph_format(paragraph, sampler, alignment_override=block.alignment, left_indent_pt=block.left_indent_pt)
     _maybe_add_paragraph_border(paragraph, sampler)
 
 

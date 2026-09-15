@@ -89,3 +89,8 @@ class ContentBlock:
     # line with no label) -- see docgen/extract/schema.py's matching fields.
     alignment: Optional[str] = None
     trailing_blank_width_pt: Optional[float] = None
+    # Real left-indent (points), for a block indented into the page
+    # without being right-aligned/centered -- always None alongside a set
+    # `alignment` (docgen/extract/pdf_layout.py::_detect_left_indent never
+    # sets both at once).
+    left_indent_pt: Optional[float] = None

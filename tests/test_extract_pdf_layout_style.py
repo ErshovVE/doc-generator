@@ -170,3 +170,31 @@ def test_compute_page_geometry_leaves_margins_none_with_no_blocks():
     compute_page_geometry(page, [])
     assert page.margin_left_pt is None
     assert page.margin_top_pt is None
+
+
+def test_detect_left_indent_for_an_indented_left_aligned_line():
+    from docgen.extract.pdf_layout import _detect_left_indent
+
+    # Mirrors "от" in the real form this was tuned against: indented well
+    # past the margin, but not right-aligned or centered.
+    assert _detect_left_indent(x0=283.0, left_margin=56.6, alignment=None) == pytest.approx(226.4, abs=0.1)
+
+
+def test_detect_left_indent_none_below_threshold():
+    from docgen.extract.pdf_layout import _detect_left_indent
+
+    assert _detect_left_indent(x0=60.0, left_margin=56.6, alignment=None) is None
+
+
+def test_detect_left_indent_none_when_alignment_already_set():
+    from docgen.extract.pdf_layout import _detect_left_indent
+
+    assert _detect_left_indent(x0=488.7, left_margin=56.6, alignment="right") is None
+
+
+def test_line_to_block_sets_left_indent_for_an_indented_label():
+    line = [_word("от", size=14.0, fontname="TimesNewRomanPSMT")]
+    line[0]["x0"], line[0]["x1"] = 283.0, 297.0
+    block = _line_to_block(line, page_index=0, modal_size=11.0, left_margin=56.6, right_edge=552.9)
+    assert block.alignment is None
+    assert block.left_indent_pt == pytest.approx(226.4, abs=0.1)
