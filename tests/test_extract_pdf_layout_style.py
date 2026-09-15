@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import pytest
+
 from docgen.extract.pdf_layout import (
     _collect_blank_bars,
     _color_from_non_stroking,
     _detect_alignment,
     _line_to_block,
+    _match_page_size_name,
     _normalize_font_name,
     _text_margins,
+    compute_page_geometry,
 )
+from docgen.extract.schema import TemplateBlock, TemplatePage
 
 
 def _word(text: str, size: float = 12.0, fontname: str = "ABCDEF+TimesNewRomanPSMT", color=(0.0,)):
@@ -119,3 +124,49 @@ def test_line_to_block_majority_vote_across_mixed_words():
     block = _line_to_block(line, page_index=0, modal_size=11.0, left_margin=0.0, right_edge=600.0)
     assert block.font_name == "Times New Roman"
     assert block.bold is True
+
+
+def test_match_page_size_name_recognizes_a4_either_orientation():
+    assert _match_page_size_name(595.28, 841.89) == "A4"
+    assert _match_page_size_name(841.89, 595.28) == "A4"
+
+
+def test_match_page_size_name_recognizes_letter():
+    assert _match_page_size_name(612.0, 792.0) == "Letter"
+
+
+def test_match_page_size_name_none_for_unrecognized_size():
+    assert _match_page_size_name(500.0, 500.0) is None
+
+
+def test_compute_page_geometry_sets_orientation_and_size_name():
+    page = TemplatePage(index=0, width_pt=595.28, height_pt=841.89, dpi=200)
+    compute_page_geometry(page, [])
+    assert page.orientation == "portrait"
+    assert page.page_size_name == "A4"
+
+
+def test_compute_page_geometry_landscape():
+    page = TemplatePage(index=0, width_pt=841.89, height_pt=595.28, dpi=200)
+    compute_page_geometry(page, [])
+    assert page.orientation == "landscape"
+
+
+def test_compute_page_geometry_margins_from_content_bbox():
+    page = TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)
+    blocks = [
+        TemplateBlock(type="paragraph", page_index=0, text="a", bbox=(56.6, 58.4, 552.9, 72.4)),
+        TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(100.0, 700.0, 500.0, 720.0)),
+    ]
+    compute_page_geometry(page, blocks)
+    assert page.margin_left_pt == pytest.approx(56.6)
+    assert page.margin_top_pt == pytest.approx(58.4)
+    assert page.margin_right_pt == pytest.approx(595.0 - 552.9)
+    assert page.margin_bottom_pt == pytest.approx(842.0 - 720.0)
+
+
+def test_compute_page_geometry_leaves_margins_none_with_no_blocks():
+    page = TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)
+    compute_page_geometry(page, [])
+    assert page.margin_left_pt is None
+    assert page.margin_top_pt is None
