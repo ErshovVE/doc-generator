@@ -63,10 +63,16 @@ def compute_page_geometry(page: TemplatePage, page_blocks: List[TemplateBlock]) 
     content_top = min(bbox[1] for bbox in bboxes)
     content_x1 = max(bbox[2] for bbox in bboxes)
     content_bottom = max(bbox[3] for bbox in bboxes)
-    page.margin_left_pt = round(content_x0, 1)
-    page.margin_top_pt = round(content_top, 1)
-    page.margin_right_pt = round(page.width_pt - content_x1, 1)
-    page.margin_bottom_pt = round(page.height_pt - content_bottom, 1)
+    # A real PDF's content can extend right up to (or, via rounding or a
+    # wide table, fractionally past) the nominal page edge -- clamp at 0
+    # rather than let a page like that produce a negative margin, which
+    # crashes python-docx outright (Cm(negative) -> the underlying OOXML
+    # int type rejects negative EMU values) the moment it's fed to
+    # section.*_margin.
+    page.margin_left_pt = max(0.0, round(content_x0, 1))
+    page.margin_top_pt = max(0.0, round(content_top, 1))
+    page.margin_right_pt = max(0.0, round(page.width_pt - content_x1, 1))
+    page.margin_bottom_pt = max(0.0, round(page.height_pt - content_bottom, 1))
 
 # Substring match against a PDF fontname (already lowercased, subset tag
 # stripped) -> the nearest docgen/style.py::DEFAULT_FONTS entry known to

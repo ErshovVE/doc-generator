@@ -329,3 +329,19 @@ def test_group_words_into_lines_keeps_a_compound_line_together_when_blanks_fill_
     lines = _group_words_into_lines(words, blank_bars)
     assert len(lines) == 1
     assert [w["text"] for w in lines[0]] == ["«", "»", "20", "г."]
+
+
+def test_compute_page_geometry_clamps_negative_margins_to_zero():
+    # A real PDF's content can extend right up to, or fractionally past,
+    # the nominal page edge (a wide table, rounding) -- content_x1 beyond
+    # page.width_pt must not produce a negative margin_right_pt, which
+    # crashes python-docx outright when fed to section.right_margin.
+    page = TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)
+    blocks = [
+        TemplateBlock(type="table", page_index=0, bbox=(10.0, 10.0, 620.0, 850.0)),
+    ]
+    compute_page_geometry(page, blocks)
+    assert page.margin_right_pt == 0.0
+    assert page.margin_bottom_pt == 0.0
+    assert page.margin_left_pt == 10.0
+    assert page.margin_top_pt == 10.0
