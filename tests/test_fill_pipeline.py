@@ -569,3 +569,12 @@ def test_render_table_sets_an_explicit_cell_alignment():
     for row in docx_table.rows:
         for cell in row.cells:
             assert cell.paragraphs[0].alignment is not None
+
+
+def test_render_left_indent_override_applied():
+    from docx.shared import Pt
+
+    block = ContentBlock(type="paragraph", text="от", left_indent_pt=226.4)
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    assert doc.paragraphs[0].paragraph_format.left_indent == Pt(226.4)

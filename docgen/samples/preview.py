@@ -11,11 +11,12 @@ convenience, not something docgen.fill itself needs. Install with:
 
 CAVEAT -- this is an approximation, not a faithful Word/LibreOffice
 render: mammoth converts .docx to *semantic* HTML and deliberately drops
-most direct/inline formatting that isn't a named paragraph style. Two of
-the properties that used to be silently dropped -- paragraph alignment and
-run underline -- are now patched back in (see _inject_paragraph_alignment
-and the "u => u" style_map below), since docgen.fill relies on both to
-reproduce a real form's actual layout. Still NOT preserved:
+most direct/inline formatting that isn't a named paragraph style. Three of
+the properties that used to be silently dropped -- paragraph alignment,
+left-indent, and run underline -- are now patched back in (see
+_inject_paragraph_alignment and the "u => u" style_map below), since
+docgen.fill relies on all three to reproduce a real form's actual layout.
+Still NOT preserved:
   - table width (`w:tblW`) -- a table will look full-width in the PNG
     preview regardless of what's actually stored in the .docx;
   - cell-level alignment inside a table (only top-level body paragraphs
@@ -53,16 +54,17 @@ _ALIGNMENT_CSS = {1: "center", 2: "right", 3: "justify"}
 
 
 def _inject_paragraph_alignment(html_fragment: str, docx_path: Path) -> str:
-    """mammoth drops `w:jc` (paragraph alignment) entirely -- read it back
-    off the real .docx via python-docx and stamp a matching inline
-    `text-align` onto each top-level HTML block, by *position*: mammoth
-    emits one p/h1-h6 tag per top-level body paragraph, in the same order
-    python-docx's `Document.paragraphs` lists them, as long as nothing
-    else (a table, a list) is interleaved at the top level. When that
-    count doesn't match (a table or list block is present), this bails
-    out and returns the HTML unchanged rather than mismatching alignment
-    to the wrong paragraph -- silently wrong positioning would be worse
-    than the pre-existing "everything looks left-aligned" caveat."""
+    """mammoth drops `w:jc` (paragraph alignment) and `w:ind` (left-indent)
+    entirely -- read both back off the real .docx via python-docx and stamp
+    matching inline CSS onto each top-level HTML block, by *position*:
+    mammoth emits one p/h1-h6 tag per top-level body paragraph, in the same
+    order python-docx's `Document.paragraphs` lists them, as long as
+    nothing else (a table, a list) is interleaved at the top level. When
+    that count doesn't match (a table or list block is present), this
+    bails out and returns the HTML unchanged rather than mismatching a
+    property to the wrong paragraph -- silently wrong positioning would be
+    worse than the pre-existing "everything looks left-aligned,
+    unindented" caveat."""
     from bs4 import BeautifulSoup
     from docx import Document
 
@@ -74,9 +76,15 @@ def _inject_paragraph_alignment(html_fragment: str, docx_path: Path) -> str:
     if len(top_level_text_tags) != len(paragraphs):
         return html_fragment
     for tag, paragraph in zip(top_level_text_tags, paragraphs):
+        declarations = []
         css = _ALIGNMENT_CSS.get(int(paragraph.alignment)) if paragraph.alignment is not None else None
         if css:
-            tag["style"] = f"text-align:{css}"
+            declarations.append(f"text-align:{css}")
+        left_indent = paragraph.paragraph_format.left_indent
+        if left_indent is not None:
+            declarations.append(f"margin-left:{left_indent.pt}pt")
+        if declarations:
+            tag["style"] = ";".join(declarations)
     return str(soup)
 
 _HTML_TEMPLATE = """<!doctype html><html><head><meta charset="utf-8">

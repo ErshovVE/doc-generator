@@ -103,6 +103,13 @@ class TemplateBlock:
     # block that exists only to carry this field). See
     # docgen/extract/pdf_layout.py::_collect_blank_bars.
     trailing_blank_width_pt: Optional[float] = None
+    # How far (PDF points) this line's own left edge sits past the page's
+    # left text margin, when that's real indentation rather than the
+    # right/center alignment above -- a form's field labels are routinely
+    # indented well into the page without being right-aligned or centered
+    # at all (see docgen/extract/pdf_layout.py::_detect_left_indent).
+    # Always None when `alignment` is set (the two would just fight).
+    left_indent_pt: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -126,6 +133,7 @@ class TemplateBlock:
             "color_rgb": list(self.color_rgb) if self.color_rgb is not None else None,
             "alignment": self.alignment,
             "trailing_blank_width_pt": self.trailing_blank_width_pt,
+            "left_indent_pt": self.left_indent_pt,
         }
 
 
