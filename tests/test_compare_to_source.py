@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, List
 
 import pytest
+from PIL import Image
 
+import docgen.samples.compare_to_source as compare_to_source
 from docgen.samples.compare_to_source import compare_fill_to_source
 
 
@@ -16,3 +19,70 @@ def test_compare_fill_to_source_rejects_unknown_renderer_before_doing_any_work(t
 
     with pytest.raises(ValueError, match="unknown renderer"):
         compare_fill_to_source(missing_pdf_path, tmp_path / "out", renderer="not-a-real-renderer")
+
+
+def _stub_out_the_extract_fill_build_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace every extract/fill/build/render step with a cheap stand-in
+    so this test exercises only compare_fill_to_source's own
+    orchestration (diff.png, --judge) without needing a real PDF,
+    LibreOffice, or mammoth/playwright."""
+    monkeypatch.setattr(compare_to_source, "extract_template", lambda *a, **k: object())
+    monkeypatch.setattr(compare_to_source, "write_template", lambda *a, **k: None)
+    monkeypatch.setattr(compare_to_source, "fill_template", lambda *a, **k: [])
+    monkeypatch.setattr(compare_to_source, "dominant_font", lambda *a, **k: "Arial")
+    monkeypatch.setattr(compare_to_source, "is_landscape_page", lambda *a, **k: False)
+    monkeypatch.setattr(compare_to_source, "page_size_name", lambda *a, **k: "A4")
+    monkeypatch.setattr(compare_to_source, "page_margins_cm", lambda *a, **k: (2.0, 2.0, 2.0, 2.0))
+    monkeypatch.setattr(compare_to_source, "fill_style_config", lambda **k: object())
+    monkeypatch.setattr(compare_to_source, "StyleSampler", lambda *a, **k: object())
+
+    class _FakeDocx:
+        def save(self, path: str) -> None:
+            Path(path).write_bytes(b"fake docx")
+
+    monkeypatch.setattr(compare_to_source, "build_docx", lambda *a, **k: _FakeDocx())
+    monkeypatch.setattr(
+        compare_to_source,
+        "render_source_page_png",
+        lambda pdf_path, page_index, out_png_path, **k: Image.new("RGB", (20, 30), "white").save(out_png_path),
+    )
+    monkeypatch.setattr(
+        compare_to_source,
+        "render_preview_png",
+        lambda docx_path, out_png_path: Image.new("RGB", (20, 30), "white").save(out_png_path),
+    )
+
+
+def test_compare_fill_to_source_writes_diff_png_and_skips_judge_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _stub_out_the_extract_fill_build_pipeline(monkeypatch)
+
+    def _never_called(*args: Any, **kwargs: Any) -> str:
+        raise AssertionError("judge_render_fidelity must not run unless judge=True")
+
+    monkeypatch.setattr(compare_to_source, "judge_render_fidelity", _never_called)
+
+    result = compare_fill_to_source(tmp_path / "irrelevant.pdf", tmp_path / "out")
+
+    assert result["diff_png"].exists()
+    assert "judge_verdict" not in result
+
+
+def test_compare_fill_to_source_writes_judge_verdict_when_judge_true(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _stub_out_the_extract_fill_build_pipeline(monkeypatch)
+
+    calls: List[Any] = []
+
+    def _fake_judge(original_png_path: Path, generated_png_path: Path, diff_png_path: Path) -> str:
+        calls.append((original_png_path, generated_png_path, diff_png_path))
+        return "verdict text"
+
+    monkeypatch.setattr(compare_to_source, "judge_render_fidelity", _fake_judge)
+
+    result = compare_fill_to_source(tmp_path / "irrelevant.pdf", tmp_path / "out", judge=True)
+
+    assert len(calls) == 1
+    assert result["judge_verdict"].read_text(encoding="utf-8") == "verdict text"

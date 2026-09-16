@@ -35,7 +35,7 @@ ANTHROPIC_MODEL=claude-sonnet-5                 # optional override
 LLM_PROVIDER=openai
 OPENAI_API_KEY=gsk_...
 OPENAI_BASE_URL=https://api.groq.com/openai/v1
-OPENAI_MODEL=qwen/qwen3.6-27b
+OPENAI_MODEL=qwen/qwen3.8-27b
 LLM_REASONING_EFFORT=none   # disable extended thinking on reasoning-capable models
 ```
 
@@ -75,12 +75,21 @@ docker compose run --rm sandbox run_compare_fill.sh /app/data/form.pdf
 ```
 
 Outputs land in `./out/compare/` on the host: `template.yaml`,
-`filled.docx`, `original.png`, `generated.png`, `side_by_side.png` --
-open `side_by_side.png` to judge fidelity. `generated.png` is rendered by
-converting `filled.docx` to PDF via LibreOffice and rasterizing it with
-pdfplumber (`--renderer libreoffice`), the same rasterizer used for
-`original.png`, so both sides of the comparison go through one renderer
-family instead of two different ones.
+`filled.docx`, `original.png`, `generated.png`, `side_by_side.png`, and
+`diff.png` -- open `side_by_side.png` to judge fidelity, or `diff.png`
+(a local, no-network pixel-difference heatmap, red = differs) to spot a
+subtle gap easy to miss eyeballing the side-by-side alone.
+`generated.png` is rendered by converting `filled.docx` to PDF via
+LibreOffice and rasterizing it with pdfplumber (`--renderer
+libreoffice`), the same rasterizer used for `original.png`, so both
+sides of the comparison go through one renderer family instead of two
+different ones.
+
+Add `--judge` (edit `run_compare_fill.sh`'s exec line, or call
+`docgen.samples.compare_to_source` directly with it -- see below) to
+also send original/generated/diff to the configured LLM for a written
+fidelity verdict in `judge_verdict.txt`. This makes a real, billed API
+call, so it's opt-in and never runs unless you pass it.
 
 Extra positional args: `run_compare_fill.sh <pdf> [out-dir] [seed]
 [locale] [vision-backend]`. For a scanned/no-text-layer PDF, pass
@@ -104,6 +113,9 @@ docker compose run --rm sandbox python -m docgen.extract \
 
 docker compose run --rm sandbox python -m docgen.fill \
     --template /app/templates/form.yaml --seed 1 --locale ru_RU --out /app/out/form_demo
+
+docker compose run --rm sandbox python -m docgen.samples.compare_to_source \
+    --pdf /app/data/form.pdf --out /app/out/compare --renderer libreoffice --judge
 
 docker compose run --rm sandbox python -m pytest -q
 ```

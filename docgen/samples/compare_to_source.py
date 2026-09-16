@@ -19,6 +19,14 @@ generator is a judgment call, not a pixel-diff threshold -- two different
 renderers (a PDF's own vector text vs. mammoth+Chromium's HTML/CSS) will
 never produce byte-identical pixels even from identical OOXML.
 
+Also writes diff.png (docgen/samples/pixel_diff.py): a local, no-network
+pixel-difference heatmap between original.png and generated.png, red =
+differs. Pass `--judge` to additionally send original/generated/diff to
+the configured vision LLM (docgen/samples/llm_judge.py -- same
+LLM_PROVIDER/model env vars as the llm_vision extraction backend) for a
+written fidelity verdict in judge_verdict.txt; this makes a real, billed
+API call, so it's opt-in, never automatic.
+
 Requires the same extras as docgen/samples/preview.py (mammoth, playwright)
 plus Pillow (already a docgen dependency via python-docx) for the default
 `--renderer mammoth`, or a LibreOffice install for `--renderer
@@ -39,6 +47,8 @@ from ..builder import build_docx
 from ..extract.pipeline import extract_template, write_template
 from ..fill.pipeline import dominant_font, fill_template, is_landscape_page, page_margins_cm, page_size_name
 from ..style import StyleSampler, fill_style_config
+from .llm_judge import judge_render_fidelity
+from .pixel_diff import build_diff_png
 from .preview import render_preview_png
 from .render_via_libreoffice import render_docx_png_via_libreoffice
 
@@ -81,6 +91,7 @@ def compare_fill_to_source(
     page_index: int = 0,
     vision_backend: str = "none",
     renderer: str = "mammoth",
+    judge: bool = False,
 ) -> Dict[str, Path]:
     if renderer not in ("mammoth", "libreoffice"):
         # Fail fast, before extract/fill/build do any real work, rather
@@ -117,13 +128,25 @@ def compare_fill_to_source(
     side_by_side_png = out_dir / "side_by_side.png"
     build_side_by_side_png(original_png, generated_png, side_by_side_png)
 
-    return {
+    diff_png = out_dir / "diff.png"
+    build_diff_png(original_png, generated_png, diff_png)
+
+    result = {
         "template_yaml": yaml_path,
         "filled_docx": docx_path,
         "original_png": original_png,
         "generated_png": generated_png,
         "side_by_side_png": side_by_side_png,
+        "diff_png": diff_png,
     }
+
+    if judge:
+        verdict = judge_render_fidelity(original_png, generated_png, diff_png)
+        judge_verdict_path = out_dir / "judge_verdict.txt"
+        judge_verdict_path.write_text(verdict, encoding="utf-8")
+        result["judge_verdict"] = judge_verdict_path
+
+    return result
 
 
 def main() -> None:
@@ -135,6 +158,12 @@ def main() -> None:
     parser.add_argument("--page-index", type=int, default=0)
     parser.add_argument("--vision-backend", type=str, default="none", choices=["none", "dots_ocr", "paddleocr_vl"])
     parser.add_argument("--renderer", type=str, default="mammoth", choices=["mammoth", "libreoffice"])
+    parser.add_argument(
+        "--judge",
+        action="store_true",
+        help="also send original/generated/diff to the configured vision LLM for a written fidelity verdict "
+        "(judge_verdict.txt) -- makes a real, billed API call",
+    )
     args = parser.parse_args()
 
     paths = compare_fill_to_source(
@@ -145,6 +174,7 @@ def main() -> None:
         page_index=args.page_index,
         vision_backend=args.vision_backend,
         renderer=args.renderer,
+        judge=args.judge,
     )
     for name, path in paths.items():
         print(f"{name}: {path}")
