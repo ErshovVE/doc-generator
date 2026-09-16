@@ -4,8 +4,12 @@
     python -m docgen.extract --input scan.pdf --vision-backend dots_ocr --output templates/scan.yaml
     python -m docgen.extract --input scan.jpg --vision-backend llm_vision --output templates/scan.yaml
 
-Note: --vision-backend llm_vision makes real, billed calls to the Anthropic
-API (reads ANTHROPIC_API_KEY from the environment).
+Note: --vision-backend llm_vision makes real, billed calls to a
+vision-capable LLM, via whichever provider LLM_PROVIDER selects (see
+docgen/extract/llm_clients.py): "anthropic" (default, reads
+ANTHROPIC_API_KEY/ANTHROPIC_BASE_URL) or "openai" (any OpenAI-compatible
+endpoint, reads OPENAI_API_KEY/OPENAI_BASE_URL). LLM_MODEL overrides the
+model for either provider.
 """
 from __future__ import annotations
 

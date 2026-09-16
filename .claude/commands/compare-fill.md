@@ -16,8 +16,10 @@ This is NOT a one-shot check. Run it, look at the result, find ONE concrete gap,
 1. Parse `$ARGUMENTS` for the PDF path (required) and optional `--seed`, `--locale`, `--page-index`.
 2. Run:
    ```bash
-   python -m docgen.samples.compare_to_source --pdf "<path>" --out /tmp/compare-fill-out --seed <S or 42> --locale <L or ru_RU>
+   python -m docgen.samples.compare_to_source --pdf "<path>" --out /tmp/compare-fill-out --seed <S or 42> --locale <L or ru_RU> --renderer libreoffice
    ```
+   `--renderer libreoffice` (recommended; requires a `soffice` install -- see `docgen/samples/render_via_libreoffice.py`) renders `generated.png` by converting `filled.docx` to PDF via a real headless LibreOffice and rasterizing it with pdfplumber -- the same renderer family `original.png` already goes through, so both sides of the comparison aren't fighting two different rendering engines. Omit the flag (or pass `--renderer mammoth`) to fall back to the older mammoth+Chromium HTML approximation (see `docgen/samples/preview.py`'s docstring for its known gaps) when LibreOffice isn't available in the environment.
+
    This writes `template.yaml` (what docgen.extract actually saw -- read it if a text/structural gap is suspected, not just a style one), `filled.docx`, `original.png`, `generated.png`, and `side_by_side.png` into the output dir.
 
    **Multi-page source**: `original.png` is only page `--page-index` (default 0) of the source PDF, but `filled.docx`/`generated.png` contain ALL of the source's extracted pages flattened into one flow. For a multi-page document, `generated.png` being much taller than `original.png` is this comparison tool being unfair, not the document being wrong -- crop `generated.png` to roughly `original.png`'s own height (scaled) before judging, or compare `template.yaml`'s per-page block counts instead of eyeballing full-length images.
