@@ -129,10 +129,12 @@ def _maybe_add_paragraph_border(paragraph, sampler: StyleSampler) -> None:
         set_paragraph_border(paragraph, spec)
 
 
-def _add_text_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSampler) -> None:
+def _add_text_block(
+    container, block: ContentBlock, sampler: StyleSampler, styles_doc: DocumentObject
+) -> None:
     if not block.text and not block.trailing_blank_width_pt:
         return
-    paragraph = doc.add_paragraph()
+    paragraph = container.add_paragraph()
     is_heading = block.type == "heading"
     if block.text:
         if is_heading and sampler.should_use_named_heading_style():
@@ -145,8 +147,11 @@ def _add_text_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSamp
             # direct run formatting below still overrides size/color/bold/etc.
             # Not applied unconditionally -- see named_heading_style_probability
             # in docgen/style.py for why the "manually formatted heading" look
-            # is kept as deliberate variety, not replaced outright.
-            paragraph.style = doc.styles[f"Heading {max(1, min(block.level, 9))}"]
+            # is kept as deliberate variety, not replaced outright. `styles_doc`
+            # (always the top-level Document, even when `container` is a table
+            # cell from a column-grouped block -- see _render_column_group)
+            # because a _Cell has no `.styles` of its own to look this up on.
+            paragraph.style = styles_doc.styles[f"Heading {max(1, min(block.level, 9))}"]
         run = paragraph.add_run(block.text)
         _style_run(run, sampler, is_heading=is_heading, level=block.level, style_override=block)
     if block.trailing_blank_width_pt:
@@ -158,13 +163,15 @@ def _add_text_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSamp
     _maybe_add_paragraph_border(paragraph, sampler)
 
 
-def _add_list_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSampler) -> None:
+def _add_list_block(
+    container, block: ContentBlock, sampler: StyleSampler, styles_doc: DocumentObject
+) -> None:
     list_content = block.list
     if not list_content or not list_content.items:
         return
     style_name = "List Number" if list_content.ordered else "List Bullet"
     for item in list_content.items:
-        paragraph = doc.add_paragraph(style=style_name)
+        paragraph = container.add_paragraph(style=style_name)
         run = paragraph.add_run(item)
         _style_run(run, sampler, is_heading=False, style_override=block)
 
@@ -287,35 +294,45 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler)
     return docx_table
 
 
-def _add_table_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSampler) -> None:
+def _add_table_block(
+    container, block: ContentBlock, sampler: StyleSampler, styles_doc: DocumentObject
+) -> None:
     table_content = block.table
     if table_content is None or not table_content.rows:
         return
 
     if table_content.caption:
-        caption_paragraph = doc.add_paragraph()
+        caption_paragraph = container.add_paragraph()
         caption_run = caption_paragraph.add_run(table_content.caption)
         caption_run.italic = True
         caption_run.font.size = Pt(max(8, sampler.body_font_size() - 1))
 
-    _render_table(doc, table_content, sampler)
-    doc.add_paragraph()  # breathing room so the next block doesn't hug the table
+    _render_table(container, table_content, sampler)
+    container.add_paragraph()  # breathing room so the next block doesn't hug the table
 
 
-def _add_image_block(doc: DocumentObject, block: ContentBlock, sampler: StyleSampler) -> None:
+def _add_image_block(
+    container, block: ContentBlock, sampler: StyleSampler, styles_doc: DocumentObject
+) -> None:
     if block.image is None or not block.image.data:
         return
     if not sampler.should_insert_image():
         return
+    # Run-based insertion (not Document.add_picture, which only exists on
+    # Document, not on a table _Cell -- see _render_column_group) works
+    # identically for both, so the same code path handles a top-level image
+    # and one inside a column-grouped layout cell.
+    paragraph = container.add_paragraph()
     try:
-        doc.add_picture(io.BytesIO(block.image.data), width=Cm(sampler.image_width_cm()))
+        run = paragraph.add_run()
+        run.add_picture(io.BytesIO(block.image.data), width=Cm(sampler.image_width_cm()))
     except (InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError):
         # A source can hand us bytes that pass its own check (Content-Type
         # header for Wikipedia, file extension for local_images.py) but
         # aren't actually a decodable image -- skip this one block rather
         # than losing an entire batch generation run to it.
         return
-    doc.paragraphs[-1].alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.image_alignment())
+    paragraph.alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.image_alignment())
 
 
 _DISPATCH = {
@@ -325,6 +342,43 @@ _DISPATCH = {
     "image": _add_image_block,
     "list": _add_list_block,
 }
+
+
+def _render_column_group(doc: DocumentObject, group: List[ContentBlock], sampler: StyleSampler) -> None:
+    """Renders a run of contiguous blocks that share a non-None `column`
+    (and the same page_index -- see build_docx's caller) into one
+    borderless multi-column table -- the generic, source-agnostic
+    mechanism for a faithful multi-panel layout (e.g. a two-column
+    certificate) that pdf_layout.py's native extraction doesn't attempt
+    (see compare-fill's "Known limitations"). Each column's blocks render
+    in their original order via the same _DISPATCH handlers used for the
+    normal top-to-bottom flow, just targeting a table cell instead of the
+    document body."""
+    n_cols = max((b.column or 0) for b in group) + 1
+    table = doc.add_table(rows=1, cols=n_cols)
+    set_table_width_full(table)
+    set_table_borders(table, top=None, bottom=None, left=None, right=None, insideH=None, insideV=None)
+    cells = table.rows[0].cells
+    for cell in cells:
+        # Every python-docx table cell starts with one empty paragraph;
+        # drop it so a cell's first real block isn't preceded by a blank
+        # line.
+        empty_paragraph = cell.paragraphs[0]._element
+        empty_paragraph.getparent().remove(empty_paragraph)
+
+    for block in group:
+        handler = _DISPATCH.get(block.type)
+        if handler:
+            handler(cells[block.column or 0], block, sampler, doc)
+
+    for cell in cells:
+        # A table cell must keep at least one paragraph -- restore an empty
+        # one for any column index in [0, n_cols) that no block targeted
+        # (e.g. a 3-panel table where the group only used columns 0 and 2).
+        if not cell.paragraphs:
+            cell.add_paragraph()
+
+    doc.add_paragraph()  # breathing room so the next block doesn't hug the layout table
 
 
 def _configure_section_page(section, sampler: StyleSampler) -> None:
@@ -433,7 +487,33 @@ def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObj
         _add_toc(doc, blocks, sampler)
 
     seen_first_heading1 = False
-    for block_index, block in enumerate(blocks):
+    n_blocks = len(blocks)
+    block_index = 0
+    while block_index < n_blocks:
+        block = blocks[block_index]
+
+        if block.column is not None:
+            # Consume the whole contiguous run of column-tagged blocks that
+            # share this block's page as one layout table -- see
+            # ContentBlock.column/page_index's docstrings and
+            # _render_column_group. Stopping at a page_index change is
+            # required, not cosmetic: two pages' column=0/column=1 blocks
+            # are otherwise adjacent in the flat list and would silently
+            # merge into one table, interleaving two separate pages' panels.
+            # Section/heading-break bookkeeping below doesn't apply inside a
+            # multi-panel group (a heading here is a panel label, not a new
+            # chapter of the document).
+            group_end = block_index
+            while (
+                group_end < n_blocks
+                and blocks[group_end].column is not None
+                and blocks[group_end].page_index == block.page_index
+            ):
+                group_end += 1
+            _render_column_group(doc, blocks[block_index:group_end], sampler)
+            block_index = group_end
+            continue
+
         if block.type == "heading" and block.level == 1:
             if seen_first_heading1:
                 # Never on the very first level-1 heading -- that would
@@ -455,6 +535,7 @@ def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObj
 
         handler = _DISPATCH.get(block.type)
         if handler:
-            handler(doc, block, sampler)
+            handler(doc, block, sampler, doc)
+        block_index += 1
 
     return doc

@@ -51,4 +51,10 @@ def get_vision_backend(name: str) -> VisionBackend:
             "seam, not a working integration. Implement analyze() in a new "
             "paddleocr_vl_backend.py once the model's Python API is confirmed."
         )
-    raise ValueError(f"unknown vision backend: {name!r} (expected 'none', 'dots_ocr', 'paddleocr_vl')")
+    if name == "llm_vision":
+        from .llm_vision_backend import _LLMVisionBackend
+
+        return _LLMVisionBackend()
+    raise ValueError(
+        f"unknown vision backend: {name!r} (expected 'none', 'dots_ocr', 'paddleocr_vl', 'llm_vision')"
+    )
