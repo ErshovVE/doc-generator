@@ -29,3 +29,22 @@ models:
 # shortcut (confirmed experimentally, not an oversight on our part).
 agent:
   model: "custom/${OPENAI_MODEL}"
+  # Free-tier endpoints 429 quickly once the agent starts making several
+  # calls per turn (read file, run pipeline, inspect output, ...).
+  # llm_min_interval_ms paces every call instead of bursting (12000ms is
+  # the value Coddy's own docs suggest for "strict free tiers");
+  # wait_for_limit_reset makes a 429 pause and resume the same turn
+  # instead of aborting it outright, when the response carries a
+  # Retry-After/"resets at" hint. Tuned live against Google AI Studio's
+  # free Gemini tier -- the actual failure there turned out to be a
+  # per-day request quota (generativelanguage.googleapis.com's
+  # generate_content_free_tier_requests, 20/day for a given model at the
+  # time), not a per-minute one, so no amount of backoff fixed it; the
+  # real fix was switching OPENAI_MODEL to a lighter model with quota
+  # left (see docker/README.md). These settings are kept anyway as a
+  # reasonable default for the per-minute case, which they do help with.
+  llm_min_interval_ms: 12000
+  llm_retry_max: 6
+  llm_retry_base_ms: 15000
+  wait_for_limit_reset: true
+  wait_for_limit_reset_max_ms: 600000  # 10 min cap -- long enough for a free-tier reset, not an unattended multi-hour hang

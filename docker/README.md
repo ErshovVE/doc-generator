@@ -148,6 +148,18 @@ findings) -- expect a free/cheap model to struggle with, or simply fail, the mul
 version of this task. A capable coding model (Claude, GPT-4o-class, or a strong open model like
 `openai/gpt-oss-120b`) is far more likely to get anywhere.
 
+**Free-tier rate limits, from live testing**: a full `/compare-fill` turn makes several LLM
+calls (read the skill file, run the pipeline, inspect `template.yaml`/`side_by_side.png`, ...),
+which burns through a free tier fast. `docker/coddy/config.yaml`'s `agent.llm_min_interval_ms`/
+`llm_retry_max`/`wait_for_limit_reset*` settings pace calls and retry through a transient
+per-minute limit -- but Groq's free `on_demand` tier failed differently and unfixably: Coddy's
+own baseline tool/system prompt alone (~13k tokens) already exceeds Groq's 7-8k
+tokens-per-minute cap for every model tried, before the conversation even starts. Google AI
+Studio's free Gemini tier worked, but hit a **per-day** request quota (20/day for a specific
+model at the time) that no amount of backoff fixes -- switching `OPENAI_MODEL` to a lighter
+model with quota left (e.g. `gemini-3.1-flash-lite` over `gemini-3.6-flash`) is what actually
+got a full run through end to end without a single rate-limit error.
+
 ## Run other docgen commands directly
 
 The image has no fixed entrypoint, so any module works, and every path
