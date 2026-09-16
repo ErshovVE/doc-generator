@@ -8,6 +8,7 @@ classify -> assemble one TemplateDocument, and write it out as YAML.
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
@@ -33,30 +34,42 @@ def _classify_block_in_place(block: TemplateBlock) -> None:
 
 
 def extract_template(
-    pdf_path: Path,
+    pdf_path: Optional[Path] = None,
     screenshots: Optional[List[Path]] = None,
     vision_backend_name: str = "none",
     dpi: int = 200,
     save_renders: bool = False,
     render_dir: Optional[Path] = None,
+    max_refine_iterations: int = 1,
+    refine_log_path: Optional[Path] = None,
 ) -> TemplateDocument:
     screenshots = screenshots or []
-    out_dir = render_dir if save_renders else None
-    pages, page_images = render_pages(pdf_path, out_dir, dpi)
     backend = get_vision_backend(vision_backend_name)
+    if hasattr(backend, "configure_refine"):
+        backend.configure_refine(max_refine_iterations)
 
     blocks: List[TemplateBlock] = []
-    with pdfplumber.open(str(pdf_path)) as pdf:
-        for page_index, (plumber_page, image) in enumerate(zip(pdf.pages, page_images)):
-            if has_text_layer(plumber_page):
-                page_blocks = extract_page_blocks(plumber_page, page_index)
-            else:
-                page_blocks = backend.analyze(image)
-            blocks.extend(page_blocks)
-            if page_index < len(pages):
-                compute_page_geometry(pages[page_index], page_blocks)
 
-    all_pages = list(pages)
+    if pdf_path is not None:
+        out_dir = render_dir if save_renders else None
+        pages, page_images = render_pages(pdf_path, out_dir, dpi)
+
+        with pdfplumber.open(str(pdf_path)) as pdf:
+            for page_index, (plumber_page, image) in enumerate(zip(pdf.pages, page_images)):
+                if has_text_layer(plumber_page):
+                    page_blocks = extract_page_blocks(plumber_page, page_index)
+                else:
+                    page_blocks = backend.analyze(image)
+                blocks.extend(page_blocks)
+                if page_index < len(pages):
+                    compute_page_geometry(pages[page_index], page_blocks)
+
+        all_pages = list(pages)
+    else:
+        if not screenshots:
+            raise ValueError("either pdf_path or at least one screenshot is required")
+        all_pages = []
+
     for shot_path in screenshots:
         image = Image.open(shot_path)
         page_index = len(all_pages)
@@ -71,8 +84,18 @@ def extract_template(
     for block in blocks:
         _classify_block_in_place(block)
 
+    # `source_pdf` stays a string per schema.py's existing field even when
+    # there's no real PDF -- the image-only path records its screenshot
+    # paths there instead.
+    source = str(pdf_path) if pdf_path is not None else f"screenshots:{','.join(str(p) for p in screenshots)}"
+
+    if refine_log_path is not None and hasattr(backend, "refine_log"):
+        refine_log_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(refine_log_path, "w", encoding="utf-8") as f:
+            json.dump(backend.refine_log, f, indent=2)
+
     return TemplateDocument(
-        source_pdf=str(pdf_path),
+        source_pdf=source,
         pages=all_pages,
         blocks=blocks,
         extracted_at=datetime.now(timezone.utc).isoformat(),

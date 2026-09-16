@@ -120,6 +120,19 @@ class TemplateBlock:
     # same fixed spacing everywhere and every document came out visibly
     # more spread out than its source.
     space_before_pt: Optional[float] = None
+    # None (default): normal top-to-bottom flow, same as every block
+    # extracted today. A non-None value marks which panel/column of a
+    # multi-column source page (e.g. a two-panel certificate/diploma) this
+    # block belongs to -- docgen/fill/pipeline.py carries it through to
+    # ContentBlock.column, and docgen/builder.py groups contiguous blocks
+    # that share both a non-None column AND the same page_index into one
+    # borderless layout table (see ContentBlock.column's docstring in
+    # docgen/content/base.py for the full mechanism). True side-by-side
+    # column reconstruction isn't attempted by pdf_layout.py's native
+    # extraction (see compare-fill's "Known limitations" -- two real page
+    # columns currently extract as sequential stacked blocks); this field
+    # exists for a vision backend or a hand-built template to set instead.
+    column: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -145,6 +158,7 @@ class TemplateBlock:
             "trailing_blank_width_pt": self.trailing_blank_width_pt,
             "left_indent_pt": self.left_indent_pt,
             "space_before_pt": self.space_before_pt,
+            "column": self.column,
         }
 
 

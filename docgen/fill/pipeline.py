@@ -100,6 +100,8 @@ def _fill_block(
             type="table",
             table=TableContent(rows=rows, border_style=block.table_border_style),
             level=block.level,
+            column=block.column,
+            page_index=block.page_index,
         )
 
     if block.type == "image":
@@ -110,7 +112,10 @@ def _fill_block(
             # stored)") -- builder.py's _add_image_block silently skips any
             # ImageContent with no `data`, so this is a safe no-op image.
             image_content = ImageContent(source_url="", alt_text=block.image_alt or "")
-        return ContentBlock(type="image", image=image_content, level=block.level)
+        return ContentBlock(
+            type="image", image=image_content, level=block.level,
+            column=block.column, page_index=block.page_index,
+        )
 
     # heading / paragraph / list all key off block.text the same way, and
     # all three carry over whatever real styling docgen.extract recovered
@@ -125,6 +130,7 @@ def _fill_block(
             bold=block.bold, italic=block.italic, color_rgb=block.color_rgb,
             alignment=block.alignment, trailing_blank_width_pt=block.trailing_blank_width_pt,
             left_indent_pt=block.left_indent_pt, space_before_pt=block.space_before_pt,
+            column=block.column, page_index=block.page_index,
         )
     return ContentBlock(
         type=block.type, text=text, level=block.level,
@@ -132,6 +138,7 @@ def _fill_block(
         bold=block.bold, italic=block.italic, color_rgb=block.color_rgb,
         alignment=block.alignment, trailing_blank_width_pt=block.trailing_blank_width_pt,
         left_indent_pt=block.left_indent_pt, space_before_pt=block.space_before_pt,
+        column=block.column, page_index=block.page_index,
     )
 
 
@@ -252,6 +259,7 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
         trailing_blank_width_pt=raw.get("trailing_blank_width_pt"),
         left_indent_pt=raw.get("left_indent_pt"),
         space_before_pt=raw.get("space_before_pt"),
+        column=raw.get("column"),
     )
 
 

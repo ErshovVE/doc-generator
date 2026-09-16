@@ -97,3 +97,23 @@ class ContentBlock:
     # Real vertical gap above this block (points), beyond a normal single-
     # line advance -- see docgen/extract/schema.py's matching field.
     space_before_pt: Optional[float] = None
+    # None (default): render in the normal top-to-bottom flow, exactly as
+    # today. A non-None value groups this block with every other
+    # contiguous block sharing the same non-None column AND the same
+    # `page_index` (below) into one borderless multi-column table
+    # (docgen/builder.py::_render_column_group) -- the generic mechanism
+    # for a source-faithful multi-panel layout (e.g. a two-column
+    # certificate) that pdf_layout.py's native extraction doesn't attempt
+    # (see the "Known limitations" section of the compare-fill skill): set
+    # by docgen/fill/pipeline.py from the extracted TemplateBlock.column,
+    # or directly by a hand-built ContentBlock list.
+    column: Optional[int] = None
+    # Which source page this block came from (docgen/extract/schema.py's
+    # TemplateBlock.page_index, carried through by docgen/fill/pipeline.py).
+    # Only consulted by the column-grouping check above -- two blocks with
+    # the same `column` but different `page_index` must never land in the
+    # same layout table (that would silently interleave two pages' panels
+    # into one). None for docgen.generate's from-scratch content, which has
+    # no page concept; two None values are treated as "same page" so
+    # unset-everywhere content keeps today's behavior.
+    page_index: Optional[int] = None
