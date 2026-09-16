@@ -246,6 +246,35 @@ def _detect_left_indent(x0: float, left_margin: float, alignment: Optional[str])
 # ~17-18pt between distinct fields (a full blank line at that font size).
 _TIGHT_LINE_GAP_PT = 4.0
 
+# docgen.builder always renders a block as a real paragraph line, at least
+# one full line tall once Word lays it out -- even a standalone blank bar
+# (docgen/extract/pdf_layout.py's own _collect_blank_bars/standalone_blanks
+# below), whose SOURCE bbox is just a ~0.5pt-thin drawn rule, not a real
+# text row. Word's own "single" line height for a serif body font like
+# Times New Roman comes out to roughly 1.2x the nominal font size (its
+# ascent+descent+internal leading, not just the glyph height pdfplumber's
+# bbox measures) -- close enough for this estimate's purpose, matching the
+# same font-size-driven approximation _BLANK_RUN_PT_PER_CHAR_AT_11PT
+# already makes in docgen/builder.py for the same run.
+_RENDERED_LINE_HEIGHT_FACTOR = 1.2
+_DEFAULT_LINE_FONT_SIZE_PT = 11.0
+
+
+def _effective_bottom_pt(block: TemplateBlock) -> float:
+    """This block's bbox bottom, or its top plus a full rendered line's
+    height, whichever is lower on the page -- never less than one line
+    tall. A thin standalone blank bar (bbox height ~0.5pt) still occupies
+    a full text line once rendered, and even a normal text line's bbox
+    (pdfplumber measures tight glyph extents, not Word's own line-box
+    height) comes out a couple points short of what Word will actually
+    advance by. Left uncorrected, _assign_space_before below measures a
+    gap-to-next that's too generous by exactly that shortfall on EVERY
+    line -- individually invisible, but enough accumulated over a real
+    multi-field form to spill a one-page source onto two pages (see
+    git history/PR discussion for the real form this was caught on)."""
+    size = block.font_size_pt or _DEFAULT_LINE_FONT_SIZE_PT
+    return max(block.bbox[3], block.bbox[1] + size * _RENDERED_LINE_HEIGHT_FACTOR)
+
 
 def _assign_space_before(blocks: List[TemplateBlock]) -> None:
     """Sets space_before_pt in place, in document order, from the real
@@ -266,7 +295,7 @@ def _assign_space_before(blocks: List[TemplateBlock]) -> None:
                 block.space_before_pt = round(gap - _TIGHT_LINE_GAP_PT, 1)
             else:
                 block.space_before_pt = 0.0
-        prev_bottom = block.bbox[3]
+        prev_bottom = _effective_bottom_pt(block)
 
 
 def _collect_blank_bars(page: Any) -> List[Dict[str, float]]:
@@ -529,6 +558,13 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
                 text="",
                 bbox=(bar["x0"], bar["top"], bar["x1"], bar["bottom"]),
                 trailing_blank_width_pt=round(bar["x1"] - bar["x0"], 1),
+                # A second blank row under an indented label (e.g. the
+                # continuation line under "от ______") starts at the same
+                # x as that label's own blank, not at the page margin --
+                # without this it renders flush left while the label above
+                # it sits indented, visibly splitting what should be one
+                # continuous field.
+                left_indent_pt=_detect_left_indent(bar["x0"], left_margin, None),
             )
         )
 

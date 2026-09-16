@@ -16,7 +16,7 @@ from docgen.extract.pdf_layout import _classify_table_border_style
 from docgen.extract.pipeline import extract_template, write_template
 from docgen.extract.schema import FieldSlot, TemplateBlock, TemplateDocument, TemplatePage, TemplateTableCell
 from docgen.fill.pipeline import _fill_value, _substitute_slots, fill_template, load_template
-from docgen.style import RandomStyleConfig, StyleSampler, TableStyleConfig
+from docgen.style import RandomStyleConfig, StyleSampler, TableStyleConfig, fill_style_config
 
 
 def _providers_and_kinds(seed: int = 1, locale: str = "en_US"):
@@ -244,6 +244,25 @@ def test_render_standalone_blank_line_with_no_text():
     runs = doc.paragraphs[0].runs
     assert len(runs) == 1
     assert set(runs[0].text) == {"_"}
+
+
+def test_render_trailing_blank_never_overshoots_the_indented_line_width():
+    # Regression: rounding the char count to the nearest integer (instead
+    # of down) could make the underscore run a fraction of a character
+    # wider than a tightly-indented block's real available line width --
+    # a standalone continuation blank's trailing_blank_width_pt is
+    # routinely sized to exactly what's left on the line after
+    # left_indent_pt (see pdf_layout.py), with zero slack. That overshoot
+    # was enough for the run to wrap, leaving one stray underscore on its
+    # own unindented line -- a real visible artifact in a rendered .docx.
+    block = ContentBlock(type="paragraph", text="", trailing_blank_width_pt=250.4, left_indent_pt=245.9)
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    run_text = doc.paragraphs[0].runs[0].text
+    body_width_pt = 496.5  # this fixture's page width minus its margins
+    estimated_run_width_pt = len(run_text) * 5.5  # _BLANK_RUN_PT_PER_CHAR_AT_11PT at the default 11pt size
+    available_width_pt = body_width_pt - 245.9
+    assert estimated_run_width_pt <= available_width_pt
 
 
 def test_fill_template_converts_table_block_preserving_shape():
@@ -581,6 +600,39 @@ def test_render_left_indent_override_applied():
     sampler = StyleSampler(RandomStyleConfig(), seed=1)
     doc = build_docx([block], sampler)
     assert doc.paragraphs[0].paragraph_format.left_indent == Pt(226.4)
+
+
+def test_render_space_before_override_also_forces_single_line_spacing():
+    # Regression: a block with a real extracted space_before_pt (its
+    # vertical position measured against the source PDF's own,
+    # necessarily single-spaced, lines -- pdfplumber has no concept of a
+    # Word "line spacing multiple") still got the sampler's line_spacing
+    # roll applied on top. fill_style_config fixes that at 1.15 for every
+    # block, so this line's own rendered height came out ~15% taller than
+    # the gap it was measured against -- individually invisible, but
+    # compounding across every extracted line in a real form was enough
+    # to spill a one-page source onto two pages.
+    block = ContentBlock(type="paragraph", text="a", space_before_pt=5.0)
+    sampler = StyleSampler(fill_style_config(), seed=1)
+    doc = build_docx([block], sampler)
+    assert doc.paragraphs[0].paragraph_format.line_spacing == 1.0
+
+
+def test_render_left_indent_without_alignment_forces_left_not_random():
+    # Regression: a block with a real extracted left_indent_pt but no
+    # detected alignment (the common indented-label case, e.g. "от") was
+    # falling through to StyleSampler's random alignment roll, which could
+    # land on center/right/justify and fight the indent -- producing a
+    # visibly broken position instead of the intended "left-aligned but
+    # indented" look. Try enough seeds that a right/center/justify roll
+    # would show up at least once if the bug were still present.
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    block = ContentBlock(type="paragraph", text="от", left_indent_pt=226.4)
+    for seed in range(20):
+        sampler = StyleSampler(RandomStyleConfig(), seed=seed)
+        doc = build_docx([block], sampler)
+        assert doc.paragraphs[0].paragraph_format.alignment == WD_ALIGN_PARAGRAPH.LEFT
 
 
 def test_render_space_before_override_forces_space_after_zero():

@@ -291,6 +291,35 @@ def test_extract_page_blocks_rejects_a_bar_that_starts_before_the_line_begins():
     assert any(b.text == "" and b.trailing_blank_width_pt is not None for b in blocks)
 
 
+def test_extract_page_blocks_indents_a_standalone_blank_under_an_indented_label():
+    # A second blank row under an indented label ("от ______" followed by
+    # a bare continuation underline on the next line) previously always
+    # rendered flush against the page's left margin, splitting what should
+    # look like one continuous indented field -- it should instead pick up
+    # the same left-indent its own x-position implies.
+    from types import SimpleNamespace
+
+    from docgen.extract.pdf_layout import extract_page_blocks
+
+    words = [
+        {"text": "Body", "x0": 56.6, "x1": 90.0, "top": 50.0, "bottom": 64.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+    ]
+    rects = [
+        # Far below the body line (no line close enough above to attach to),
+        # indented well past the 56.6pt left margin.
+        {"x0": 302.6, "x1": 552.9, "top": 664.8, "bottom": 665.3},
+    ]
+    page = SimpleNamespace(
+        find_tables=lambda: [],
+        extract_words=lambda extra_attrs=None: words,
+        images=[],
+        rects=rects,
+    )
+    blocks = extract_page_blocks(page, page_index=0)
+    standalone_blank = next(b for b in blocks if b.text == "")
+    assert standalone_blank.left_indent_pt == pytest.approx(246.0, abs=0.1)
+
+
 def test_group_words_into_lines_splits_unrelated_columns():
     from docgen.extract.pdf_layout import _group_words_into_lines
 

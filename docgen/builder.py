@@ -9,6 +9,7 @@ means rewriting this file, not the content sources or the style config.
 from __future__ import annotations
 
 import io
+import math
 from datetime import date
 from typing import Dict, List, Optional, Tuple
 
@@ -73,13 +74,17 @@ def _style_paragraph_format(
     space_before_pt: Optional[float] = None,
 ) -> None:
     pf = paragraph.paragraph_format
+    if alignment_override is None and left_indent_pt is not None:
+        # A real extracted left-indent (docgen/extract/pdf_layout.py::
+        # _detect_left_indent) means "left-aligned but indented", not "no
+        # alignment preference" -- letting the line below fall through to
+        # sampler.alignment()'s random roll would routinely pick
+        # center/right/justify, which fights the indent and produces a
+        # visibly broken position (e.g. a form's "от"/"адрес регистрации"
+        # field labels sliding off to one side instead of staying put).
+        alignment_override = "left"
     pf.alignment = getattr(WD_ALIGN_PARAGRAPH, alignment_override.upper() if alignment_override else sampler.alignment())
     if left_indent_pt is not None:
-        # A real extracted left-indent (docgen/extract/pdf_layout.py::
-        # _detect_left_indent) -- e.g. a form's field label starting well
-        # into the page without being right-aligned or centered. Only ever
-        # set alongside alignment_override=None (the extractor never sets
-        # both), so this never fights the alignment branch above.
         pf.left_indent = Pt(left_indent_pt)
     pf.first_line_indent = Cm(sampler.first_line_indent_cm())
     if space_before_pt is not None:
@@ -91,10 +96,20 @@ def _style_paragraph_format(
         # sampler's own fixed values would otherwise still apply on top).
         pf.space_before = Pt(space_before_pt)
         pf.space_after = Pt(0)
+        # Line spacing forced to single too, for the same reason: this gap
+        # was measured against the source PDF's own single-spaced lines
+        # (pdfplumber has no concept of a Word "line spacing multiple").
+        # Leaving the sampler's own multiple (docgen.fill always fixes it
+        # at 1.15, see fill_style_config) in place here would inflate
+        # every one of THIS line's own height by ~15% on top of an
+        # already-correct gap -- individually invisible, but compounding
+        # across every extracted line in a real multi-field form was
+        # enough extra height to spill a one-page source onto two pages.
+        pf.line_spacing = 1.0
     else:
         pf.space_before = Pt(sampler.space_before_pt())
         pf.space_after = Pt(sampler.space_after_pt())
-    pf.line_spacing = sampler.line_spacing()
+        pf.line_spacing = sampler.line_spacing()
 
 
 # PDF points per character of a fill-in-the-blank run, at a nominal
@@ -124,7 +139,15 @@ def _add_trailing_blank_run(paragraph, block: ContentBlock, sampler: StyleSample
     in here" is."""
     size = block.font_size_pt or _DEFAULT_BLANK_FONT_SIZE_PT
     pt_per_char = _BLANK_RUN_PT_PER_CHAR_AT_11PT * (size / _DEFAULT_BLANK_FONT_SIZE_PT)
-    chars = max(3, round(block.trailing_blank_width_pt / pt_per_char))
+    # floor, not round-to-nearest: a standalone continuation blank's
+    # trailing_blank_width_pt is routinely sized to exactly the space left
+    # on the line after block.left_indent_pt (see pdf_layout.py's
+    # standalone-blank handling), with zero slack for rounding up. Rounding
+    # to the nearest char could overshoot the real available width by a
+    # fraction of a character, which is enough for the run to wrap and
+    # leave a single stray underscore on its own unindented line -- a real,
+    # visible artifact, not just an approximation error to ignore.
+    chars = max(3, math.floor(block.trailing_blank_width_pt / pt_per_char))
     prefix = " " if block.text else ""
     run = paragraph.add_run(prefix + "_" * chars)
     _style_run(run, sampler, is_heading=False, style_override=block)
