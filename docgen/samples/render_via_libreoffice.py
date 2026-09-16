@@ -41,7 +41,11 @@ def _stack_pages_vertically(pages: List[Image.Image], gap: int = _PAGE_GAP_PX) -
     canvas = Image.new("RGB", (width, total_height), "white")
     y = 0
     for page in pages:
-        canvas.paste(page, (0, y))
+        # Center a narrower page instead of left-aligning it -- matters for
+        # a document that mixes portrait and landscape pages, where a
+        # narrower page shouldn't look shifted relative to the others.
+        x = (width - page.width) // 2
+        canvas.paste(page, (x, y))
         y += page.height + gap
     return canvas
 

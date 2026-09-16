@@ -82,6 +82,11 @@ def compare_fill_to_source(
     vision_backend: str = "none",
     renderer: str = "mammoth",
 ) -> Dict[str, Path]:
+    if renderer not in ("mammoth", "libreoffice"):
+        # Fail fast, before extract/fill/build do any real work, rather
+        # than only surfacing this once we reach the render step.
+        raise ValueError(f"unknown renderer: {renderer!r} (expected 'mammoth' or 'libreoffice')")
+
     out_dir.mkdir(parents=True, exist_ok=True)
 
     doc = extract_template(pdf_path, vision_backend_name=vision_backend)
@@ -106,10 +111,8 @@ def compare_fill_to_source(
     generated_png = out_dir / "generated.png"
     if renderer == "libreoffice":
         render_docx_png_via_libreoffice(docx_path, generated_png)
-    elif renderer == "mammoth":
-        render_preview_png(docx_path, generated_png)
     else:
-        raise ValueError(f"unknown renderer: {renderer!r} (expected 'mammoth' or 'libreoffice')")
+        render_preview_png(docx_path, generated_png)
 
     side_by_side_png = out_dir / "side_by_side.png"
     build_side_by_side_png(original_png, generated_png, side_by_side_png)

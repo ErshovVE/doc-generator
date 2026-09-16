@@ -9,7 +9,14 @@ support a second provider.
 Both underlying SDKs already read their own api-key/base-url env vars
 automatically (this is standard behavior in both `anthropic` and `openai`,
 not something reimplemented here) -- this module only adds the provider
-switch and, for `openai`, the request/response shape translation:
+switch and, for `openai`, the request/response shape translation.
+
+The `openai` adapter targets chat-completions-style vision + tool-calling
+models (gpt-4o and similar) -- it always sends `max_tokens`, which those
+models accept. A handful of newer reasoning-model endpoints (o1/o3,
+gpt-5-class) reject `max_tokens` in favor of `max_completion_tokens`
+instead; picking one of those as OPENAI_MODEL against a real OpenAI
+endpoint will fail at request time, not at client construction:
 
     LLM_PROVIDER=anthropic (default)
         ANTHROPIC_API_KEY   (required)

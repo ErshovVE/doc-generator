@@ -42,10 +42,15 @@ OPENAI_MODEL=gpt-4o
 falling back to the per-provider default) if you don't want to set
 `ANTHROPIC_MODEL`/`OPENAI_MODEL` separately.
 
+The `openai` adapter targets chat-completions-style vision + tool-calling
+models (gpt-4o and similar); a reasoning-model endpoint (o1/o3,
+gpt-5-class) that requires `max_completion_tokens` instead of `max_tokens`
+is not supported -- see `docgen/extract/llm_clients.py`'s docstring.
+
 ## Run compare-fill against a real PDF
 
-Put the source PDF under `./data/` (mounted read-only into the
-container), then:
+Create `./data/` next to `docker-compose.yml` and put the source PDF in
+it (the directory is mounted read-only into the container), then:
 
 ```bash
 docker compose run --rm sandbox run_compare_fill.sh /data/form.pdf
