@@ -300,16 +300,28 @@ def _assign_space_before(blocks: List[TemplateBlock]) -> None:
 
 def _collect_blank_bars(page: Any) -> List[Dict[str, float]]:
     """Fill-in-the-blank underlines in a real form are drawn as thin filled
-    vector rectangles (pdfplumber `page.rects`), not text -- pdfplumber's
-    word/line extraction never sees them at all. Filtered to "thin and wide
-    enough to plausibly be a blank line", not any of a page's other rects
-    (table cell borders, decorative boxes)."""
+    vector rectangles (pdfplumber `page.rects`) OR as true zero-height
+    vector line segments (`page.lines`) -- pdfplumber's word/line
+    extraction never sees either as text. Which one a given PDF uses is
+    just a rendering choice of whatever produced it (confirmed on two
+    different real forms, one all-rects, the other all-lines with not a
+    single matching rect) -- a form drawn entirely with `page.lines` had
+    EVERY one of its blanks silently dropped when only `page.rects` was
+    scanned, not merged/simplified like the deliberate compound-line
+    handling elsewhere in this file. Filtered to "thin/flat and wide
+    enough to plausibly be a blank line", not any of a page's other
+    rects/lines (table cell borders, decorative boxes, vertical rules)."""
     bars = []
     for r in page.rects:
         width = r["x1"] - r["x0"]
         height = r["bottom"] - r["top"]
         if height <= _BLANK_BAR_MAX_HEIGHT_PT and width >= _BLANK_BAR_MIN_WIDTH_PT:
             bars.append({"x0": r["x0"], "x1": r["x1"], "top": r["top"], "bottom": r["bottom"]})
+    for l in page.lines:
+        width = l["x1"] - l["x0"]
+        height = l["bottom"] - l["top"]
+        if height <= _BLANK_BAR_MAX_HEIGHT_PT and width >= _BLANK_BAR_MIN_WIDTH_PT:
+            bars.append({"x0": l["x0"], "x1": l["x1"], "top": l["top"], "bottom": l["bottom"]})
     return bars
 
 

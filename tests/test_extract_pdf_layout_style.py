@@ -106,10 +106,29 @@ def test_collect_blank_bars_filters_thin_wide_rects_only():
         {"x0": 10.0, "x1": 15.0, "top": 100.0, "bottom": 100.4},  # too narrow -- not a blank
         {"x0": 0.0, "x1": 600.0, "top": 50.0, "bottom": 70.0},  # too tall -- a filled box, not a rule
     ]
-    page = SimpleNamespace(rects=rects)
+    page = SimpleNamespace(rects=rects, lines=[])
     bars = _collect_blank_bars(page)
     assert len(bars) == 1
     assert bars[0]["x0"] == 302.6 and bars[0]["x1"] == 552.9
+
+
+def test_collect_blank_bars_also_reads_zero_height_lines():
+    # Regression: a real form (a Japan visa application, confirmed by
+    # opening its PDF directly) draws EVERY one of its fill-in blanks as
+    # a true zero-height `page.lines` segment, not a thin `page.rects`
+    # rectangle -- scanning only page.rects silently dropped every single
+    # blank on that form instead of merging/simplifying them like the
+    # deliberate compound-line handling elsewhere in this file.
+    from types import SimpleNamespace
+
+    lines = [
+        {"x0": 210.5, "x1": 550.1, "top": 221.6, "bottom": 221.6},  # a real zero-height blank
+        {"x0": 10.0, "x1": 15.0, "top": 100.0, "bottom": 100.0},  # too narrow -- not a blank
+    ]
+    page = SimpleNamespace(rects=[], lines=lines)
+    bars = _collect_blank_bars(page)
+    assert len(bars) == 1
+    assert bars[0]["x0"] == 210.5 and bars[0]["x1"] == 550.1
 
 
 def test_line_to_block_majority_vote_across_mixed_words():
@@ -250,6 +269,7 @@ def test_extract_page_blocks_merges_multiple_same_row_blanks_into_one():
         extract_words=lambda extra_attrs=None: words,
         images=[],
         rects=rects,
+        lines=[],
     )
     blocks = extract_page_blocks(page, page_index=0)
     date_block = next(b for b in blocks if b.text and "20" in b.text)
@@ -283,6 +303,7 @@ def test_extract_page_blocks_rejects_a_bar_that_starts_before_the_line_begins():
         extract_words=lambda extra_attrs=None: words,
         images=[],
         rects=rects,
+        lines=[],
     )
     blocks = extract_page_blocks(page, page_index=0)
     caption_block = next(b for b in blocks if b.text == "(caption)")
@@ -314,6 +335,7 @@ def test_extract_page_blocks_indents_a_standalone_blank_under_an_indented_label(
         extract_words=lambda extra_attrs=None: words,
         images=[],
         rects=rects,
+        lines=[],
     )
     blocks = extract_page_blocks(page, page_index=0)
     standalone_blank = next(b for b in blocks if b.text == "")
@@ -343,6 +365,7 @@ def test_extract_page_blocks_merges_a_same_row_right_aligned_label_pair():
         extract_words=lambda extra_attrs=None: words,
         images=[],
         rects=[],
+        lines=[],
     )
     blocks = extract_page_blocks(page, page_index=0)
 
@@ -378,6 +401,7 @@ def test_extract_page_blocks_does_not_merge_two_left_aligned_lines():
         extract_words=lambda extra_attrs=None: words,
         images=[],
         rects=[],
+        lines=[],
     )
     blocks = extract_page_blocks(page, page_index=0)
 
