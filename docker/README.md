@@ -31,21 +31,29 @@ ANTHROPIC_API_KEY=sk-ant-...
 ANTHROPIC_BASE_URL=https://api.anthropic.com   # optional: custom endpoint/proxy
 ANTHROPIC_MODEL=claude-sonnet-5                 # optional override
 
-# OR an OpenAI-compatible endpoint
+# OR an OpenAI-compatible endpoint, e.g. Groq
 LLM_PROVIDER=openai
-OPENAI_API_KEY=sk-...
-OPENAI_BASE_URL=https://your-gateway.example.com/v1
-OPENAI_MODEL=gpt-4o
+OPENAI_API_KEY=gsk_...
+OPENAI_BASE_URL=https://api.groq.com/openai/v1
+OPENAI_MODEL=qwen/qwen3.6-27b
+LLM_REASONING_EFFORT=none   # disable extended thinking on reasoning-capable models
 ```
 
 `LLM_MODEL` also works as a provider-agnostic override (checked before
 falling back to the per-provider default) if you don't want to set
 `ANTHROPIC_MODEL`/`OPENAI_MODEL` separately.
 
+`LLM_REASONING_EFFORT` is forwarded as-is to the request's
+`reasoning_effort` field for reasoning-capable models that support one
+(e.g. Groq's hosted qwen3/gpt-oss models) -- set it to `none` to turn
+thinking off and get a plain, non-reasoning response. It's ignored by the
+`anthropic` provider, which has no equivalent switch here.
+
 The `openai` adapter targets chat-completions-style vision + tool-calling
-models (gpt-4o and similar); a reasoning-model endpoint (o1/o3,
-gpt-5-class) that requires `max_completion_tokens` instead of `max_tokens`
-is not supported -- see `docgen/extract/llm_clients.py`'s docstring.
+models (gpt-4o, Groq-hosted qwen3/gpt-oss, and similar); a
+`max_completion_tokens`-only reasoning-model endpoint (OpenAI's own o1/o3,
+gpt-5-class) is not supported -- see `docgen/extract/llm_clients.py`'s
+docstring.
 
 ## Run compare-fill against a real PDF
 

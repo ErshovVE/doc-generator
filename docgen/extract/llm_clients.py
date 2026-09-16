@@ -25,8 +25,16 @@ endpoint will fail at request time, not at client construction:
 
     LLM_PROVIDER=openai
         OPENAI_API_KEY   (required)
-        OPENAI_BASE_URL  (optional -- custom endpoint/proxy)
+        OPENAI_BASE_URL  (optional -- custom endpoint/proxy, e.g. Groq's
+                          OpenAI-compatible https://api.groq.com/openai/v1)
         OPENAI_MODEL or LLM_MODEL (optional, default "gpt-4o")
+        LLM_REASONING_EFFORT (optional -- forwarded as-is to the request's
+                          `reasoning_effort` field for reasoning-capable
+                          models that support one, e.g. Groq's hosted
+                          qwen3/gpt-oss models. Set to "none" to disable
+                          extended thinking on those models; anthropic
+                          provider ignores this -- it has no equivalent
+                          switch here.)
 """
 from __future__ import annotations
 
@@ -98,8 +106,9 @@ class _OpenAICompatibleMessages:
     into the same tool_use/text `content` list shape
     `llm_vision_backend.py` already parses."""
 
-    def __init__(self, raw_client: Any):
+    def __init__(self, raw_client: Any, reasoning_effort: Optional[str] = None):
         self._raw_client = raw_client
+        self._reasoning_effort = reasoning_effort
 
     def create(
         self,
@@ -120,6 +129,8 @@ class _OpenAICompatibleMessages:
         ]
 
         kwargs: Dict[str, Any] = {"model": model, "max_tokens": max_tokens, "messages": openai_messages}
+        if self._reasoning_effort:
+            kwargs["reasoning_effort"] = self._reasoning_effort
         if tools:
             kwargs["tools"] = [_anthropic_tool_to_openai_function(tool) for tool in tools]
         if tool_choice and tool_choice.get("type") == "tool":
@@ -137,8 +148,8 @@ class _OpenAICompatibleMessages:
 
 
 class _OpenAICompatibleClient:
-    def __init__(self, raw_client: Any):
-        self.messages = _OpenAICompatibleMessages(raw_client)
+    def __init__(self, raw_client: Any, reasoning_effort: Optional[str] = None):
+        self.messages = _OpenAICompatibleMessages(raw_client, reasoning_effort=reasoning_effort)
 
 
 def _build_openai_client() -> Any:
@@ -155,7 +166,8 @@ def _build_openai_client() -> Any:
         )
     # No api_key/base_url kwargs: openai.OpenAI() reads OPENAI_API_KEY /
     # OPENAI_BASE_URL from the environment itself.
-    return _OpenAICompatibleClient(openai.OpenAI())
+    reasoning_effort = os.environ.get("LLM_REASONING_EFFORT")
+    return _OpenAICompatibleClient(openai.OpenAI(), reasoning_effort=reasoning_effort)
 
 
 def build_default_client_and_model() -> Tuple[Any, str]:

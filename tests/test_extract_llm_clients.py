@@ -72,6 +72,26 @@ def test_build_default_client_and_model_unknown_provider_raises(monkeypatch: pyt
         build_default_client_and_model()
 
 
+def test_build_default_client_and_model_openai_reads_reasoning_effort(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
+    monkeypatch.setenv("LLM_REASONING_EFFORT", "none")
+
+    client, _model = build_default_client_and_model()
+
+    assert client.messages._reasoning_effort == "none"
+
+
+def test_build_default_client_and_model_openai_reasoning_effort_unset_by_default(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
+    monkeypatch.delenv("LLM_REASONING_EFFORT", raising=False)
+
+    client, _model = build_default_client_and_model()
+
+    assert client.messages._reasoning_effort is None
+
+
 class _FakeToolCall:
     def __init__(self, name: str, arguments: str):
         self.function = SimpleNamespace(name=name, arguments=arguments)
@@ -134,6 +154,26 @@ def test_openai_adapter_translates_tool_call_response_into_anthropic_shape():
     image_block = sent["messages"][0]["content"][0]
     assert image_block["type"] == "image_url"
     assert image_block["image_url"]["url"] == "data:image/png;base64,abc123"
+
+
+def test_openai_adapter_forwards_reasoning_effort_when_set():
+    raw_response = _text_response("ok")
+    raw_client = _FakeOpenAIRawClient(raw_response)
+    client = _OpenAICompatibleClient(raw_client, reasoning_effort="none")
+
+    client.messages.create(model="qwen/qwen3.6-27b", max_tokens=1024, messages=[{"role": "user", "content": []}])
+
+    assert raw_client.chat.completions.calls[0]["reasoning_effort"] == "none"
+
+
+def test_openai_adapter_omits_reasoning_effort_when_unset():
+    raw_response = _text_response("ok")
+    raw_client = _FakeOpenAIRawClient(raw_response)
+    client = _OpenAICompatibleClient(raw_client)
+
+    client.messages.create(model="gpt-4o", max_tokens=1024, messages=[{"role": "user", "content": []}])
+
+    assert "reasoning_effort" not in raw_client.chat.completions.calls[0]
 
 
 def test_openai_adapter_translates_plain_text_response():

@@ -18,6 +18,11 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
+      # Forwarded as-is to the openai-compatible request's
+      # `reasoning_effort` field (e.g. "none" to disable extended
+      # thinking on Groq's hosted qwen3/gpt-oss models). Ignored by the
+      # anthropic provider.
+      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-}
     volumes:
       - ./data:/data:ro
       - ./out_sandbox:/out
