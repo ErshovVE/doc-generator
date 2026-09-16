@@ -26,6 +26,15 @@ def block_text(blocks: List[TemplateBlock]) -> str:
 
 
 def similarity(a: str, b: str) -> float:
+    if not a and not b:
+        # difflib.SequenceMatcher.ratio() returns 1.0 for two empty
+        # sequences (matches=0, length=0 is its own special case) -- which
+        # would make refine.py/llm_vision_backend.py treat "the model
+        # returned literally nothing on both the structured extraction
+        # AND the independent transcription" as a perfect match and
+        # accept it, instead of the total-failure signal it actually is.
+        # 0.0 correctly fails the >= threshold check either way.
+        return 0.0
     return difflib.SequenceMatcher(None, a, b).ratio()
 
 
