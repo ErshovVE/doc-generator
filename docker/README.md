@@ -5,7 +5,21 @@ Runs docgen's own python pipeline (`docgen.extract`, `docgen.fill`,
 `.claude/commands/compare-fill.md` walks through) inside a container that
 has nothing else in it: a real headless LibreOffice for docx -> PDF, and
 pdfplumber/pypdfium2 to rasterize PDF pages to PNG ("open the PDF with
-whatever and screenshot it"). No Claude Code, no other skills.
+whatever and screenshot it"). No Claude Code.
+
+It does include one headless coding-agent harness -- **Coddy Agent**
+(github.com/coddy-project/coddy-agent, a single static Go binary, no
+dashboard/gateway/supervision tree) -- with compare-fill ported as its
+own skill (`.coddy/skills/compare-fill/SKILL.md`, project-local in the
+repo root, discovered automatically), so the *actual agentic loop* the
+Claude Code skill describes (look at `side_by_side.png`/`diff.png`,
+diagnose, edit code, re-run) can run end-to-end against whatever model
+`OPENAI_MODEL` configures -- not just the underlying docgen pipeline
+command by itself. See "Run the compare-fill skill as an agent (Coddy)"
+below, and its reliability caveat before expecting a free-tier model to
+pull this off. (Hermes Agent was tried first and abandoned: its
+s6-overlay supervision tree plus a 58-skill-bundle rebuild on every cold
+start made a one-shot headless run impractical.)
 
 The vision-capable LLM used by the `llm_vision` extraction backend
 (`docgen/extract/llm_vision_backend.py`) is reached through
@@ -100,6 +114,40 @@ configured LLM:
 docker compose run --rm sandbox run_compare_fill.sh /app/data/scan.pdf /app/out/scan_compare 42 ru_RU llm_vision
 ```
 
+## Run the compare-fill skill as an agent (Coddy)
+
+This runs the actual iterating agent loop, not just the pipeline command:
+
+```bash
+docker compose run --rm sandbox run_compare_fill_coddy.sh /app/data/form.pdf
+```
+
+Extra positional args: `run_compare_fill_coddy.sh <pdf> [out-dir] [seed] [locale]`. Under the
+hood this is `coddy cli -cwd /app -permission-mode bypass -p "/compare-fill <pdf> --out ... --seed ... --locale ..."` --
+`-permission-mode bypass` skips the interactive tool-approval prompts (there's no terminal to
+answer them in a headless `docker run`), and `/compare-fill` is resolved from
+`.coddy/skills/compare-fill/SKILL.md` in the repo root (Coddy auto-discovers project-local
+skills at `${CWD}/.coddy/skills`; unlike Hermes, no baking into the image was needed).
+
+Coddy reads the same `OPENAI_API_KEY`/`OPENAI_BASE_URL`/`OPENAI_MODEL` env vars docgen's own
+`llm_vision` backend uses (`docker/coddy/config.yaml`'s `${VAR}` substitution, one `providers`
+entry named `custom` of `type: openai`) -- one set of credentials, no separate agent-vs-OCR
+config to keep in sync. Verified live against Groq end-to-end (config validated with `coddy cli
+--dry-run`, a real one-shot call reached Groq's real endpoint with correct auth) before this
+was wired in -- currently only tested against an `openai`-type endpoint; switching `docgen`'s
+own `LLM_PROVIDER` to `anthropic` does NOT currently retarget Coddy's config too (it would need
+its own `type: anthropic` provider entry, not done here since nothing in this session exercised
+it).
+
+**Reliability caveat, read before running this on a real document**: driving an actual coding
+agent (read code, judge a visual diff, edit Python, decide when to stop) is a much higher bar
+than the single OCR-style vision call `--vision-backend llm_vision` makes. Sandbox-testing free
+vision models against just that OCR call already turned up wildly inconsistent behavior between
+providers and even between repeated calls to the *same* free model (see the project's own
+findings) -- expect a free/cheap model to struggle with, or simply fail, the multi-step agentic
+version of this task. A capable coding model (Claude, GPT-4o-class, or a strong open model like
+`openai/gpt-oss-120b`) is far more likely to get anywhere.
+
 ## Run other docgen commands directly
 
 The image has no fixed entrypoint, so any module works, and every path
@@ -133,3 +181,9 @@ docker compose run --rm sandbox python -m pytest -q
   the host take effect on the next `docker compose run` without rebuilding
   the image -- only `docker compose build` is needed again when
   `requirements.txt` or the Dockerfile itself changes.
+- Coddy's own provider config lives at `/root/.coddy/config.yaml` inside
+  the image (baked in at build time from `docker/coddy/config.yaml`) --
+  editing it requires `docker compose build` to take effect. Its skills
+  live at `.coddy/skills/` in the repo root instead, which IS bind-mounted
+  -- editing `.coddy/skills/compare-fill/SKILL.md` takes effect on the
+  next `docker compose run`, same as `docgen` itself.

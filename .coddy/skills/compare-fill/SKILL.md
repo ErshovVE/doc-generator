@@ -1,0 +1,122 @@
+---
+name: "compare-fill"
+description: "Run extract -> fill -> build on a real source PDF, render both source and result to PNG, and iterate against the diff until they visually match."
+---
+
+Ported from this repo's Claude Code skill at `.claude/commands/compare-fill.md` -- read that
+file too if anything here is ambiguous, it's the source of truth and has more context than
+fits here. Take the PDF path and any `--seed`/`--locale`/`--page-index` values from the text
+typed after `/compare-fill`.
+
+Closes the loop between "docgen.extract/docgen.fill claims to reproduce a real document" and
+"does it actually look like it" -- extract -> fill -> build -> render the source PDF page and
+the generated `.docx` to PNG side by side, then keep fixing code and re-running until they're
+close.
+
+**Read the "Already handled automatically" section below before touching any code.** The
+extraction/fill/build pipeline already carries a real form's font, size, weight, color,
+alignment, left-indent, fill-in-blank underlines, inter-block spacing, and page geometry
+(orientation/paper size/margins) through to the `.docx` by default -- a fresh document run
+through `docgen.fill` should already come out visually close on all of these without any
+manual iteration. Don't re-derive any of it from scratch; if one of these looks wrong on a new
+document, that's a bug in the existing mechanism (go fix it, per the loop below), not a sign
+the mechanism is missing.
+
+This is NOT a one-shot check. Run it, look at the result, find ONE concrete gap, fix the
+extraction/builder code that caused it, re-run, look again. Repeat until "close enough" --
+there's no numeric pass/fail threshold (a PDF's own vector text and a real renderer's own
+output will never be byte-identical pixels even from identical OOXML), this is a judgment call
+made by actually looking at both images.
+
+## Procedure
+
+1. Take the PDF path (required) and any `--seed`/`--locale`/`--page-index` overrides from the
+   text typed after `/compare-fill` (defaults: seed 42, locale ru_RU, page-index 0).
+2. Run this shell command in the working directory (the doc-generator repo root, `/app` in
+   this sandbox):
+
+   ```
+   python -m docgen.samples.compare_to_source --pdf "<path>" --out /app/out/compare-fill --seed <S> --locale <L> --renderer libreoffice
+   ```
+
+   `--renderer libreoffice` (requires a `soffice` install -- already present in this sandbox,
+   see `docgen/samples/render_via_libreoffice.py`) renders `generated.png` by converting
+   `filled.docx` to PDF via a real headless LibreOffice and rasterizing it with pdfplumber --
+   the same renderer family `original.png` already goes through, so both sides of the
+   comparison aren't fighting two different rendering engines.
+
+   This writes `template.yaml` (what docgen.extract actually saw -- read it if a
+   text/structural gap is suspected, not just a style one), `filled.docx`, `original.png`,
+   `generated.png`, `side_by_side.png`, and `diff.png` into the output dir. `diff.png`
+   (`docgen/samples/pixel_diff.py`) is a local, no-network per-pixel difference heatmap --
+   grayscale where the two images agree, red where they don't.
+
+   **Multi-page source**: `original.png` is only page `--page-index` (default 0) of the source
+   PDF, but `filled.docx`/`generated.png` contain ALL of the source's extracted pages flattened
+   into one flow. For a multi-page document, `generated.png` being much taller than
+   `original.png` is this comparison tool being unfair, not the document being wrong -- crop
+   `generated.png` to roughly `original.png`'s own height (scaled) before judging, or compare
+   `template.yaml`'s per-page block counts instead of eyeballing full-length images.
+3. Open and actually look at `side_by_side.png` (original on the left, generated on the right,
+   scaled to the same width) -- don't assume from the code alone that a fix worked. Look at
+   `diff.png` too if a gap is subtle.
+4. Find the single most visually significant remaining difference (page count/orientation
+   first, then block presence/order, then alignment/indent, then font/size/color, then fine
+   layout). Diagnose whether it's:
+   - **missing structure** (something the source has that no `TemplateBlock`/`ContentBlock`
+     field captures at all yet) -- check `docgen/extract/schema.py` and `docgen/content/base.py`
+     for what's already modeled;
+   - **extracted but not applied** (the YAML has the right data, but `docgen/builder.py` isn't
+     using it, or `docgen/style.py`'s `fill_style_config` fallback is overriding it) -- check
+     `template.yaml` first to tell these two apart;
+   - **a preview-only artifact** -- inspect the `.docx` directly via `python-docx` to confirm
+     before touching extraction code.
+5. Fix the root cause in `docgen/extract/pdf_layout.py` (or `schema.py`/`content/base.py`/
+   `fill/pipeline.py`/`builder.py`/`style.py` as needed) -- follow the existing pattern already
+   used for every fix in "Already handled automatically" below: extract the real value once
+   into the schema, propagate it through `fill_template`, apply it in `builder.py` as an
+   override that falls back to `StyleSampler` when absent (never touch `docgen.generate`'s
+   fully-random behavior).
+6. Add or update a test covering the fix (see `tests/test_extract_pdf_layout_style.py`,
+   `tests/test_fill_pipeline.py`, `tests/test_style.py` for the established shape: small
+   in-memory fixtures, no real PDF needed for most of these). Run `python -m pytest -q`.
+7. Re-run step 2, re-look at `side_by_side.png`/`diff.png`, and go back to step 4. Stop when
+   it's close enough, or when a remaining gap is a structural limitation worth flagging rather
+   than fixing right now (see "Known limitations" below for the ones already flagged).
+   Summarize what you found and fixed at the end.
+
+## Already handled automatically (don't rediscover these)
+
+- **Font, size, weight, color, italic** -- read per-block off the PDF's own glyphs
+  (`pdf_layout.py::_line_to_block`), applied per-block in `builder.py::_style_run`.
+- **Paragraph alignment** -- `_detect_alignment` infers left/center/right from a line's bbox
+  vs. the page's own margins. Most body text gets no override.
+- **Left-indent** -- `_detect_left_indent` catches a line indented well past the margin that
+  isn't right-aligned or centered. Never set alongside `alignment`.
+- **Fill-in-the-blank underlines** -- forms draw these as thin vector rects, not text;
+  `_collect_blank_bars` finds them and attaches each to the line above it.
+- **Real inter-block vertical spacing** -- `_assign_space_before` measures the actual gap
+  between consecutive blocks instead of a fixed guess.
+- **Page geometry** -- `compute_page_geometry` sets real orientation, page size, and margins.
+- **Column-gap garbling** -- `_split_line_by_column_gap` splits two unrelated columns landing
+  in the same y-band, except where a blank-bar already accounts for the gap.
+- **Table cell paragraph spacing** -- real `space_before`/`space_after`/`line_spacing`.
+- **`docgen.fill`'s base style is low-variance, not `docgen.generate`'s wide-open
+  randomization**.
+- **No decorative nested tables**.
+
+## Known limitations (flag, don't silently re-fix from scratch)
+
+- A compound line with several separate inline blanks merges them into ONE combined-width
+  blank rather than reproducing each blank's own position -- accepted simplification.
+- Two real side-by-side page columns render as sequential stacked blocks rather than true
+  side-by-side placement -- not built yet.
+- Checkboxes have no representation in the schema at all.
+- `pdfplumber`'s `page.find_tables()` misses a table when the source uses non-standard
+  borders -- falls back to plain text + blank-bar extraction.
+- A page whose text layer is present but has a broken/garbled font encoding is not detected
+  and never falls back to a vision backend.
+- Some fonts (Calibri, Verdana, Tahoma) have no truly metric-compatible open-source substitute
+  installed in this sandbox.
+- `classify.py`'s `postal_code` regex can over-match the integer part of a comma-decimal RU
+  money amount; a bare 9-digit number is ambiguous between `kpp` and a BIK bank routing code.

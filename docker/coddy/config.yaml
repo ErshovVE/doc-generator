@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://coddy.dev/config.schema.json
+#
+# Coddy Agent config -- copied to ~/.coddy/config.yaml in the sandbox
+# image. Points Coddy at whatever OpenAI-compatible endpoint the
+# existing .env/docker-compose.yml environment already configures for
+# docgen's own llm_vision backend (docgen/extract/llm_clients.py) --
+# same OPENAI_API_KEY/OPENAI_BASE_URL/OPENAI_MODEL, one source of truth.
+#
+# ${VAR} is resolved from the container's real environment at runtime
+# (set via docker-compose.yml's `environment:` block, itself sourced
+# from the repo-root .env) -- not a literal value baked into the image.
+# Verified live against Groq (api_base) and a Groq model id containing
+# its own "/" (qwen/qwen3.8-27b) via `coddy cli --dry-run` and a real
+# one-shot call before this file was written.
+providers:
+  - name: custom
+    type: openai
+    api_base: "${OPENAI_BASE_URL}"
+    api_key: "${OPENAI_API_KEY}"
+
+models:
+  - model: "custom/${OPENAI_MODEL}"
+    max_tokens: 8192
+
+agent:
+  model: "custom/${OPENAI_MODEL}"

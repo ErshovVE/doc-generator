@@ -112,6 +112,11 @@ def test_analyze_skips_malformed_block_and_cell_shapes_instead_of_crashing():
 
 
 def test_init_without_api_key_raises_runtime_error(monkeypatch: pytest.MonkeyPatch):
+    # Force the anthropic branch and clear its key regardless of the
+    # ambient environment -- LLM_PROVIDER/OPENAI_API_KEY may be set
+    # (e.g. the sandbox's docker-compose env), which would otherwise
+    # take the openai branch instead and build a client successfully.
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
 
     with pytest.raises(RuntimeError):
