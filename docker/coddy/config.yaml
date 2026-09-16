@@ -22,5 +22,10 @@ models:
   - model: "custom/${OPENAI_MODEL}"
     max_tokens: 8192
 
+# Must repeat the exact same "custom/${OPENAI_MODEL}" string as
+# models[0].model above -- Coddy's schema requires the model to be
+# both registered in `models` and selected in `agent.model` by that
+# same string; there is no "just use the one model I configured"
+# shortcut (confirmed experimentally, not an oversight on our part).
 agent:
   model: "custom/${OPENAI_MODEL}"

@@ -2,10 +2,13 @@
 # build -> render, i.e. the .claude/commands/compare-fill.md workflow)
 # without touching the host machine: a real headless LibreOffice for
 # docx -> PDF conversion, pdfplumber/pypdfium2 for PDF page -> PNG
-# rasterization ("open the PDF with whatever and screenshot it"), and a
+# rasterization ("open the PDF with whatever and screenshot it"), a
 # vision-capable LLM reached through docgen/extract/llm_clients.py
 # (Anthropic or an OpenAI-compatible endpoint, chosen at `docker run`
-# time via env vars -- see docker/README.md).
+# time via env vars -- see docker/README.md), and Coddy Agent (a single
+# static binary, see the ARG CODDY_VERSION block below) to run the
+# compare-fill *skill* itself as a real agentic loop against that same
+# endpoint, not just the underlying docgen pipeline commands.
 FROM python:3.12-slim
 
 # libreoffice-writer: headless docx -> PDF (docgen/convert.py).

@@ -22,7 +22,11 @@ OUT_DIR="${2:-/app/out/compare-fill}"
 SEED="${3:-42}"
 LOCALE="${4:-ru_RU}"
 
+# The PDF path is quoted *inside* the prompt text (not a shell escaping
+# concern -- this whole -p value is one already-quoted bash argument) so
+# a path containing spaces reads as one token to the model, matching the
+# quoting convention the skill's own step 2 command uses for <path>.
 exec coddy cli \
     -cwd /app \
     -permission-mode bypass \
-    -p "/compare-fill $PDF_PATH --out $OUT_DIR --seed $SEED --locale $LOCALE"
+    -p "/compare-fill \"$PDF_PATH\" --out \"$OUT_DIR\" --seed $SEED --locale $LOCALE"
