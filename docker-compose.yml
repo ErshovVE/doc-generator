@@ -1,0 +1,25 @@
+services:
+  sandbox:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    environment:
+      # Which provider docgen/extract/llm_clients.py builds a client for.
+      # "anthropic" (default) or "openai" (any OpenAI-compatible endpoint).
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      # Model override for either provider; falls back to a per-provider
+      # default (claude-sonnet-5 / gpt-4o) when unset.
+      LLM_MODEL: ${LLM_MODEL:-}
+      # anthropic provider
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      # openai / openai-compatible provider
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+    volumes:
+      - ./data:/data:ro
+      - ./out_sandbox:/out
+    stdin_open: true
+    tty: true

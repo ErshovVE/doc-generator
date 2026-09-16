@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from typing import Any, Dict, List
+
+import pytest
+
+from docgen.extract import llm_clients
+from docgen.extract.llm_clients import (
+    VisionBackendConfigError,
+    _OpenAICompatibleClient,
+    build_default_client_and_model,
+)
+
+
+def test_build_default_client_and_model_defaults_to_anthropic(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+
+    client, model = build_default_client_and_model()
+
+    assert model == "claude-sonnet-5"
+    assert hasattr(client, "messages")
+
+
+def test_build_default_client_and_model_reads_llm_model_override(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.setenv("LLM_MODEL", "claude-opus-5")
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
+
+    _client, model = build_default_client_and_model()
+
+    assert model == "claude-opus-5"
+
+
+def test_build_default_client_and_model_anthropic_missing_key_raises(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+
+    with pytest.raises(VisionBackendConfigError):
+        build_default_client_and_model()
+
+
+def test_build_default_client_and_model_openai_provider(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+
+    client, model = build_default_client_and_model()
+
+    assert model == "gpt-4o"
+    assert isinstance(client, _OpenAICompatibleClient)
+
+
+def test_build_default_client_and_model_openai_missing_key_raises(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    with pytest.raises(VisionBackendConfigError):
+        build_default_client_and_model()
+
+
+def test_build_default_client_and_model_unknown_provider_raises(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LLM_PROVIDER", "not-a-real-provider")
+
+    with pytest.raises(VisionBackendConfigError):
+        build_default_client_and_model()
+
+
+class _FakeToolCall:
+    def __init__(self, name: str, arguments: str):
+        self.function = SimpleNamespace(name=name, arguments=arguments)
+
+
+class _FakeOpenAICompletions:
+    """Records the translated request and returns one canned response."""
+
+    def __init__(self, response: SimpleNamespace):
+        self._response = response
+        self.calls: List[Dict[str, Any]] = []
+
+    def create(self, **kwargs: Any) -> SimpleNamespace:
+        self.calls.append(kwargs)
+        return self._response
+
+
+class _FakeOpenAIRawClient:
+    def __init__(self, response: SimpleNamespace):
+        self.chat = SimpleNamespace(completions=_FakeOpenAICompletions(response))
+
+
+def _tool_call_response(name: str, arguments: Dict[str, Any]) -> SimpleNamespace:
+    message = SimpleNamespace(content=None, tool_calls=[_FakeToolCall(name, json.dumps(arguments))])
+    return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+
+def _text_response(text: str) -> SimpleNamespace:
+    message = SimpleNamespace(content=text, tool_calls=None)
+    return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+
+def test_openai_adapter_translates_tool_call_response_into_anthropic_shape():
+    raw_response = _tool_call_response("extract_blocks", {"blocks": [{"type": "paragraph", "text": "hi"}]})
+    raw_client = _FakeOpenAIRawClient(raw_response)
+    client = _OpenAICompatibleClient(raw_client)
+
+    result = client.messages.create(
+        model="gpt-4o",
+        max_tokens=1024,
+        tools=[{"name": "extract_blocks", "description": "d", "input_schema": {"type": "object"}}],
+        tool_choice={"type": "tool", "name": "extract_blocks"},
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "abc123"}},
+                    {"type": "text", "text": "prompt"},
+                ],
+            }
+        ],
+    )
+
+    assert result.content[0].type == "tool_use"
+    assert result.content[0].input == {"blocks": [{"type": "paragraph", "text": "hi"}]}
+
+    sent = raw_client.chat.completions.calls[0]
+    assert sent["tools"][0]["function"]["name"] == "extract_blocks"
+    assert sent["tool_choice"] == {"type": "function", "function": {"name": "extract_blocks"}}
+    image_block = sent["messages"][0]["content"][0]
+    assert image_block["type"] == "image_url"
+    assert image_block["image_url"]["url"] == "data:image/png;base64,abc123"
+
+
+def test_openai_adapter_translates_plain_text_response():
+    raw_response = _text_response("transcribed text")
+    client = _OpenAICompatibleClient(_FakeOpenAIRawClient(raw_response))
+
+    result = client.messages.create(
+        model="gpt-4o",
+        max_tokens=1024,
+        messages=[{"role": "user", "content": [{"type": "text", "text": "transcribe this"}]}],
+    )
+
+    assert result.content[0].type == "text"
+    assert result.content[0].text == "transcribed text"

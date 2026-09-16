@@ -1,23 +1,25 @@
 """
-The `llm_vision` VisionBackend: calls a real vision-capable Anthropic
-model to produce structured TemplateBlocks from a page image, cross-checks
-that structured extraction against an independent raw-OCR transcription of
-the same image, and hands both to refine.refine_blocks for the bounded
+The `llm_vision` VisionBackend: calls a real vision-capable model (via
+whichever provider LLM_PROVIDER selects -- see llm_clients.py) to produce
+structured TemplateBlocks from a page image, cross-checks that structured
+extraction against an independent raw-OCR transcription of the same
+image, and hands both to refine.refine_blocks for the bounded
 self-correction loop.
 
-Heavy import (`anthropic`) stays lazy -- only touched when this backend is
-actually selected, mirroring docgen/content/__init__.py::get_content_source
-and this package's own vision_backends.py docstring ("a 'none'-only run
-must never require torch/paddle to be installed").
+Heavy imports (`anthropic`/`openai`) stay lazy -- only touched when this
+backend is actually selected, mirroring
+docgen/content/__init__.py::get_content_source and this package's own
+vision_backends.py docstring ("a 'none'-only run must never require
+torch/paddle to be installed").
 """
 from __future__ import annotations
 
 import base64
 import io
-import os
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from . import compare, refine
+from .llm_clients import VisionBackendConfigError, build_default_client_and_model
 from .schema import TableBorderStyle, TemplateBlock, TemplateTableCell
 
 if TYPE_CHECKING:
@@ -83,35 +85,6 @@ _TRANSCRIPTION_PROMPT = (
     "bottom, left to right within each line. No commentary, no formatting "
     "markup, no summarization -- just the raw text as it appears."
 )
-
-
-class VisionBackendConfigError(RuntimeError):
-    """Raised only for a user-fixable llm_vision setup problem (missing
-    package/API key) -- deliberately its own type, not a bare RuntimeError,
-    so __main__.py's CLI-boundary catch can be narrow: an unrelated
-    RuntimeError from elsewhere in the pipeline (render_pages, pdfplumber,
-    PIL, ...) must surface with its real traceback, not get silently
-    downgraded to a clean one-line SystemExit as if it were this."""
-
-
-def _default_anthropic_client() -> Any:
-    try:
-        import anthropic
-    except ImportError as exc:  # pragma: no cover - exercised only when uninstalled
-        raise VisionBackendConfigError(
-            "the 'llm_vision' backend requires the 'anthropic' package; install it "
-            "with `pip install anthropic`"
-        ) from exc
-
-    try:
-        api_key = os.environ["ANTHROPIC_API_KEY"]
-    except KeyError as exc:
-        raise VisionBackendConfigError(
-            "the 'llm_vision' backend requires the ANTHROPIC_API_KEY environment "
-            "variable to be set"
-        ) from exc
-
-    return anthropic.Anthropic(api_key=api_key)
 
 
 def _image_to_base64_png(image: "Image") -> str:
@@ -189,9 +162,12 @@ def _parse_blocks(raw_blocks: Any) -> List[TemplateBlock]:
 
 
 class _LLMVisionBackend:
-    def __init__(self, client: Any = None, model: str = "claude-sonnet-5"):
-        self._client = client or _default_anthropic_client()
-        self._model = model
+    def __init__(self, client: Any = None, model: Optional[str] = None):
+        if client is None:
+            client, resolved_model = build_default_client_and_model()
+            model = model or resolved_model
+        self._client = client
+        self._model = model or "claude-sonnet-5"
         self._max_refine_iterations = 1
         self._refine_threshold = 0.90
         # Per-page similarity scores/diffs, for --refine-log; pipeline.py

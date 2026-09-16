@@ -10,3 +10,5 @@ templates/
 !.claude/commands/
 !.claude/agents/
 stats_report.yaml
+out_sandbox/
+.env

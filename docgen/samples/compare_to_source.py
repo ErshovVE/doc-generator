@@ -20,7 +20,12 @@ renderers (a PDF's own vector text vs. mammoth+Chromium's HTML/CSS) will
 never produce byte-identical pixels even from identical OOXML.
 
 Requires the same extras as docgen/samples/preview.py (mammoth, playwright)
-plus Pillow (already a docgen dependency via python-docx).
+plus Pillow (already a docgen dependency via python-docx) for the default
+`--renderer mammoth`, or a LibreOffice install for `--renderer
+libreoffice` (see render_via_libreoffice.py) -- the latter renders
+generated.png through the same PDF-rasterization path as original.png
+instead of mammoth's HTML/CSS approximation, at the cost of requiring
+`soffice` in the environment.
 """
 from __future__ import annotations
 
@@ -35,6 +40,7 @@ from ..extract.pipeline import extract_template, write_template
 from ..fill.pipeline import dominant_font, fill_template, is_landscape_page, page_margins_cm, page_size_name
 from ..style import StyleSampler, fill_style_config
 from .preview import render_preview_png
+from .render_via_libreoffice import render_docx_png_via_libreoffice
 
 _SOURCE_RENDER_RESOLUTION_DPI = 150
 
@@ -74,6 +80,7 @@ def compare_fill_to_source(
     locale: str = "ru_RU",
     page_index: int = 0,
     vision_backend: str = "none",
+    renderer: str = "mammoth",
 ) -> Dict[str, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -97,7 +104,12 @@ def compare_fill_to_source(
     render_source_page_png(pdf_path, page_index, original_png)
 
     generated_png = out_dir / "generated.png"
-    render_preview_png(docx_path, generated_png)
+    if renderer == "libreoffice":
+        render_docx_png_via_libreoffice(docx_path, generated_png)
+    elif renderer == "mammoth":
+        render_preview_png(docx_path, generated_png)
+    else:
+        raise ValueError(f"unknown renderer: {renderer!r} (expected 'mammoth' or 'libreoffice')")
 
     side_by_side_png = out_dir / "side_by_side.png"
     build_side_by_side_png(original_png, generated_png, side_by_side_png)
@@ -119,10 +131,17 @@ def main() -> None:
     parser.add_argument("--locale", type=str, default="ru_RU")
     parser.add_argument("--page-index", type=int, default=0)
     parser.add_argument("--vision-backend", type=str, default="none", choices=["none", "dots_ocr", "paddleocr_vl"])
+    parser.add_argument("--renderer", type=str, default="mammoth", choices=["mammoth", "libreoffice"])
     args = parser.parse_args()
 
     paths = compare_fill_to_source(
-        args.pdf, args.out, seed=args.seed, locale=args.locale, page_index=args.page_index, vision_backend=args.vision_backend
+        args.pdf,
+        args.out,
+        seed=args.seed,
+        locale=args.locale,
+        page_index=args.page_index,
+        vision_backend=args.vision_backend,
+        renderer=args.renderer,
     )
     for name, path in paths.items():
         print(f"{name}: {path}")
