@@ -212,20 +212,25 @@ def test_render_alignment_override_wins_over_sampler():
     assert doc.paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.CENTER
 
 
-def test_render_trailing_blank_adds_an_underlined_run():
+def test_render_trailing_blank_adds_an_underscore_run():
     # docgen/extract/pdf_layout.py recovers a form's fill-in-the-blank
     # underline as trailing_blank_width_pt (a vector rule, not text) --
-    # confirm the builder actually renders it as an underlined run, not
-    # silently dropping it.
+    # confirm the builder actually renders it as a run of literal
+    # underscore characters, not silently dropping it. NOT an underlined
+    # run of spaces: real MS Word does not print underline decoration on
+    # trailing whitespace-only runs (confirmed by opening a generated
+    # .docx in actual Word, not just the mammoth-based preview, which
+    # renders trailing-space underline fine and so never caught this).
     block = ContentBlock(type="paragraph", text="от", trailing_blank_width_pt=120.0, font_size_pt=14.0)
     sampler = StyleSampler(RandomStyleConfig(), seed=1)
     doc = build_docx([block], sampler)
     runs = doc.paragraphs[0].runs
     assert len(runs) == 2
     assert runs[0].text == "от"
-    assert runs[1].font.underline is True
-    assert set(runs[1].text) == {" "}  # pure blank-space run
-    assert len(runs[1].text) >= 3
+    assert runs[1].font.underline is False  # the underscores are the blank; no decoration needed
+    assert runs[1].text.startswith(" _")  # a separating space before the label, then underscores
+    assert set(runs[1].text[1:]) == {"_"}
+    assert len(runs[1].text) >= 4
 
 
 def test_render_standalone_blank_line_with_no_text():
@@ -238,7 +243,7 @@ def test_render_standalone_blank_line_with_no_text():
     assert len(doc.paragraphs) == 1
     runs = doc.paragraphs[0].runs
     assert len(runs) == 1
-    assert runs[0].font.underline is True
+    assert set(runs[0].text) == {"_"}
 
 
 def test_fill_template_converts_table_block_preserving_shape():
