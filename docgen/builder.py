@@ -33,6 +33,7 @@ from .oxml_extras import (
     set_page_border,
     set_paragraph_border,
     set_table_borders,
+    set_table_width_fixed_dxa,
     set_table_width_full,
 )
 from .style import StyleSampler
@@ -72,8 +73,18 @@ def _style_paragraph_format(
     alignment_override: Optional[str] = None,
     left_indent_pt: Optional[float] = None,
     space_before_pt: Optional[float] = None,
+    right_tab_stop_pt: Optional[float] = None,
 ) -> None:
     pf = paragraph.paragraph_format
+    if right_tab_stop_pt is not None:
+        # Pairs with the literal "\t" docgen/extract/pdf_layout.py's
+        # _merge_same_row_right_aligned_pairs already put in this block's
+        # text -- without an actual w:tabStop at this position, python-docx
+        # still emits a real <w:tab/> for that character (confirmed by
+        # inspecting the run XML directly), but Word/LibreOffice then jump
+        # to their own DEFAULT tab stop (a fixed, evenly-spaced grid),
+        # landing nowhere near the source's real right-aligned position.
+        pf.tab_stops.add_tab_stop(Pt(right_tab_stop_pt), alignment=WD_TAB_ALIGNMENT.RIGHT)
     if alignment_override is None and left_indent_pt is not None:
         # A real extracted left-indent (docgen/extract/pdf_layout.py::
         # _detect_left_indent) means "left-aligned but indented", not "no
@@ -189,7 +200,7 @@ def _add_text_block(
         _add_trailing_blank_run(paragraph, block, sampler)
     _style_paragraph_format(
         paragraph, sampler, alignment_override=block.alignment, left_indent_pt=block.left_indent_pt,
-        space_before_pt=block.space_before_pt,
+        space_before_pt=block.space_before_pt, right_tab_stop_pt=block.right_tab_stop_pt,
     )
     _maybe_add_paragraph_border(paragraph, sampler)
 
@@ -252,7 +263,29 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler)
         return None
 
     docx_table = container.add_table(rows=n_rows, cols=n_cols)
-    set_table_width_full(docx_table)
+    column_widths_pt = table_content.column_widths_pt
+    has_real_column_widths = column_widths_pt is not None and len(column_widths_pt) == n_cols
+    if has_real_column_widths:
+        # docx_table.add_table() always splits w:tblGrid evenly across
+        # n_cols, then leaves auto-fit on -- Word/LibreOffice re-derive
+        # each column's actual width from cell CONTENT at that point,
+        # ignoring the real extracted proportions entirely. A narrow
+        # source column (e.g. a receipt table's "Код" column) came out the
+        # same width as every other column, wrapping its real text across
+        # many lines and inflating the whole table's height. autofit=False
+        # (w:tblLayout type="fixed") makes both gridCol and each cell's own
+        # width below actually stick -- but only paired with an ABSOLUTE
+        # table width (set_table_width_fixed_dxa), never
+        # set_table_width_full's percent-of-container width: that
+        # combination is exactly the case Word and LibreOffice don't agree
+        # on, and LibreOffice was confirmed to silently fall back to an
+        # even split despite the real widths being correctly written.
+        docx_table.autofit = False
+        for i, width_pt in enumerate(column_widths_pt):
+            docx_table.columns[i].width = Pt(width_pt)
+        set_table_width_fixed_dxa(docx_table, sum(column_widths_pt))
+    else:
+        set_table_width_full(docx_table)
     padding_cm = sampler.cell_padding_cm()
 
     for r, c, row_span, col_span, cell_content in placements:
@@ -260,6 +293,14 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler)
         target = start if (row_span == 1 and col_span == 1) else start.merge(
             docx_table.cell(r + row_span - 1, c + col_span - 1)
         )
+        if has_real_column_widths and row_span == 1 and col_span == 1:
+            # table.columns[i].width only ever touches w:tblGrid -- each
+            # cell's own w:tcW (what a merged/unmerged cell actually
+            # renders at) still defaults to add_table()'s original even
+            # split unless set here too. Skipped for a merged cell: its
+            # real width is the sum of the grid columns it spans, which
+            # gridCol already expresses on its own.
+            target.width = Pt(column_widths_pt[c])
         set_cell_margins(target, padding_cm, padding_cm, padding_cm, padding_cm)
 
         if cell_content.nested_table is not None:
@@ -281,10 +322,34 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler)
                 cell_pf = cell_paragraph.paragraph_format
                 cell_pf.space_before = Pt(0)
                 cell_pf.space_after = Pt(0)
-                cell_pf.line_spacing = sampler.line_spacing()
+                # Forced to single for an extracted table (has_real_column_widths)
+                # for the same reason docgen/builder.py's own
+                # _style_paragraph_format forces it for a paragraph with a
+                # real extracted space_before_pt: this table's real
+                # column widths (pdfplumber's own measurement) routinely
+                # force a header cell to wrap across several lines, and
+                # each of those lines picking up the sampler's own 1.15x
+                # multiple (fill_style_config's fixed value) on top of an
+                # already-tight source column compounds across every
+                # wrapped line in every cell -- confirmed on a real
+                # receipt table where this alone was enough extra height
+                # to push a table that fit on one page onto two.
+                cell_pf.line_spacing = 1.0 if has_real_column_widths else sampler.line_spacing()
             if target.paragraphs and target.paragraphs[0].runs:
                 run = target.paragraphs[0].runs[0]
-                _style_run(run, sampler, is_heading=False)
+                # This table's own real, extracted font size (routinely
+                # smaller than the surrounding body text -- see
+                # ContentBlock.TableContent.font_size_pt's docstring)
+                # overrides the sampler's normal body size the same way
+                # _style_run already prefers any other extracted style
+                # axis; every other field is left for the sampler to
+                # roll, same as before.
+                style_override = (
+                    ContentBlock(type="paragraph", font_size_pt=table_content.font_size_pt)
+                    if table_content.font_size_pt is not None
+                    else None
+                )
+                _style_run(run, sampler, is_heading=False, style_override=style_override)
                 if cell_content.is_header and sampler.config.table.header_row_bold:
                     run.font.bold = True
 

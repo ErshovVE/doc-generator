@@ -458,6 +458,67 @@ def _line_to_block(
     )
 
 
+def _merge_same_row_right_aligned_pairs(blocks: List[TemplateBlock]) -> List[TemplateBlock]:
+    """A label-left/date-or-location-right line (a resume's "JSC GREENATOM
+    ... Moscow, Russia", or "Senior MLE ... July 2024 - August 2026")
+    lands in pdfplumber's word extraction as two unrelated same-y-band
+    fragments (_split_line_by_column_gap splits any wide same-row gap, to
+    correctly keep two real page columns apart) -- `_line_to_block`
+    already flags the right one alone as alignment="right" via
+    `_detect_alignment`. Left unmerged, each fragment becomes its own
+    paragraph, so the pair renders as two STACKED lines instead of one --
+    wrong position, and (repeated across a whole resume/CV) enough extra
+    paragraph lines to spill a one-page source onto two.
+
+    `blocks` is `line_blocks` in its natural extraction order: consecutive
+    fragments of the same y-band land adjacent in the list already (see
+    `_group_words_into_lines`), so this only needs to look at neighbors,
+    not re-sort or re-bucket by row.
+
+    Merged into one block, joined by a literal tab, with the RIGHT
+    fragment's own edge as a right tab stop (docgen/builder.py adds the
+    matching w:tabStop) -- not attempted for a genuine two-real-column
+    page (see the compare-fill skill's "Known limitations"): that pattern
+    repeats over many rows, and none of THOSE rows' right fragments are
+    individually flagged right-aligned to begin with, so this narrow
+    trigger doesn't fire on it."""
+    merged: List[TemplateBlock] = []
+    skip_next = False
+    for i, block in enumerate(blocks):
+        if skip_next:
+            skip_next = False
+            continue
+        next_block = blocks[i + 1] if i + 1 < len(blocks) else None
+        same_row = next_block is not None and abs(next_block.bbox[1] - block.bbox[1]) <= _Y_TOLERANCE_PT
+        if (
+            same_row
+            and next_block.alignment == "right"
+            and block.alignment is None
+            and block.text
+            and next_block.text
+        ):
+            merged.append(
+                TemplateBlock(
+                    type=block.type,
+                    page_index=block.page_index,
+                    text=f"{block.text}\t{next_block.text}",
+                    level=block.level,
+                    bbox=(block.bbox[0], min(block.bbox[1], next_block.bbox[1]), next_block.bbox[2], max(block.bbox[3], next_block.bbox[3])),
+                    font_name=block.font_name,
+                    font_size_pt=block.font_size_pt,
+                    bold=block.bold,
+                    italic=block.italic,
+                    color_rgb=block.color_rgb,
+                    left_indent_pt=block.left_indent_pt,
+                    right_tab_stop_pt=next_block.bbox[2],
+                )
+            )
+            skip_next = True
+        else:
+            merged.append(block)
+    return merged
+
+
 def _classify_table_border_style(page: Any, table: Any) -> TableBorderStyle:
     """Classify a found table's border presence from the page's actual
     vector geometry within the table's bbox, into one of three buckets
@@ -481,6 +542,41 @@ def _classify_table_border_style(page: Any, table: Any) -> TableBorderStyle:
     return "full"  # both present, or vertical-only (degenerate, see docstring)
 
 
+def _table_column_widths_pt(table: Any) -> Optional[List[float]]:
+    """Each column's real width in the source PDF, from pdfplumber's own
+    detected column boundaries (table.columns, each a CellGroup whose bbox
+    spans every cell actually placed in that column) -- without this,
+    docgen/builder.py had no per-column width to work with and split the
+    table evenly across all columns regardless of their real content,
+    which could wrap a narrow column's real text (e.g. a receipt table's
+    "Код" column) across many lines and inflate the whole table's
+    rendered height enough to spill onto another page."""
+    columns = table.columns
+    if not columns:
+        return None
+    try:
+        return [round(col.bbox[2] - col.bbox[0], 1) for col in columns]
+    except ValueError:
+        # A column with every cell None (a fully blank column in this
+        # table) has no bbox to compute at all -- fall back to no widths
+        # rather than a half-populated list docgen/builder.py can't use.
+        return None
+
+
+def _table_font_size_pt(page: Any, table: Any) -> Optional[float]:
+    """This table's own modal font size, from the real words inside its
+    bbox -- a real form/receipt routinely sets a table's text noticeably
+    smaller than the surrounding body text (e.g. 6-8pt vs 11-12pt) to
+    cram many narrow columns onto one row. Left unset, docgen/builder.py
+    falls back to the sampler's normal body font size, which (combined
+    with the table's real, narrow extracted column widths) wraps a
+    header cell across roughly twice as many lines as the source needed."""
+    words = page.crop(table.bbox).extract_words(extra_attrs=["size"])
+    if not words:
+        return None
+    return _modal([round(w["size"], 1) for w in words])
+
+
 def _table_to_block(table: Any, page_index: int, page: Any) -> TemplateBlock:
     extracted = table.extract() or []
     rows: List[List[TemplateTableCell]] = []
@@ -493,6 +589,8 @@ def _table_to_block(table: Any, page_index: int, page: Any) -> TemplateBlock:
         bbox=tuple(table.bbox),
         table_rows=rows,
         table_border_style=_classify_table_border_style(page, table),
+        table_column_widths_pt=_table_column_widths_pt(table),
+        table_font_size_pt=_table_font_size_pt(page, table),
     )
 
 
@@ -521,6 +619,7 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
     left_margin, right_edge = _text_margins(lines)
 
     line_blocks = [_line_to_block(line, page_index, modal_size, left_margin, right_edge) for line in lines]
+    line_blocks = _merge_same_row_right_aligned_pairs(line_blocks)
 
     # Fill-in-the-blank underlines each attach to whichever line block sits
     # directly above it on the same visual row ("Label: ______"); a bar

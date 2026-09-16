@@ -98,7 +98,10 @@ def _fill_block(
         rows = [[_fill_table_cell(cell, providers, kinds) for cell in row] for row in (block.table_rows or [])]
         return ContentBlock(
             type="table",
-            table=TableContent(rows=rows, border_style=block.table_border_style),
+            table=TableContent(
+                rows=rows, border_style=block.table_border_style, column_widths_pt=block.table_column_widths_pt,
+                font_size_pt=block.table_font_size_pt,
+            ),
             level=block.level,
             column=block.column,
             page_index=block.page_index,
@@ -138,7 +141,7 @@ def _fill_block(
         bold=block.bold, italic=block.italic, color_rgb=block.color_rgb,
         alignment=block.alignment, trailing_blank_width_pt=block.trailing_blank_width_pt,
         left_indent_pt=block.left_indent_pt, space_before_pt=block.space_before_pt,
-        column=block.column, page_index=block.page_index,
+        column=block.column, page_index=block.page_index, right_tab_stop_pt=block.right_tab_stop_pt,
     )
 
 
@@ -250,6 +253,8 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
         ),
         image_alt=raw.get("image_alt"),
         table_border_style=raw.get("table_border_style"),
+        table_column_widths_pt=raw.get("table_column_widths_pt"),
+        table_font_size_pt=raw.get("table_font_size_pt"),
         font_name=raw.get("font_name"),
         font_size_pt=raw.get("font_size_pt"),
         bold=raw.get("bold"),
@@ -260,6 +265,7 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
         left_indent_pt=raw.get("left_indent_pt"),
         space_before_pt=raw.get("space_before_pt"),
         column=raw.get("column"),
+        right_tab_stop_pt=raw.get("right_tab_stop_pt"),
     )
 
 

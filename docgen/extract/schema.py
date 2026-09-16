@@ -75,6 +75,25 @@ class TemplateBlock:
     table_rows: Optional[List[List[TemplateTableCell]]] = None  # for table
     image_alt: Optional[str] = None  # for image (no bytes stored)
     table_border_style: Optional[TableBorderStyle] = None  # for table
+    # Each column's real width (PDF points), from pdfplumber's own detected
+    # column boundaries (see docgen/extract/pdf_layout.py::_table_to_block)
+    # -- for table blocks only. Without this, docgen/builder.py had no way
+    # to size columns at all and left every table an even n-way split of
+    # the page width, which wrapped a narrow column's real content (e.g. a
+    # receipt table's "Код" column) across many lines and could inflate
+    # the whole table's height enough to spill onto another page.
+    table_column_widths_pt: Optional[List[float]] = None  # for table
+    # This table's own modal font size (PDF points), separate from the
+    # page's general body font_size_pt above -- a real form/receipt
+    # routinely sets a table's text noticeably smaller than the
+    # surrounding body text (e.g. 6-8pt vs 11-12pt) to cram many narrow
+    # columns onto one row. Left unset, docgen/builder.py fell back to
+    # the sampler's normal body font size for every table cell, which
+    # (combined with the table's real, narrow extracted column widths)
+    # wrapped a header cell across roughly twice as many lines as the
+    # source needed -- enough extra height, on a real receipt, to spill
+    # a table that fit on one page onto two.
+    table_font_size_pt: Optional[float] = None  # for table
     # Real text styling read off the PDF's own glyphs (see
     # docgen/extract/pdf_layout.py::_line_to_block) -- for heading/paragraph/
     # list blocks only, None for table/image. font_name is already normalized
@@ -133,6 +152,17 @@ class TemplateBlock:
     # columns currently extract as sequential stacked blocks); this field
     # exists for a vision backend or a hand-built template to set instead.
     column: Optional[int] = None
+    # PDF points from the page's left edge where a right-flush tab stop
+    # should sit, when this block's `text` already contains a literal
+    # "\t" -- set only by docgen/extract/pdf_layout.py's same-row merge
+    # (see _merge_same_row_right_aligned_pairs) for a label-left/
+    # date-or-location-right line (e.g. a resume's "JSC GREENATOM ...
+    # Moscow, Russia"), which pdfplumber's own word/line extraction always
+    # sees as two unrelated same-y-band fragments -- left stacked as two
+    # separate blocks/paragraphs, each rendered on its own line, breaks
+    # both the visual position and (repeated across a whole resume) adds
+    # enough extra paragraph lines to spill a one-page source onto two.
+    right_tab_stop_pt: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -149,6 +179,8 @@ class TemplateBlock:
             ),
             "image_alt": self.image_alt,
             "table_border_style": self.table_border_style,
+            "table_column_widths_pt": self.table_column_widths_pt,
+            "table_font_size_pt": self.table_font_size_pt,
             "font_name": self.font_name,
             "font_size_pt": self.font_size_pt,
             "bold": self.bold,
@@ -159,6 +191,7 @@ class TemplateBlock:
             "left_indent_pt": self.left_indent_pt,
             "space_before_pt": self.space_before_pt,
             "column": self.column,
+            "right_tab_stop_pt": self.right_tab_stop_pt,
         }
 
 

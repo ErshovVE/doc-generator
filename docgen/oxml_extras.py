@@ -116,6 +116,29 @@ def set_cell_shading(cell, rgb: RGB) -> None:
     shd.set(qn("w:fill"), rgb_to_hex(rgb))
 
 
+def set_table_width_fixed_dxa(table, total_width_pt: float) -> None:
+    """Like set_table_width_full, but for a table whose real per-column
+    widths are already known (docgen/builder.py sets those, plus
+    autofit=False/w:tblLayout type="fixed", right before calling this) --
+    `w:tblW w:type="dxa"` with the exact absolute width instead of
+    `type="pct" w:w="5000"` (100% of the container).
+
+    Mixing a percentage-of-container tblW with a fixed w:tblLayout and
+    absolute per-column widths is exactly the kind of ambiguous case Word
+    and LibreOffice don't agree on: confirmed by opening a real generated
+    .docx in LibreOffice with that combination, which silently fell back
+    to evenly splitting the columns again -- the real per-column widths
+    were correctly written (verified straight from the XML) but never
+    rendered. An absolute `dxa` width matching the sum of the real
+    columns removes the ambiguity: nothing here is relative to the page
+    anymore, so there is nothing left for the two renderers to disagree
+    about."""
+    tbl_pr = table._tbl.tblPr
+    tbl_w = _get_or_add(tbl_pr, "w:tblW", _TBLPR_ORDER)
+    tbl_w.set(qn("w:type"), "dxa")
+    tbl_w.set(qn("w:w"), str(round(total_width_pt * 20)))  # dxa = twentieths of a point
+
+
 def set_table_width_full(table) -> None:
     """python-docx's Document.add_table()/_Cell.add_table() always write
     `w:tblW w:type="auto" w:w="0"` (see docx.oxml.table.CT_Tbl._tbl_xml) --

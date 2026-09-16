@@ -12,11 +12,11 @@ from docgen.builder import build_docx
 from docgen.content.base import ContentBlock, TableCellContent, TableContent
 from docgen.content.kinds import Providers, column_kinds
 from docgen.convert import convert_docx_to_pdf
-from docgen.extract.pdf_layout import _classify_table_border_style
+from docgen.extract.pdf_layout import _classify_table_border_style, _table_column_widths_pt, _table_font_size_pt
 from docgen.extract.pipeline import extract_template, write_template
 from docgen.extract.schema import FieldSlot, TemplateBlock, TemplateDocument, TemplatePage, TemplateTableCell
 from docgen.fill.pipeline import _fill_value, _substitute_slots, fill_template, load_template
-from docgen.style import RandomStyleConfig, StyleSampler, TableStyleConfig, fill_style_config
+from docgen.style import ParagraphStyleConfig, RandomStyleConfig, StyleSampler, TableStyleConfig, fill_style_config
 
 
 def _providers_and_kinds(seed: int = 1, locale: str = "en_US"):
@@ -416,6 +416,34 @@ def test_classify_table_border_style_vertical_only_falls_back_to_full():
     assert _classify_table_border_style(page, _FAKE_TABLE) == "full"
 
 
+def test_table_column_widths_pt_reads_pdfplumber_column_bboxes():
+    # pdfplumber's table.columns is a list of CellGroup, each with a bbox
+    # spanning every cell actually placed in that column -- the source of
+    # a real column's width, which docgen/builder.py needs to stop
+    # splitting every table evenly regardless of its real content.
+    narrow_col = SimpleNamespace(bbox=(0.0, 0.0, 30.0, 100.0))
+    wide_col = SimpleNamespace(bbox=(30.0, 0.0, 230.0, 100.0))
+    table = SimpleNamespace(columns=[narrow_col, wide_col])
+    assert _table_column_widths_pt(table) == [30.0, 200.0]
+
+
+def test_table_column_widths_pt_none_when_table_has_no_columns():
+    table = SimpleNamespace(columns=[])
+    assert _table_column_widths_pt(table) is None
+
+
+def test_table_font_size_pt_reads_the_modal_word_size_inside_the_table_bbox():
+    # A real form/receipt routinely sets a table's text noticeably
+    # smaller than the surrounding body text (e.g. 6-8pt vs 11-12pt) to
+    # cram many narrow columns onto one row -- this is what lets
+    # docgen/builder.py reproduce that instead of falling back to the
+    # sampler's normal (much larger) body font size.
+    words = [{"size": 8.0}, {"size": 8.0}, {"size": 6.0}]
+    table = SimpleNamespace(bbox=(0.0, 0.0, 100.0, 50.0))
+    page = SimpleNamespace(crop=lambda bbox: SimpleNamespace(extract_words=lambda extra_attrs=None: words))
+    assert _table_font_size_pt(page, table) == 8.0
+
+
 def test_fill_template_table_block_propagates_border_style():
     doc = TemplateDocument(
         source_pdf="fixture.pdf",
@@ -432,6 +460,24 @@ def test_fill_template_table_block_propagates_border_style():
     )
     blocks = fill_template(doc, seed=1)
     assert blocks[0].table.border_style == "horizontal_only"
+
+
+def test_fill_template_table_block_propagates_column_widths():
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[
+            TemplateBlock(
+                type="table",
+                page_index=0,
+                table_column_widths_pt=[30.0, 200.0],
+                table_rows=[[TemplateTableCell(text="Код", is_header=True), TemplateTableCell(text="Услуга", is_header=True)]],
+            )
+        ],
+    )
+    blocks = fill_template(doc, seed=1)
+    assert blocks[0].table.column_widths_pt == [30.0, 200.0]
 
 
 def _table_content(border_style: Optional[str] = None) -> TableContent:
@@ -561,6 +607,50 @@ def test_new_pii_kinds_resolve_via_fill_template(kind: str, raw_text: str):
     assert raw_text not in filled_text
 
 
+def test_render_table_applies_real_extracted_column_widths():
+    # Regression: docx_table.add_table() always splits w:tblGrid evenly
+    # across every column and leaves auto-fit on, so Word/LibreOffice
+    # re-derive each column's actual width from cell content -- a narrow
+    # source column (e.g. a receipt's "Код" column) came out the same
+    # width as a wide one, wrapping its text across many lines and
+    # inflating the whole table's rendered height. A real extracted width
+    # per column must stick, on both the grid and each individual cell.
+    from docx.shared import Pt
+
+    table_content = TableContent(
+        rows=[[TableCellContent(text="A"), TableCellContent(text="B")]],
+        column_widths_pt=[30.0, 200.0],
+    )
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
+    docx_table = doc.tables[0]
+
+    assert docx_table.autofit is False
+    assert docx_table.columns[0].width == Pt(30.0)
+    assert docx_table.columns[1].width == Pt(200.0)
+    assert docx_table.cell(0, 0).width == Pt(30.0)
+    assert docx_table.cell(0, 1).width == Pt(200.0)
+    # Regression: pairing these real widths with set_table_width_full's
+    # percent-of-container tblW (instead of an absolute one) is exactly
+    # the combination LibreOffice was confirmed to silently ignore,
+    # falling back to an even column split despite the widths above being
+    # correctly written -- tblW must be an absolute dxa width instead.
+    tbl_w = docx_table._tbl.tblPr.find(qn("w:tblW"))
+    assert tbl_w.get(qn("w:type")) == "dxa"
+    assert tbl_w.get(qn("w:w")) == str(round(230.0 * 20))
+
+
+def test_render_table_without_column_widths_is_unaffected():
+    # The docgen.generate/synthetic_table.py path never sets
+    # column_widths_pt -- must keep today's even-split, auto-fit
+    # behavior exactly, not silently default to some column width.
+    table_content = _table_content()
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
+    docx_table = doc.tables[0]
+    assert docx_table.autofit is True
+
+
 def test_render_table_sets_an_explicit_cell_alignment():
     # Table cells never went through _style_paragraph_format (only
     # standalone paragraphs did), so a cell's paragraph.alignment stayed
@@ -591,6 +681,62 @@ def test_render_table_cells_get_zero_paragraph_spacing():
             pf = cell.paragraphs[0].paragraph_format
             assert pf.space_before == Pt(0)
             assert pf.space_after == Pt(0)
+
+
+def test_render_table_with_real_column_widths_forces_single_cell_line_spacing():
+    # Regression: an extracted table's real column widths (pdfplumber's
+    # own measurement) routinely force a header cell to wrap across
+    # several lines -- each of those lines still picked up the sampler's
+    # own 1.15x multiple (fill_style_config's fixed value), compounding
+    # across every wrapped line in every cell. Confirmed on a real
+    # receipt table where this alone was enough extra height to push a
+    # table that fit on one page onto two.
+    table_content = TableContent(
+        rows=[[TableCellContent(text="A"), TableCellContent(text="B")]],
+        column_widths_pt=[30.0, 200.0],
+    )
+    sampler = StyleSampler(fill_style_config(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
+    for row in doc.tables[0].rows:
+        for cell in row.cells:
+            assert cell.paragraphs[0].paragraph_format.line_spacing == 1.0
+
+
+def test_render_table_with_font_size_pt_overrides_the_cell_run_size():
+    from docx.shared import Pt
+
+    table_content = TableContent(rows=[[TableCellContent(text="A")]], font_size_pt=7.0)
+    sampler = StyleSampler(fill_style_config(), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=table_content)], sampler)
+    run = doc.tables[0].cell(0, 0).paragraphs[0].runs[0]
+    assert run.font.size == Pt(7.0)
+
+
+def test_fill_template_table_block_propagates_font_size():
+    doc = TemplateDocument(
+        source_pdf="fixture.pdf",
+        extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[
+            TemplateBlock(
+                type="table",
+                page_index=0,
+                table_font_size_pt=7.0,
+                table_rows=[[TemplateTableCell(text="A", is_header=True)]],
+            )
+        ],
+    )
+    blocks = fill_template(doc, seed=1)
+    assert blocks[0].table.font_size_pt == 7.0
+
+
+def test_render_table_without_column_widths_keeps_sampled_cell_line_spacing():
+    # The docgen.generate/synthetic_table.py path never sets
+    # column_widths_pt -- must keep today's random-per-table line
+    # spacing exactly, not silently force it to single everywhere.
+    sampler = StyleSampler(RandomStyleConfig(paragraph=ParagraphStyleConfig(line_spacing_range=(1.5, 1.5))), seed=1)
+    doc = build_docx([ContentBlock(type="table", table=_table_content())], sampler)
+    assert doc.tables[0].rows[0].cells[0].paragraphs[0].paragraph_format.line_spacing == 1.5
 
 
 def test_render_left_indent_override_applied():
@@ -633,6 +779,24 @@ def test_render_left_indent_without_alignment_forces_left_not_random():
         sampler = StyleSampler(RandomStyleConfig(), seed=seed)
         doc = build_docx([block], sampler)
         assert doc.paragraphs[0].paragraph_format.alignment == WD_ALIGN_PARAGRAPH.LEFT
+
+
+def test_render_right_tab_stop_pt_adds_a_matching_right_tab_stop():
+    # Pairs with the literal "\t" docgen/extract/pdf_layout.py's same-row
+    # merge puts in the block's text -- python-docx turns that into a
+    # real <w:tab/> regardless, but without an actual w:tabStop at the
+    # right position, Word/LibreOffice jump to their own default tab grid
+    # instead of the source's real right-aligned position.
+    from docx.enum.text import WD_TAB_ALIGNMENT
+    from docx.shared import Pt
+
+    block = ContentBlock(type="paragraph", text="JSC GREENATOM\tMoscow, Russia", right_tab_stop_pt=552.9)
+    sampler = StyleSampler(RandomStyleConfig(), seed=1)
+    doc = build_docx([block], sampler)
+    tab_stops = list(doc.paragraphs[0].paragraph_format.tab_stops)
+    assert len(tab_stops) == 1
+    assert tab_stops[0].position == Pt(552.9)
+    assert tab_stops[0].alignment == WD_TAB_ALIGNMENT.RIGHT
 
 
 def test_render_space_before_override_forces_space_after_zero():

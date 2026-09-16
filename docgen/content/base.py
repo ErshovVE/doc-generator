@@ -39,6 +39,20 @@ class TableContent:
     # None (the default) for every table docgen.generate/synthetic_table.py
     # builds from scratch, which keeps today's fully-random behavior.
     border_style: Optional[str] = None
+    # Each column's real width (PDF points), from docgen/extract/pdf_layout.py's
+    # own extracted column boundaries -- set the same way border_style is,
+    # for the same reason: without it, docgen/builder.py had no way to size
+    # columns and split the table evenly across all of them regardless of
+    # actual content, which could wrap a narrow column's real text across
+    # many lines and inflate the whole table's rendered height. None (the
+    # default) for every table docgen.generate/synthetic_table.py builds
+    # from scratch, which keeps today's even-split behavior there.
+    column_widths_pt: Optional[List[float]] = None
+    # This table's own modal font size (PDF points) -- see
+    # docgen/extract/schema.py's matching field for why a table's real
+    # font size (routinely smaller than the surrounding body text) has to
+    # be reproduced, not left to the sampler's normal body font size.
+    font_size_pt: Optional[float] = None
 
 
 @dataclass
@@ -117,3 +131,9 @@ class ContentBlock:
     # no page concept; two None values are treated as "same page" so
     # unset-everywhere content keeps today's behavior.
     page_index: Optional[int] = None
+    # PDF points from the page's left edge for a right-flush tab stop,
+    # when `text` already contains a literal "\t" -- see
+    # docgen/extract/schema.py's matching field for why this exists (a
+    # same-row label-left/date-or-location-right line pdfplumber's own
+    # extraction always sees as two unrelated fragments).
+    right_tab_stop_pt: Optional[float] = None

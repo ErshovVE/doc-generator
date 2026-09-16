@@ -320,6 +320,73 @@ def test_extract_page_blocks_indents_a_standalone_blank_under_an_indented_label(
     assert standalone_blank.left_indent_pt == pytest.approx(246.0, abs=0.1)
 
 
+def test_extract_page_blocks_merges_a_same_row_right_aligned_label_pair():
+    # A resume's "JSC GREENATOM ... Moscow, Russia" (label left, location
+    # flush to the page's right margin, on ONE visual row in the source)
+    # lands as two unrelated same-y-band fragments after column-gap
+    # splitting -- left unmerged, each becomes its own paragraph, so the
+    # pair renders as two stacked lines at the wrong position instead of
+    # one line, and (repeated across a whole resume) adds enough extra
+    # paragraph lines to spill a one-page source onto two.
+    from types import SimpleNamespace
+
+    from docgen.extract.pdf_layout import extract_page_blocks
+
+    words = [
+        {"text": "JSC", "x0": 56.6, "x1": 90.0, "top": 100.0, "bottom": 112.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "GREENATOM", "x0": 92.0, "x1": 150.0, "top": 100.0, "bottom": 112.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "Moscow,", "x0": 490.0, "x1": 525.0, "top": 100.0, "bottom": 112.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "Russia", "x0": 527.0, "x1": 552.9, "top": 100.0, "bottom": 112.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+    ]
+    page = SimpleNamespace(
+        find_tables=lambda: [],
+        extract_words=lambda extra_attrs=None: words,
+        images=[],
+        rects=[],
+    )
+    blocks = extract_page_blocks(page, page_index=0)
+
+    assert len(blocks) == 1
+    assert blocks[0].text == "JSC GREENATOM\tMoscow, Russia"
+    assert blocks[0].right_tab_stop_pt == pytest.approx(552.9, abs=0.1)
+    assert blocks[0].alignment is None  # the merged block itself stays left-anchored
+
+
+def test_extract_page_blocks_does_not_merge_two_left_aligned_lines():
+    # A genuine two-real-column page (the documented, accepted "not built
+    # yet" limitation) must NOT trip this merge: two ordinary same-row
+    # fragments where neither is individually flagged right-aligned stay
+    # as two separate blocks, same as before.
+    from types import SimpleNamespace
+
+    from docgen.extract.pdf_layout import extract_page_blocks
+
+    words = [
+        {"text": "Left", "x0": 56.6, "x1": 90.0, "top": 100.0, "bottom": 112.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "column", "x0": 92.0, "x1": 150.0, "top": 100.0, "bottom": 112.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "Right", "x0": 300.0, "x1": 340.0, "top": 100.0, "bottom": 112.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        {"text": "column", "x0": 342.0, "x1": 400.0, "top": 100.0, "bottom": 112.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+        # A separate, unrelated full-width row -- without this, a 2-fragment
+        # page's own right_edge (from _text_margins) trivially equals
+        # "Right column"'s own x1, making it *look* right-aligned by
+        # definition rather than by any real signal. A genuine multi-row
+        # page's right_edge comes from many rows, not the one under test.
+        {"text": "wide", "x0": 56.6, "x1": 552.9, "top": 130.0, "bottom": 142.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+    ]
+    page = SimpleNamespace(
+        find_tables=lambda: [],
+        extract_words=lambda extra_attrs=None: words,
+        images=[],
+        rects=[],
+    )
+    blocks = extract_page_blocks(page, page_index=0)
+
+    row1 = [b for b in blocks if b.bbox[1] == 100.0]
+    assert len(row1) == 2
+    assert row1[0].text == "Left column"
+    assert row1[1].text == "Right column"
+
+
 def test_group_words_into_lines_splits_unrelated_columns():
     from docgen.extract.pdf_layout import _group_words_into_lines
 
