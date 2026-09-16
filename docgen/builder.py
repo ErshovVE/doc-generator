@@ -97,30 +97,38 @@ def _style_paragraph_format(
     pf.line_spacing = sampler.line_spacing()
 
 
-# PDF points per character of an underlined-spaces "fill in the blank" run,
-# at a nominal font_size_pt -- used to size the run's char count when a
-# block carries no font_size_pt of its own (e.g. a standalone blank-only
-# line -- see docgen/extract/pdf_layout.py::_collect_blank_bars). Roughly
-# half the font's point size, the usual rule of thumb for a space glyph's
-# advance width in a serif/sans body font.
+# PDF points per character of a fill-in-the-blank run, at a nominal
+# font_size_pt -- used to size the run's char count when a block carries no
+# font_size_pt of its own (e.g. a standalone blank-only line -- see
+# docgen/extract/pdf_layout.py::_collect_blank_bars). Roughly half the
+# font's point size, the usual rule of thumb for a glyph's advance width in
+# a serif/sans body font.
 _BLANK_RUN_PT_PER_CHAR_AT_11PT = 5.5
 _DEFAULT_BLANK_FONT_SIZE_PT = 11.0
 
 
 def _add_trailing_blank_run(paragraph, block: ContentBlock, sampler: StyleSampler) -> None:
     """Render an extracted fill-in-the-blank underline (block.trailing_
-    blank_width_pt -- a vector rule in the source PDF, not text) as an
-    underlined run of spaces, roughly as wide as the original rule. Exact
-    character-width matching a PDF's true glyph metrics isn't the goal --
-    a close visual approximation of "there's blank space to write in
-    here" is."""
+    blank_width_pt -- a vector rule in the source PDF, not text) as a run
+    of literal underscore characters, roughly as wide as the original
+    rule. NOT an underlined run of spaces (the previous approach): real MS
+    Word does not print/export underline decoration on trailing
+    whitespace-only runs at the end of a paragraph -- confirmed by
+    actually opening a generated .docx in Word (docx2pdf) rather than
+    trusting the mammoth-based preview, which renders trailing-space
+    underline fine in a browser and so never surfaced the gap. Literal
+    underscore glyphs are visible characters, not a decoration, so they
+    render identically in Word, LibreOffice, and any HTML/CSS preview.
+    Exact character-width matching a PDF's true glyph metrics isn't the
+    goal -- a close visual approximation of "there's blank space to write
+    in here" is."""
     size = block.font_size_pt or _DEFAULT_BLANK_FONT_SIZE_PT
     pt_per_char = _BLANK_RUN_PT_PER_CHAR_AT_11PT * (size / _DEFAULT_BLANK_FONT_SIZE_PT)
     chars = max(3, round(block.trailing_blank_width_pt / pt_per_char))
     prefix = " " if block.text else ""
-    run = paragraph.add_run(prefix + " " * chars)
+    run = paragraph.add_run(prefix + "_" * chars)
     _style_run(run, sampler, is_heading=False, style_override=block)
-    run.font.underline = True  # always -- this run's entire purpose is to look like a blank line
+    run.font.underline = False  # the underscores themselves are the blank; no decoration needed
 
 
 def _maybe_add_paragraph_border(paragraph, sampler: StyleSampler) -> None:
