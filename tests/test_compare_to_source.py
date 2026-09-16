@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 
 import docgen.samples.compare_to_source as compare_to_source
-from docgen.samples.compare_to_source import compare_fill_to_source
+from docgen.samples.compare_to_source import build_agent_view_png, compare_fill_to_source
 
 
 def test_compare_fill_to_source_rejects_unknown_renderer_before_doing_any_work(tmp_path: Path):
@@ -66,7 +66,61 @@ def test_compare_fill_to_source_writes_diff_png_and_skips_judge_by_default(
     result = compare_fill_to_source(tmp_path / "irrelevant.pdf", tmp_path / "out")
 
     assert result["diff_png"].exists()
+    assert result["side_by_side_view_png"].exists()
+    assert result["diff_view_png"].exists()
     assert "judge_verdict" not in result
+
+
+def test_build_agent_view_png_downscales_when_over_the_cap(tmp_path: Path):
+    source = tmp_path / "big.png"
+    Image.new("RGB", (2800, 200), "white").save(source)  # over the 1400px cap on the long side
+
+    out_png_path = tmp_path / "big_view.png"
+    build_agent_view_png(source, out_png_path, max_dimension=1400)
+
+    with Image.open(out_png_path) as view_image:
+        assert max(view_image.size) == 1400
+        # Aspect ratio preserved.
+        assert view_image.size == (1400, 100)
+
+
+def test_build_agent_view_png_leaves_small_images_at_the_same_resolution(tmp_path: Path):
+    source = tmp_path / "small.png"
+    Image.new("RGB", (400, 300), "white").save(source)
+
+    out_png_path = tmp_path / "small_view.png"
+    build_agent_view_png(source, out_png_path, max_dimension=1400)
+
+    with Image.open(out_png_path) as view_image:
+        assert view_image.size == (400, 300)
+
+
+def test_build_agent_view_png_quantization_beats_plain_resize_on_a_real_document(tmp_path: Path):
+    """The whole reason this quantizes instead of just resizing: a plain
+    resized copy of a crisp black-on-white document picks up antialiased
+    edges that a 24-bit PNG (lossless) must faithfully preserve, which
+    made a first attempt come out *larger* than the full-resolution
+    original (167KB vs 87KB on a real test document) despite having far
+    fewer pixels. A diagonal edge is enough to reproduce that -- unlike an
+    axis-aligned one, it always picks up a run of distinct in-between
+    gray levels under any resampling filter, the same way a resized
+    glyph edge does."""
+    from PIL import Image as PILImage, ImageDraw
+
+    source = tmp_path / "text_like.png"
+    canvas = PILImage.new("RGB", (2600, 400), "white")
+    ImageDraw.Draw(canvas).line([(0, 0), (2600, 400)], fill=(0, 0, 0), width=40)
+    canvas.save(source)
+
+    quantized_out = tmp_path / "text_like_view.png"
+    build_agent_view_png(source, quantized_out, max_dimension=1280)
+
+    plain_resize_out = tmp_path / "text_like_plain_resize.png"
+    with PILImage.open(source) as full:
+        scale = 1280 / max(full.size)
+        full.resize((round(full.width * scale), round(full.height * scale))).convert("RGB").save(plain_resize_out)
+
+    assert quantized_out.stat().st_size < plain_resize_out.stat().st_size
 
 
 def test_compare_fill_to_source_writes_judge_verdict_when_judge_true(

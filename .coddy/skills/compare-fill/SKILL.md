@@ -47,9 +47,16 @@ made by actually looking at both images.
 
    This writes `template.yaml` (what docgen.extract actually saw -- read it if a
    text/structural gap is suspected, not just a style one), `filled.docx`, `original.png`,
-   `generated.png`, `side_by_side.png`, and `diff.png` into the output dir. `diff.png`
-   (`docgen/samples/pixel_diff.py`) is a local, no-network Gaussian-**blurred** difference
-   heatmap -- grayscale where the two images agree, red where they don't.
+   `generated.png`, `side_by_side.png`, `diff.png`, `side_by_side_view.png`, and
+   `diff_view.png` into the output dir. `diff.png` (`docgen/samples/pixel_diff.py`) is a
+   local, no-network Gaussian-**blurred** difference heatmap -- grayscale where the two
+   images agree, red where they don't. `side_by_side_view.png`/`diff_view.png` are
+   downscaled copies (max 1280px on the long side) of the same two images, made specifically
+   for `view_image` -- **always `view_image` the `_view.png` ones, never the full-resolution
+   `side_by_side.png`/`diff.png` directly.** `side_by_side.png` alone renders at roughly
+   2500x3500px; every extra pixel is real token cost that gets paid again on every later
+   turn once the image sits in conversation history (there is no image cache), and a sandbox
+   run against a free-tier model has measurably stalled from exactly this.
 
    **Read `diff.png` by its blur, not by "is there red"**: `generated.png` is filled with
    randomized fake data, so a real name and a fake name are different pixels even at perfect
@@ -68,11 +75,13 @@ made by actually looking at both images.
    `original.png` is this comparison tool being unfair, not the document being wrong -- crop
    `generated.png` to roughly `original.png`'s own height (scaled) before judging, or compare
    `template.yaml`'s per-page block counts instead of eyeballing full-length images.
-3. Call the `view_image` tool on `side_by_side.png` (original on the left, generated on the
-   right, scaled to the same width) and actually look at what it shows you -- don't assume from
-   the code alone that a fix worked. **`read` cannot show you an image; it only returns raw
-   bytes as text, which is useless for a PNG.** Call `view_image` on `diff.png` too if a gap is
-   subtle.
+3. Call the `view_image` tool on `side_by_side_view.png` (original on the left, generated on
+   the right, scaled to the same width) and actually look at what it shows you -- don't assume
+   from the code alone that a fix worked. **`read` cannot show you an image; it only returns
+   raw bytes as text, which is useless for a PNG.** Call `view_image` on `diff_view.png` too if
+   a gap is subtle. Once you've formed your judgment from both, call `compact_context` before
+   moving on to steps 4-6 -- the images stay in conversation history otherwise and get resent
+   in full on every subsequent turn even though you no longer need them, for no benefit.
 4. Find the single most visually significant remaining difference (page count/orientation
    first, then block presence/order, then alignment/indent, then font/size/color, then fine
    layout). Diagnose whether it's:
@@ -93,7 +102,8 @@ made by actually looking at both images.
 6. Add or update a test covering the fix (see `tests/test_extract_pdf_layout_style.py`,
    `tests/test_fill_pipeline.py`, `tests/test_style.py` for the established shape: small
    in-memory fixtures, no real PDF needed for most of these). Run `python -m pytest -q`.
-7. Re-run step 2, `view_image` `side_by_side.png`/`diff.png` again, and go back to step 4. Stop when
+7. Re-run step 2, `view_image` `side_by_side_view.png`/`diff_view.png` again (then
+   `compact_context` again once judged), and go back to step 4. Stop when
    it's close enough, or when a remaining gap is a structural limitation worth flagging rather
    than fixing right now (see "Known limitations" below for the ones already flagged).
    Summarize what you found and fixed at the end.
