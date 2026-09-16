@@ -8,3 +8,4 @@ Pillow>=10.0
 PyYAML>=6.0
 pdfplumber>=0.11
 pypdfium2>=5.9
+anthropic>=0.40
