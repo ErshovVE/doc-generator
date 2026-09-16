@@ -18,20 +18,54 @@ not a pixel-perfect metric, since two different renderers (a PDF's own
 vector text vs. LibreOffice/mammoth's own rendering) never produce
 byte-identical output even from identical content; see
 compare_to_source.py's module docstring.
+
+Both images are Gaussian-blurred before diffing (the sharp originals are
+kept only as the legible background under the heatmap). This is
+deliberate, not a quality compromise: `generated.png` is filled with
+randomized fake data (docgen is a synthetic-document generator, not a
+copier), so a real name and a fake name are always different pixels at
+the glyph level even when the layout is pixel-perfect -- an unblurred
+diff would show solid red across every line of text regardless of how
+good the reproduction is, drowning out the one signal that actually
+matters here (does the STRUCTURE match). Blurring smears individual
+glyph shapes into a similar "ink density" texture per line/block, so
+same-layout-different-words washes out to a faint, soft haze, while a
+genuine structural problem (a missing block, a shifted paragraph, a
+wrong margin) still shows up as a sharp, well-defined red region because
+the *shape* of the difference survives blurring even when its exact
+pixels don't.
+
+**Reading this for compare_fill.md's iteration loop**: a soft, diffuse,
+low-contrast red haze evenly spread across text lines is expected and
+NOT a bug to chase -- that's just the fake text being different text.
+A sharp, distinctly-shaped red blob, or something that still reads as
+legible text-shaped structure in the diff, means a real block-level
+misalignment or missing/extra content and IS worth investigating.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps
+
+_BLUR_RADIUS_PX = 4.0  # tuned for the ~150 DPI renders compare_to_source.py produces
 
 
-def build_diff_png(left_png_path: Path, right_png_path: Path, out_png_path: Path) -> None:
+def build_diff_png(
+    left_png_path: Path,
+    right_png_path: Path,
+    out_png_path: Path,
+    blur_radius: float = _BLUR_RADIUS_PX,
+) -> None:
     left = Image.open(left_png_path).convert("RGB")
     right = Image.open(right_png_path).convert("RGB")
     right_resized = right.resize(left.size)
 
-    diff_magnitude = ImageChops.difference(left, right_resized).convert("L")
+    blur = ImageFilter.GaussianBlur(radius=blur_radius)
+    left_blurred = left.filter(blur)
+    right_blurred = right_resized.filter(blur)
+
+    diff_magnitude = ImageChops.difference(left_blurred, right_blurred).convert("L")
     zero_channel = Image.new("L", diff_magnitude.size, 0)
     # Pure-red heatmap: brighter red = bigger per-pixel difference.
     heatmap = Image.merge("RGB", (diff_magnitude, zero_channel, zero_channel))

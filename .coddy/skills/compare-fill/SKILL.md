@@ -48,8 +48,19 @@ made by actually looking at both images.
    This writes `template.yaml` (what docgen.extract actually saw -- read it if a
    text/structural gap is suspected, not just a style one), `filled.docx`, `original.png`,
    `generated.png`, `side_by_side.png`, and `diff.png` into the output dir. `diff.png`
-   (`docgen/samples/pixel_diff.py`) is a local, no-network per-pixel difference heatmap --
-   grayscale where the two images agree, red where they don't.
+   (`docgen/samples/pixel_diff.py`) is a local, no-network Gaussian-**blurred** difference
+   heatmap -- grayscale where the two images agree, red where they don't.
+
+   **Read `diff.png` by its blur, not by "is there red"**: `generated.png` is filled with
+   randomized fake data, so a real name and a fake name are different pixels even at perfect
+   layout fidelity -- an unblurred diff would show solid red across every line of text no
+   matter how good the reproduction is. Blurring smears that into a soft, low-contrast,
+   indistinct haze, which is the *expected*, ignorable result of different words in the same
+   spot. If instead you see a sharp, well-defined red region -- something that still reads as
+   a distinct shape or legible text-like structure even though it's blurred -- that's a real
+   block-level gap (missing/extra/misplaced content, wrong margin) worth chasing. Rule of
+   thumb: blur with no visible shape = fine; a shape you can still make out through the blur =
+   a real bug.
 
    **Multi-page source**: `original.png` is only page `--page-index` (default 0) of the source
    PDF, but `filled.docx`/`generated.png` contain ALL of the source's extracted pages flattened

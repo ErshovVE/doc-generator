@@ -56,6 +56,47 @@ def test_build_diff_png_highlights_a_differing_region(tmp_path: Path):
     assert left_half_red > right_half_red
 
 
+def test_build_diff_png_blur_suppresses_fine_texture_more_than_solid_blocks(tmp_path: Path):
+    """The whole reason this diff blurs before comparing: generated.png is
+    filled with randomized fake text, so "same layout, different words"
+    differs on every single glyph pixel even at perfect fidelity. A
+    checkerboard region stands in for that (complementary fine pattern,
+    same "ink density" on both sides, like two different words in the
+    same spot) -- it should wash out under blur far more than a solid
+    block standing in for a real structural gap (present on one side,
+    absent on the other, like a missing/misplaced block)."""
+    size = (60, 60)
+    left_image = Image.new("RGB", size, color=(0, 0, 0))
+    right_image = Image.new("RGB", size, color=(0, 0, 0))
+
+    for y in range(60):
+        for x in range(30):
+            if (x + y) % 2 == 0:
+                left_image.putpixel((x, y), (255, 255, 255))
+            else:
+                right_image.putpixel((x, y), (255, 255, 255))
+
+    right_image.paste((255, 255, 255), (30, 0, 60, 60))
+
+    left = tmp_path / "left.png"
+    right = tmp_path / "right.png"
+    left_image.save(left)
+    right_image.save(right)
+
+    out_png_path = tmp_path / "diff.png"
+    build_diff_png(left, right, out_png_path)
+
+    with Image.open(out_png_path) as diff_image:
+        texture_region = diff_image.crop((0, 0, 30, 60))
+        solid_region = diff_image.crop((30, 0, 60, 60))
+        texture_red = sum(px[0] for px in texture_region.getdata()) / (30 * 60)
+        solid_red = sum(px[0] for px in solid_region.getdata()) / (30 * 60)
+
+    # Every pixel differs in both regions, but only the solid one should
+    # still read as a strong, sharp diff after blurring.
+    assert solid_red > texture_red * 1.5
+
+
 def test_build_diff_png_resizes_right_image_to_left_size(tmp_path: Path):
     left = tmp_path / "left.png"
     right = tmp_path / "right.png"
