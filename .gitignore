@@ -10,7 +10,6 @@ templates/
 !.claude/commands/
 !.claude/agents/
 stats_report.yaml
-out_sandbox/
 .env
 # Local-only source PDFs for the sandbox/compare-fill workflow -- may
 # contain real personal documents, never commit these.

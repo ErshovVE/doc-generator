@@ -55,16 +55,26 @@ models (gpt-4o, Groq-hosted qwen3/gpt-oss, and similar); a
 gpt-5-class) is not supported -- see `docgen/extract/llm_clients.py`'s
 docstring.
 
+## Shared folder -- no copying files in or out
+
+`docker-compose.yml` mounts the whole repo at `/app` inside the
+container (read-write), the same path the image itself is built from.
+That means `./data`, `./templates`, `./out` are the exact same
+directories inside and outside the container -- a command run via
+`docker compose run` reads/writes them like any local `python -m
+docgen...` command would, and the result is already sitting in the
+matching host folder the moment the container exits. No `docker cp`, no
+separate `out_sandbox/` to dig a file back out of.
+
 ## Run compare-fill against a real PDF
 
-Create `./data/` next to `docker-compose.yml` and put the source PDF in
-it (the directory is mounted read-only into the container), then:
+Put the source PDF under `./data/` (create it if it doesn't exist), then:
 
 ```bash
-docker compose run --rm sandbox run_compare_fill.sh /data/form.pdf
+docker compose run --rm sandbox run_compare_fill.sh /app/data/form.pdf
 ```
 
-Outputs land in `./out_sandbox/` on the host: `template.yaml`,
+Outputs land in `./out/compare/` on the host: `template.yaml`,
 `filled.docx`, `original.png`, `generated.png`, `side_by_side.png` --
 open `side_by_side.png` to judge fidelity. `generated.png` is rendered by
 converting `filled.docx` to PDF via LibreOffice and rasterizing it with
@@ -78,19 +88,22 @@ Extra positional args: `run_compare_fill.sh <pdf> [out-dir] [seed]
 configured LLM:
 
 ```bash
-docker compose run --rm sandbox run_compare_fill.sh /data/scan.pdf /out 42 ru_RU llm_vision
+docker compose run --rm sandbox run_compare_fill.sh /app/data/scan.pdf /app/out/scan_compare 42 ru_RU llm_vision
 ```
 
 ## Run other docgen commands directly
 
-The image has no fixed entrypoint, so any module works:
+The image has no fixed entrypoint, so any module works, and every path
+below (`/app/data/...`, `/app/templates/...`, `/app/out/...`) is a path
+you can also open directly on the host at `./data/...`, `./templates/...`,
+`./out/...`:
 
 ```bash
 docker compose run --rm sandbox python -m docgen.extract \
-    --input /data/form.pdf --vision-backend llm_vision --output /out/form.yaml
+    --input /app/data/form.pdf --vision-backend llm_vision --output /app/templates/form.yaml
 
 docker compose run --rm sandbox python -m docgen.fill \
-    --template /out/form.yaml --seed 1 --locale ru_RU --output /out/filled.docx
+    --template /app/templates/form.yaml --seed 1 --locale ru_RU --out /app/out/form_demo
 
 docker compose run --rm sandbox python -m pytest -q
 ```
@@ -104,3 +117,7 @@ docker compose run --rm sandbox python -m pytest -q
   LibreOffice + pdfplumber only, per `docgen/samples/render_via_libreoffice.py`.
 - `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` are read from the environment only
   -- nothing is baked into the image, and nothing is logged.
+- Since `/app` is a live bind mount of the repo, `docgen` code edits on
+  the host take effect on the next `docker compose run` without rebuilding
+  the image -- only `docker compose build` is needed again when
+  `requirements.txt` or the Dockerfile itself changes.

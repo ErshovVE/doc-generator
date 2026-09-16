@@ -24,7 +24,12 @@ services:
       # anthropic provider.
       LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-}
     volumes:
-      - ./data:/data:ro
-      - ./out_sandbox:/out
+      # The whole repo, read-write, mounted over the image's own /app --
+      # data/, templates/, out/ all become the SAME directories inside and
+      # outside the container. Anything a command writes under /app/out
+      # (or /app/templates) lands directly in ./out (./templates) on the
+      # host -- no docker cp, no separate "sandbox-only" output folder to
+      # dig a result back out of.
+      - .:/app
     stdin_open: true
     tty: true
