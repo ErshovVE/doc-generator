@@ -47,7 +47,7 @@ def test_build_diff_png_highlights_a_differing_region(tmp_path: Path):
     out_png_path = tmp_path / "diff.png"
     build_diff_png(left, right, out_png_path)
 
-    with Image.open(out_png_path) as diff_image:
+    with Image.open(out_png_path).convert("RGB") as diff_image:
         left_half = diff_image.crop((0, 0, 20, 60))
         right_half = diff_image.crop((20, 0, 40, 60))
         left_half_red = sum(px[0] for px in left_half.getdata()) / (20 * 60)
@@ -86,7 +86,7 @@ def test_build_diff_png_blur_suppresses_fine_texture_more_than_solid_blocks(tmp_
     out_png_path = tmp_path / "diff.png"
     build_diff_png(left, right, out_png_path)
 
-    with Image.open(out_png_path) as diff_image:
+    with Image.open(out_png_path).convert("RGB") as diff_image:
         texture_region = diff_image.crop((0, 0, 30, 60))
         solid_region = diff_image.crop((30, 0, 60, 60))
         texture_red = sum(px[0] for px in texture_region.getdata()) / (30 * 60)

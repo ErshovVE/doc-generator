@@ -1,3 +1,28 @@
+# Coddy Agent (github.com/coddy-project/coddy-agent), built from source with
+# a small local patch: adds a `view_image` tool. Upstream's `read` tool only
+# ever returns file bytes as text (confirmed by reading its own source,
+# internal/tools/fs/read.go/docs/reference/tools.md) -- there was no way for
+# the model to actually SEE side_by_side.png/diff.png, which silently made
+# the compare-fill skill's core "look at the render" step a no-op no matter
+# how good the model was. See docker/coddy/patches/PATCH_NOTES.md for the
+# full rationale and exactly what internal/agent/react.go etc. change.
+FROM golang:1.25-bookworm AS coddy-builder
+ARG CODDY_VERSION=1.1.38
+RUN git clone --depth 1 --branch ${CODDY_VERSION} \
+        https://github.com/coddy-project/coddy-agent.git /src
+WORKDIR /src
+COPY docker/coddy/patches/view_image.patch /tmp/view_image.patch
+COPY docker/coddy/patches/view_image.go internal/tools/fs/view_image.go
+RUN git apply /tmp/view_image.patch
+# -tags=cli: the interactive/one-shot console mode this sandbox actually
+# uses (`coddy cli -p ...`). Omitting http/ui/scheduler/memory/gateway/swarm
+# skips an npm build step (the "ui" tag) and several subsystems this
+# sandbox never starts -- a slimmer, faster build, not a capability cut for
+# anything run_compare_fill_coddy.sh relies on.
+RUN go build -tags=cli \
+        -ldflags "-X github.com/EvilFreelancer/coddy-agent/internal/version.Version=${CODDY_VERSION}-view_image" \
+        -o /out/coddy ./cmd/coddy/
+
 # Isolated sandbox for exercising docgen's own skills (extract -> fill ->
 # build -> render, i.e. the .claude/commands/compare-fill.md workflow)
 # without touching the host machine: a real headless LibreOffice for
@@ -5,10 +30,10 @@
 # rasterization ("open the PDF with whatever and screenshot it"), a
 # vision-capable LLM reached through docgen/extract/llm_clients.py
 # (Anthropic or an OpenAI-compatible endpoint, chosen at `docker run`
-# time via env vars -- see docker/README.md), and Coddy Agent (a single
-# static binary, see the ARG CODDY_VERSION block below) to run the
-# compare-fill *skill* itself as a real agentic loop against that same
-# endpoint, not just the underlying docgen pipeline commands.
+# time via env vars -- see docker/README.md), and the patched Coddy Agent
+# above to run the compare-fill *skill* itself as a real agentic loop
+# against that same endpoint, not just the underlying docgen pipeline
+# commands.
 FROM python:3.12-slim
 
 # libreoffice-writer: headless docx -> PDF (docgen/convert.py).
@@ -21,30 +46,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         fonts-liberation \
         fonts-dejavu-core \
         fontconfig \
-        curl \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Coddy Agent (github.com/coddy-project/coddy-agent): a single static Go
-# binary, model-agnostic headless coding agent, used to actually run the
-# compare-fill *skill* as an agentic loop (look at side_by_side.png,
-# diagnose, edit code, re-run) inside this sandbox -- not just the
-# underlying docgen pipeline run_compare_fill.sh already exercises
-# directly. Pinned version + sha256 verified against the release's own
-# SHA256SUMS (checked by hand when this pin was set -- re-check
-# https://github.com/coddy-project/coddy-agent/releases/tag/${CODDY_VERSION}
-# if you bump it). A single binary + config.yaml here, no dashboard/
-# gateway/supervision tree to boot on every run (tried Hermes Agent
-# first; its s6-overlay + 58-skill-bundle cold start made a one-shot
-# headless run impractical -- see git history for that abandoned path).
-ARG CODDY_VERSION=1.1.38
-ARG CODDY_SHA256=f7e428c52b97722c472500296ea222e66065d98dee9788a819daa9dc5c0f1891
-RUN curl -fsSL -o /tmp/coddy.tar.gz \
-        "https://github.com/coddy-project/coddy-agent/releases/download/${CODDY_VERSION}/coddy_${CODDY_VERSION}_linux_amd64.tar.gz" \
-    && echo "${CODDY_SHA256}  /tmp/coddy.tar.gz" | sha256sum -c - \
-    && tar -xzf /tmp/coddy.tar.gz -C /usr/local/bin coddy \
-    && rm /tmp/coddy.tar.gz \
-    && chmod +x /usr/local/bin/coddy
+COPY --from=coddy-builder /out/coddy /usr/local/bin/coddy
 
 WORKDIR /app
 

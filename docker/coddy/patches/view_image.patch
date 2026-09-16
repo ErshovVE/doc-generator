@@ -1,0 +1,121 @@
+diff --git a/internal/agent/react.go b/internal/agent/react.go
+index 0fd8fda..fb51f5f 100644
+--- a/internal/agent/react.go
++++ b/internal/agent/react.go
+@@ -59,6 +59,7 @@ type SessionState interface {
+ 	PendingPlanContext() string
+ 	ClearPendingPlanContext()
+ 	TakePendingImageParts() []llm.ImagePart
++	AppendPendingImageParts(parts []llm.ImagePart)
+ 	GetPermissionMode() string
+ 	// How the session_describe tool reaches the session's own filing
+ 	// (session_filing.go). The writers report what they moved and do their own
+@@ -309,6 +310,7 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (string, err
+ 		OutputLineLimits:  a.cfg.Tools.OutputLimits.AsMap(),
+ 		Background:        a.backgroundPool(sd),
+ 		BackgroundEnabled: a.cfg.Tools.Background.ResolvedEnabled(),
++		QueueImageParts:   a.state.AppendPendingImageParts,
+ 		WebSearch:         webSearchSettings(a.cfg),
+ 	}
+ 	if a.configReloader != nil {
+@@ -976,6 +978,26 @@ func (a *Agent) runReActLoop(
+ 			a.state.AddMessage(toolResultMsg)
+ 			a.refreshConversationContextUsage(true)
+ 
++			// view_image (or any future tool) queues images via
++			// env.QueueImageParts rather than returning them directly,
++			// because a role:"tool" message cannot carry image content per
++			// the OpenAI-compatible chat completions schema -- only
++			// "user"/"assistant" messages can. Deliver anything queued as
++			// a synthetic user turn right here, immediately after the tool
++			// result that queued it, so the model sees the picture before
++			// its next move.
++			if queuedImages := a.state.TakePendingImageParts(); len(queuedImages) > 0 {
++				imageMsg := llm.Message{
++					Role:       llm.RoleUser,
++					Content:    "[Image(s) requested via view_image are attached above.]",
++					ImageParts: queuedImages,
++					CreatedAt:  time.Now().UTC().Format(time.RFC3339),
++				}
++				messages = append(messages, imageMsg)
++				a.state.AddMessage(imageMsg)
++				a.refreshConversationContextUsage(true)
++			}
++
+ 			// A hook answered continue: false. The remaining calls of the batch
+ 			// still get a result, because OpenAI-compatible endpoints reject the
+ 			// next request otherwise; then the turn ends with the hook's reason.
+diff --git a/internal/agent/resume_permission.go b/internal/agent/resume_permission.go
+index a6cd414..8991c63 100644
+--- a/internal/agent/resume_permission.go
++++ b/internal/agent/resume_permission.go
+@@ -157,6 +157,7 @@ func (a *Agent) buildToolEnv(mode, sessionDir string) *tools.Env {
+ 		OutputLineLimits:  a.cfg.Tools.OutputLimits.AsMap(),
+ 		Background:        a.backgroundPool(sessionDir),
+ 		BackgroundEnabled: a.cfg.Tools.Background.ResolvedEnabled(),
++		QueueImageParts:   a.state.AppendPendingImageParts,
+ 		WebSearch:         webSearchSettings(a.cfg),
+ 	}
+ 	a.applySubagentEnv(env, mode)
+diff --git a/internal/session/state.go b/internal/session/state.go
+index 543a6c3..cf410fa 100644
+--- a/internal/session/state.go
++++ b/internal/session/state.go
+@@ -1149,6 +1149,16 @@ func (s *State) SetPendingImageParts(parts []llm.ImagePart) {
+ 	s.mu.Unlock()
+ }
+ 
++// AppendPendingImageParts adds image parts to whatever is already pending,
++// instead of replacing it -- used by the view_image tool, where the model
++// may queue several images (e.g. side_by_side.png then diff.png) across
++// separate tool calls in the same turn before they are delivered together.
++func (s *State) AppendPendingImageParts(parts []llm.ImagePart) {
++	s.mu.Lock()
++	s.pendingImageParts = append(s.pendingImageParts, parts...)
++	s.mu.Unlock()
++}
++
+ // TakePendingImageParts returns and clears the pending image parts.
+ func (s *State) TakePendingImageParts() []llm.ImagePart {
+ 	s.mu.Lock()
+diff --git a/internal/tooling/env.go b/internal/tooling/env.go
+index 3c28a4f..93c97b5 100644
+--- a/internal/tooling/env.go
++++ b/internal/tooling/env.go
+@@ -6,6 +6,7 @@ import (
+ 
+ 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+ 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
++	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+ 	"github.com/EvilFreelancer/coddy-agent/internal/plans"
+ )
+ 
+@@ -131,6 +132,16 @@ type Env struct {
+ 	// means the built-in defaults.
+ 	WebSearch *WebSearchSettings
+ 
++	// QueueImageParts queues image parts to be delivered to the model as a
++	// synthetic user message right after the current tool result -- tool
++	// results (role "tool") cannot carry image content per the
++	// OpenAI-compatible chat completions schema, only "user"/"assistant"
++	// messages can, so a tool that wants the model to actually see a
++	// picture (view_image) queues it here instead of returning it directly.
++	// Wired by the agent runtime to session.State.AppendPendingImageParts;
++	// nil where no session backs the run (e.g. some scheduled contexts).
++	QueueImageParts func(parts []llm.ImagePart)
++
+ 	// OutputLineLimits caps how many lines each tool result or error may
+ 	// contribute to the LLM context, keyed by tool name; the empty-string key
+ 	// carries the default applied to unlisted (and MCP) tools. A positive value
+diff --git a/internal/tools/fs/register.go b/internal/tools/fs/register.go
+index 0efa2ed..72e7880 100644
+--- a/internal/tools/fs/register.go
++++ b/internal/tools/fs/register.go
+@@ -8,6 +8,7 @@ import (
+ func RegisterBuiltins(add func(*tooling.Tool)) {
+ 	for _, ctor := range []func() *tooling.Tool{
+ 		ReadTool,
++		ViewImageTool,
+ 		KeepResultTool,
+ 		GlobTool,
+ 		GrepTool,

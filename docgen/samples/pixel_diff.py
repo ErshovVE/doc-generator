@@ -83,4 +83,16 @@ def build_diff_png(
     combined = Image.composite(heatmap, grayscale_base, diff_magnitude)
 
     out_png_path.parent.mkdir(parents=True, exist_ok=True)
-    combined.save(str(out_png_path))
+    # Quantized to a 256-color palette (same approach pdfplumber's own
+    # PageImage.save uses for original.png) -- the blur turns what used to
+    # be a handful of flat colors into a smooth gradient with many unique
+    # RGB values, which made this file balloon from ~100KB to ~470KB in
+    # practice. That matters beyond disk space: an agent that calls
+    # view_image on this (docker/coddy/patches/view_image.go) re-sends it
+    # as base64 on every subsequent turn for the rest of the conversation
+    # (plain chat-completions history, no image caching) -- a run against
+    # a free-tier model measurably stalled under the compounding token
+    # cost after only ~15 turns with two queued images in history.
+    # Quantizing doesn't fix that structurally, but cuts the recurring
+    # cost of this specific file substantially for free.
+    combined.quantize(colors=256, method=Image.Quantize.FASTOCTREE).save(str(out_png_path))

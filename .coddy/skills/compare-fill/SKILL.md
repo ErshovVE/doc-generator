@@ -68,9 +68,11 @@ made by actually looking at both images.
    `original.png` is this comparison tool being unfair, not the document being wrong -- crop
    `generated.png` to roughly `original.png`'s own height (scaled) before judging, or compare
    `template.yaml`'s per-page block counts instead of eyeballing full-length images.
-3. Open and actually look at `side_by_side.png` (original on the left, generated on the right,
-   scaled to the same width) -- don't assume from the code alone that a fix worked. Look at
-   `diff.png` too if a gap is subtle.
+3. Call the `view_image` tool on `side_by_side.png` (original on the left, generated on the
+   right, scaled to the same width) and actually look at what it shows you -- don't assume from
+   the code alone that a fix worked. **`read` cannot show you an image; it only returns raw
+   bytes as text, which is useless for a PNG.** Call `view_image` on `diff.png` too if a gap is
+   subtle.
 4. Find the single most visually significant remaining difference (page count/orientation
    first, then block presence/order, then alignment/indent, then font/size/color, then fine
    layout). Diagnose whether it's:
@@ -91,7 +93,7 @@ made by actually looking at both images.
 6. Add or update a test covering the fix (see `tests/test_extract_pdf_layout_style.py`,
    `tests/test_fill_pipeline.py`, `tests/test_style.py` for the established shape: small
    in-memory fixtures, no real PDF needed for most of these). Run `python -m pytest -q`.
-7. Re-run step 2, re-look at `side_by_side.png`/`diff.png`, and go back to step 4. Stop when
+7. Re-run step 2, `view_image` `side_by_side.png`/`diff.png` again, and go back to step 4. Stop when
    it's close enough, or when a remaining gap is a structural limitation worth flagging rather
    than fixing right now (see "Known limitations" below for the ones already flagged).
    Summarize what you found and fixed at the end.
