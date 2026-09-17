@@ -20,7 +20,20 @@ providers:
 
 models:
   - model: "custom/${OPENAI_MODEL}"
-    max_tokens: 8192
+    # Was 8192. Raised after a live session where every custom ad-hoc
+    # edit-a-file task given to gemini-3.1-flash-lite (fix a regex bug in
+    # classify.py + add a test; add FieldSlots to a ~1100-line template
+    # YAML) came back completely silent -- no edit made, no final message,
+    # exit 0 -- while the packaged compare-fill skill (read + run a
+    # pipeline + judge two images, no editing) succeeded every time. A
+    # low output-token ceiling is one plausible cause of a turn ending
+    # with a truncated/dropped response right after a tool call, on
+    # exactly the tasks whose replies (a diff-sized edit + explanation)
+    # are largest. Not confirmed as THE root cause (see docker/README.md's
+    # updated reliability caveat) -- kept generous since there's no
+    # downside to headroom here, only a cost/latency one on responses that
+    # would have been short anyway.
+    max_tokens: 32768
 
 # Must repeat the exact same "custom/${OPENAI_MODEL}" string as
 # models[0].model above -- Coddy's schema requires the model to be

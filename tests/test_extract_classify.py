@@ -153,6 +153,38 @@ def test_overlapping_reg_number_does_not_also_match_as_tax_id():
     assert slots[0].raw_text == "7707083893123"
 
 
+def test_law_citation_date_is_not_classified():
+    # "Федеральным законом № 152 от 27.07.2006 г." names a specific,
+    # already-enacted law -- its date must stay static text, not become a
+    # randomizable "date" slot (which would make a filled document cite a
+    # law dated some other day).
+    slots = classify_text(
+        'в соответствии с Федеральным законом № 152 от 27.07.2006 г. «О персональных данных»'
+    )
+    assert slots == []
+
+
+def test_date_after_citation_is_still_classified():
+    # Only the citation's own date is excluded -- an unrelated date
+    # elsewhere in the same text must still be classified normally.
+    slots = classify_text('Федеральным законом № 152 от 27.07.2006 г., дата обращения 12.05.2024')
+    assert [s.kind for s in slots] == ["date"]
+    assert slots[0].raw_text == "12.05.2024"
+
+
+def test_document_own_reference_date_is_still_classified():
+    # "№ <N> от <date>" alone (no "закон*" stem before it) is NOT a law
+    # citation -- it's exactly how a real document's own reference number
+    # reads ("Счет-фактура №972 от 31.07.2024", "Товарная накладная № 48 от
+    # 23.03.2020" -- see templates/schet_faktura.yaml and
+    # templates/torg12_v1.yaml, which rely on this date staying a variable
+    # "date" slot so every generated document gets its own invoice date).
+    # The law-citation exclusion must not be so broad it freezes these too.
+    slots = classify_text("Счет-фактура №972 от 31.07.2024")
+    assert [s.kind for s in slots] == ["date"]
+    assert slots[0].raw_text == "31.07.2024"
+
+
 def test_no_match_returns_empty_list_not_an_exception():
     assert classify_text("Просто текст без полей.") == []
 

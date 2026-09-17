@@ -91,6 +91,29 @@ _KIND_PATTERNS = [
     ("phone", re.compile(r"\+?\d[\d\-\s()]{8,}\d")),
 ]
 
+# A LAW citation ("Федеральным законом № 152 от 27.07.2006 г. «О персональных
+# данных»") embeds a real date, but that date identifies one specific,
+# already-enacted law -- it's boilerplate, not form data. Left to the
+# ordinary "date" pattern above, it was classified as a variable FieldSlot
+# like any other date and randomized on every fill, producing a document
+# that cites a law dated some other, nonexistent day. Matched separately,
+# before the main pass, so its date span can be pre-claimed (excluded)
+# below rather than ever competing for a "date" match.
+#
+# Deliberately anchored on a "закон*" stem immediately before "№" (not just
+# any "№ <N> от <date>"): that bare shape is also exactly how a real
+# document's OWN reference number reads -- "Счет-фактура №972 от
+# 31.07.2024", "Товарная накладная № 48 от 23.03.2020" -- and those dates
+# must stay classified as ordinary variable "date" slots (confirmed against
+# templates/schet_faktura.yaml and templates/torg12_v1.yaml, which already
+# carry real "date" FieldSlots on exactly this shape). An earlier version
+# of this pattern matched any "№ ... от ..." unconditionally and would have
+# frozen those invoices' own dates permanently identical across every
+# generated document -- a regression, not a fix.
+_CITATION_DATE_RE = re.compile(
+    r"закон\w*\s+№\s*\d+[\d\-]*\s*от\s*(\d{1,2}[./]\d{1,2}[./]\d{2,4})", re.IGNORECASE
+)
+
 
 def classify_text(text: str) -> List[FieldSlot]:
     """Run every pattern (in priority order), keep non-overlapping matches
@@ -99,7 +122,10 @@ def classify_text(text: str) -> List[FieldSlot]:
     if not text:
         return []
 
-    claimed: List[tuple] = []  # (start, end)
+    # Pre-claim citation-date spans (see _CITATION_DATE_RE) with no
+    # corresponding slot, so no pattern below -- "date" included -- can
+    # claim them.
+    claimed: List[tuple] = [m.span(1) for m in _CITATION_DATE_RE.finditer(text)]
     slots: List[FieldSlot] = []
     for kind, pattern in _KIND_PATTERNS:
         for match in pattern.finditer(text):

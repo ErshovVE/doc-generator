@@ -213,7 +213,9 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--locale", type=str, default="ru_RU")
     parser.add_argument("--page-index", type=int, default=0)
-    parser.add_argument("--vision-backend", type=str, default="none", choices=["none", "dots_ocr", "paddleocr_vl"])
+    parser.add_argument(
+        "--vision-backend", type=str, default="none", choices=["none", "dots_ocr", "paddleocr_vl", "llm_vision"]
+    )
     parser.add_argument("--renderer", type=str, default="mammoth", choices=["mammoth", "libreoffice"])
     parser.add_argument(
         "--judge",

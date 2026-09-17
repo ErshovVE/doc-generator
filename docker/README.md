@@ -148,6 +148,20 @@ findings) -- expect a free/cheap model to struggle with, or simply fail, the mul
 version of this task. A capable coding model (Claude, GPT-4o-class, or a strong open model like
 `openai/gpt-oss-120b`) is far more likely to get anywhere.
 
+**Silent no-op on edit tasks, from live testing**: with `gemini-3.1-flash-lite`, any custom
+one-shot `-p` task that required actually editing a file (fixing a regex bug in
+`docgen/extract/classify.py` + adding a test; adding `FieldSlot`s across a large template YAML)
+came back with exit code 0, no file changed, and no final message at all -- twice, on two
+different tasks. The same setup handled a trivial single-tool-call task (write one small file)
+and the packaged `/compare-fill` skill's read-and-judge steps (1-4, 7 below) without issue, so
+this isn't the edit tool being broken outright; it's specific to a longer edit-then-verify
+tool-call chain, and specific to a prompt that doesn't spell out each step as explicitly as
+`SKILL.md` does. `docker/coddy/config.yaml`'s `models[].max_tokens` was raised from 8192 as one
+plausible (unconfirmed) fix, and `.coddy/skills/compare-fill/SKILL.md` steps 5-6 now require
+naming the edit tool explicitly and always closing the turn with a summary -- but for anything
+you actually need fixed rather than just judged, don't trust a "-lite"-class free model
+unattended; use a stronger model or review the result yourself.
+
 **Free-tier rate limits, from live testing**: a full `/compare-fill` turn makes several LLM
 calls (read the skill file, run the pipeline, inspect `template.yaml`/`side_by_side.png`, ...),
 which burns through a free tier fast. `docker/coddy/config.yaml`'s `agent.llm_min_interval_ms`/

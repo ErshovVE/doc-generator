@@ -25,6 +25,24 @@ TableBorderStyle = Literal["none", "full", "horizontal_only"]
 
 BBox = Tuple[float, float, float, float]
 
+# PDF point precision below this is visual noise, not signal -- pdfplumber/
+# pdfium routinely hand back coordinates with 10+ decimal digits from
+# internal floating-point transforms (e.g. 138.29264000000006), none of
+# which represents anything a renderer or a human editing the YAML by hand
+# can act on. Rounding to this many decimals in every to_dict() below
+# shrinks the serialized YAML meaningfully (fewer digits per number, times
+# every bbox/margin/font-size field in the document) without losing
+# anything load_template can use.
+_PT_DECIMALS = 2
+
+
+def _round_pt(value: Optional[float]) -> Optional[float]:
+    return None if value is None else round(value, _PT_DECIMALS)
+
+
+def _round_bbox(bbox: Optional["BBox"]) -> Optional[List[float]]:
+    return None if bbox is None else [round(v, _PT_DECIMALS) for v in bbox]
+
 
 @dataclass
 class FieldSlot:
@@ -36,14 +54,22 @@ class FieldSlot:
     bbox: Optional[BBox] = None  # PDF points, page-local
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        # confidence/bbox are omitted at their dataclass defaults (1.0 /
+        # None) -- true for essentially every regex-classified slot, which
+        # is most of them -- rather than always writing out two more lines
+        # per slot that load_template's _slot_from_dict already treats as
+        # optional (raw.get(...)) on the way back in.
+        out: Dict[str, Any] = {
             "start": self.start,
             "end": self.end,
             "kind": self.kind,
             "raw_text": self.raw_text,
-            "confidence": self.confidence,
-            "bbox": list(self.bbox) if self.bbox is not None else None,
         }
+        if self.confidence != 1.0:
+            out["confidence"] = self.confidence
+        if self.bbox is not None:
+            out["bbox"] = _round_bbox(self.bbox)
+        return out
 
 
 @dataclass
@@ -55,13 +81,19 @@ class TemplateTableCell:
     slots: List[FieldSlot] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
-            "text": self.text,
-            "row_span": self.row_span,
-            "col_span": self.col_span,
-            "is_header": self.is_header,
-            "slots": [s.to_dict() for s in self.slots],
-        }
+        # row_span/col_span/is_header/slots are omitted at their dataclass
+        # defaults (1/1/False/[]) -- true for the overwhelming majority of
+        # cells in any real table -- same reasoning as FieldSlot.to_dict().
+        out: Dict[str, Any] = {"text": self.text}
+        if self.row_span != 1:
+            out["row_span"] = self.row_span
+        if self.col_span != 1:
+            out["col_span"] = self.col_span
+        if self.is_header:
+            out["is_header"] = self.is_header
+        if self.slots:
+            out["slots"] = [s.to_dict() for s in self.slots]
+        return out
 
 
 @dataclass
@@ -165,34 +197,60 @@ class TemplateBlock:
     right_tab_stop_pt: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        # Every field below is omitted at its dataclass default (usually
+        # None, or 1 for `level`) instead of always being written out --
+        # e.g. a plain paragraph has no table/image/column data at all, so
+        # writing table_rows/image_alt/table_border_style/column etc. as
+        # explicit `null`s on every single block (as this used to do) was
+        # pure repetition: load_template's _block_from_dict already reads
+        # every one of these through raw.get(key, <same default>), so a
+        # missing key round-trips identically to an explicit null. Only
+        # "type"/"page_index"/"text" are unconditional -- the three fields
+        # a block always has something meaningful to say about.
+        out: Dict[str, Any] = {
             "type": self.type,
             "page_index": self.page_index,
             "text": self.text,
-            "level": self.level,
-            "bbox": list(self.bbox) if self.bbox is not None else None,
-            "slots": [s.to_dict() for s in self.slots],
-            "table_rows": (
-                [[cell.to_dict() for cell in row] for row in self.table_rows]
-                if self.table_rows is not None
-                else None
-            ),
-            "image_alt": self.image_alt,
-            "table_border_style": self.table_border_style,
-            "table_column_widths_pt": self.table_column_widths_pt,
-            "table_font_size_pt": self.table_font_size_pt,
-            "font_name": self.font_name,
-            "font_size_pt": self.font_size_pt,
-            "bold": self.bold,
-            "italic": self.italic,
-            "color_rgb": list(self.color_rgb) if self.color_rgb is not None else None,
-            "alignment": self.alignment,
-            "trailing_blank_width_pt": self.trailing_blank_width_pt,
-            "left_indent_pt": self.left_indent_pt,
-            "space_before_pt": self.space_before_pt,
-            "column": self.column,
-            "right_tab_stop_pt": self.right_tab_stop_pt,
         }
+        if self.level != 1:
+            out["level"] = self.level
+        if self.bbox is not None:
+            out["bbox"] = _round_bbox(self.bbox)
+        if self.slots:
+            out["slots"] = [s.to_dict() for s in self.slots]
+        if self.table_rows is not None:
+            out["table_rows"] = [[cell.to_dict() for cell in row] for row in self.table_rows]
+        if self.image_alt is not None:
+            out["image_alt"] = self.image_alt
+        if self.table_border_style is not None:
+            out["table_border_style"] = self.table_border_style
+        if self.table_column_widths_pt is not None:
+            out["table_column_widths_pt"] = [_round_pt(w) for w in self.table_column_widths_pt]
+        if self.table_font_size_pt is not None:
+            out["table_font_size_pt"] = _round_pt(self.table_font_size_pt)
+        if self.font_name is not None:
+            out["font_name"] = self.font_name
+        if self.font_size_pt is not None:
+            out["font_size_pt"] = _round_pt(self.font_size_pt)
+        if self.bold is not None:
+            out["bold"] = self.bold
+        if self.italic is not None:
+            out["italic"] = self.italic
+        if self.color_rgb is not None:
+            out["color_rgb"] = list(self.color_rgb)
+        if self.alignment is not None:
+            out["alignment"] = self.alignment
+        if self.trailing_blank_width_pt is not None:
+            out["trailing_blank_width_pt"] = _round_pt(self.trailing_blank_width_pt)
+        if self.left_indent_pt is not None:
+            out["left_indent_pt"] = _round_pt(self.left_indent_pt)
+        if self.space_before_pt is not None:
+            out["space_before_pt"] = _round_pt(self.space_before_pt)
+        if self.column is not None:
+            out["column"] = self.column
+        if self.right_tab_stop_pt is not None:
+            out["right_tab_stop_pt"] = _round_pt(self.right_tab_stop_pt)
+        return out
 
 
 PageOrientation = Literal["portrait", "landscape"]
@@ -226,19 +284,33 @@ class TemplatePage:
     margin_right_pt: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        # orientation is always written (even when "portrait", its default)
+        # -- unlike the Optional fields below, it's a real computed fact
+        # about every page, not a "wasn't detected" placeholder, and
+        # _page_from_dict's legacy-YAML fallback treats a *missing* key
+        # (only ever true for a pre-orientation YAML) differently from an
+        # explicit "portrait", so collapsing the two here would blur that
+        # distinction for no real space savings (one short word per page).
+        out: Dict[str, Any] = {
             "index": self.index,
-            "width_pt": self.width_pt,
-            "height_pt": self.height_pt,
+            "width_pt": _round_pt(self.width_pt),
+            "height_pt": _round_pt(self.height_pt),
             "dpi": self.dpi,
-            "render_path": self.render_path,
             "orientation": self.orientation,
-            "page_size_name": self.page_size_name,
-            "margin_top_pt": self.margin_top_pt,
-            "margin_bottom_pt": self.margin_bottom_pt,
-            "margin_left_pt": self.margin_left_pt,
-            "margin_right_pt": self.margin_right_pt,
         }
+        if self.render_path is not None:
+            out["render_path"] = self.render_path
+        if self.page_size_name is not None:
+            out["page_size_name"] = self.page_size_name
+        if self.margin_top_pt is not None:
+            out["margin_top_pt"] = _round_pt(self.margin_top_pt)
+        if self.margin_bottom_pt is not None:
+            out["margin_bottom_pt"] = _round_pt(self.margin_bottom_pt)
+        if self.margin_left_pt is not None:
+            out["margin_left_pt"] = _round_pt(self.margin_left_pt)
+        if self.margin_right_pt is not None:
+            out["margin_right_pt"] = _round_pt(self.margin_right_pt)
+        return out
 
 
 @dataclass

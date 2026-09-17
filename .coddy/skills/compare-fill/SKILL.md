@@ -98,10 +98,17 @@ made by actually looking at both images.
    used for every fix in "Already handled automatically" below: extract the real value once
    into the schema, propagate it through `fill_template`, apply it in `builder.py` as an
    override that falls back to `StyleSampler` when absent (never touch `docgen.generate`'s
-   fully-random behavior).
+   fully-random behavior). Use your file-edit tool directly on the named file -- don't paste
+   the new file content as chat text and stop there, that is not a fix.
 6. Add or update a test covering the fix (see `tests/test_extract_pdf_layout_style.py`,
    `tests/test_fill_pipeline.py`, `tests/test_style.py` for the established shape: small
    in-memory fixtures, no real PDF needed for most of these). Run `python -m pytest -q`.
+   **After step 5 or 6, whether they succeeded, partially succeeded, or failed (a tool
+   error, an edit that didn't apply, a test that still fails): always end the turn with a
+   short plain-text message saying exactly what you changed and what the test run showed, or
+   what went wrong and where.** A turn that ends on a tool result with no summary text is
+   indistinguishable from a turn that silently did nothing at all -- this happened in
+   practice with a smaller/free-tier model on this exact step, see "Known limitations" below.
 7. Re-run step 2, `view_image` `side_by_side_view.png`/`diff_view.png` again (then
    `compact_context` again once judged), and go back to step 4. Stop when
    it's close enough, or when a remaining gap is a structural limitation worth flagging rather
@@ -143,3 +150,15 @@ made by actually looking at both images.
   installed in this sandbox.
 - `classify.py`'s `postal_code` regex can over-match the integer part of a comma-decimal RU
   money amount; a bare 9-digit number is ambiguous between `kpp` and a BIK bank routing code.
+- A free/lite hosted model (confirmed with `gemini-3.1-flash-lite` over the OpenAI-compatible
+  Google AI Studio endpoint) reliably completes the read-the-pipeline-output-and-judge-two-
+  images half of this loop (steps 1-4, 7), but on multiple independent live runs went
+  completely silent on step 5/6's actual file edit -- no edit applied, no error, no final
+  message, process exit 0. A single-tool-call task (write one small file) on the same model/
+  config worked fine, so this isn't the edit tool being categorically broken; it's specific to
+  a longer, edit-then-verify tool-call chain. Mitigations applied so far (raised `models[].
+  max_tokens` in `docker/coddy/config.yaml`, the explicit "use your edit tool, always end with
+  a summary" wording added to steps 5-6 above) are unconfirmed guesses, not a verified fix --
+  re-test after any of them before trusting this loop's step 5/6 unattended on a model this
+  small. A stronger model (a non-"-lite" Gemini tier, or Claude/GPT-4o-class) is the safer
+  choice for any run that's expected to actually change code, not just judge a comparison.

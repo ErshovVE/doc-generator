@@ -12,6 +12,7 @@ like.
 """
 from __future__ import annotations
 
+from datetime import date
 from typing import Callable, Dict, Optional, Tuple
 
 from faker import Faker
@@ -79,6 +80,13 @@ def column_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]
             (lambda p: p.faker.snils()) if is_ru else (lambda p: p.faker.numerify("###########")),
         ),
         "kpp": ("КПП", lambda p: p.faker.numerify("#########")),  # no real Faker/Mimesis KPP generator exists
+        # A subscriber/account number ("Лицевой счет") on a utility bill --
+        # personally identifying (it's how the biller looks up this one
+        # customer) but not any of the other numeric-ID kinds above. No
+        # real generator for this exists in Faker/Mimesis either; a plain
+        # 8-digit run is a reasonable stand-in for the common case (e.g.
+        # "99439296"), same approach as "kpp" above.
+        "account_number": ("Лицевой счет" if is_ru else "Account Number", lambda p: p.faker.numerify("########")),
         "vin": ("VIN", lambda p: p.faker.vin()),
         "ip_address": ("IP Address", lambda p: p.faker.ipv4()),
         "url": ("URL", lambda p: p.faker.url()),
@@ -90,5 +98,31 @@ def column_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]
         "reg_number": (
             "OGRN" if is_ru else "EIN",
             (lambda p: p.faker.businesses_ogrn()) if is_ru else (lambda p: p.faker.ein()),
+        ),
+        # Faker has no built-in vehicle-make/model provider (that's the
+        # separate, unlisted `faker_vehicle` package) -- a small curated
+        # list of real make+model pairs is enough for a plausible-looking
+        # "Марка (модель)" field on a vehicle-related application, without
+        # adding a dependency for one field. p.faker.random_element (not
+        # Python's own `random`) so the choice stays reproducible under
+        # Faker.seed() the same way every other kind here is.
+        "car_model": (
+            "Марка (модель)" if is_ru else "Make/Model",
+            lambda p: p.faker.random_element(
+                elements=(
+                    "Lada Vesta", "Lada Granta", "Kia Rio", "Hyundai Solaris", "Toyota Camry",
+                    "Volkswagen Polo", "Renault Duster", "Skoda Octavia", "Nissan Qashqai",
+                    "Chevrolet Niva", "Mazda 6", "Ford Focus", "BMW 3-Series", "Mercedes-Benz E-Class",
+                )
+            ),
+        ),
+        "license_plate": ("Гос. рег. знак" if is_ru else "License Plate", lambda p: p.faker.license_plate()),
+        # A plausible vehicle manufacture year -- distinct from the "date"
+        # kind's full ISO date, since a "Год выпуска" field only ever holds
+        # a bare 4-digit year. Capped at the current year so a filled form
+        # never claims a vehicle was made in the future.
+        "year": (
+            "Год выпуска" if is_ru else "Year",
+            lambda p: str(p.numeric.integer_number(1995, date.today().year)),
         ),
     }
