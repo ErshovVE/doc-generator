@@ -19,7 +19,7 @@ import argparse
 import os
 import shutil
 import subprocess
-import uuid
+import tempfile
 from pathlib import Path
 from typing import List, Optional
 
@@ -53,9 +53,21 @@ def convert_docx_to_pdf(docx_path: Path, out_dir: Path, soffice_path: str, timeo
     Each call gets its own -env:UserInstallation profile dir so batch/
     parallel conversions don't collide on LibreOffice's single-profile
     lock (see the research doc's LibreOffice section for why that matters).
+    The profile lives in a temp dir that's removed afterwards -- it used to
+    be created inside `out_dir` and never cleaned up, leaving a multi-MB
+    `_profile_<uuid>` folder next to every converted PDF.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
-    profile_dir = out_dir / f"_profile_{uuid.uuid4().hex}"
+    profile_dir = Path(tempfile.mkdtemp(prefix="docgen_soffice_profile_"))
+    try:
+        return _run_soffice_convert(docx_path, out_dir, soffice_path, profile_dir, timeout)
+    finally:
+        # ignore_errors: on Windows a just-exited soffice can briefly keep a
+        # profile file locked -- a leftover temp dir must not fail the call.
+        shutil.rmtree(profile_dir, ignore_errors=True)
+
+
+def _run_soffice_convert(docx_path: Path, out_dir: Path, soffice_path: str, profile_dir: Path, timeout: int) -> Path:
     cmd = [
         soffice_path,
         "--headless",
@@ -69,7 +81,12 @@ def convert_docx_to_pdf(docx_path: Path, out_dir: Path, soffice_path: str, timeo
         str(out_dir),
         str(docx_path),
     ]
-    result = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    try:
+        result = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"LibreOffice conversion timed out after {timeout}s.\ncommand: {' '.join(cmd)}"
+        ) from exc
     pdf_path = out_dir / (docx_path.stem + ".pdf")
 
     # LibreOffice can exit 0 and still not produce a usable PDF -- never

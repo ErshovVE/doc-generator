@@ -41,10 +41,13 @@ FROM python:3.12-slim
 # Times New Roman/Arial/Courier New/Calibri etc, the same ones LibreOffice
 # itself falls back to -- see .claude/commands/compare-fill.md's font
 # notes for why these specific families matter for a faithful render.
+# fonts-crosextra-carlito: Carlito, the metric-compatible Calibri
+# substitute (Liberation has none for Calibri).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libreoffice-writer \
         fonts-liberation \
         fonts-dejavu-core \
+        fonts-crosextra-carlito \
         fontconfig \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*

@@ -15,14 +15,15 @@ same `kind`, via the same registry docgen/content/synthetic_table.py uses
 (docgen/content/kinds.py) so a "date" or "tax_id" here looks exactly like
 one in a from-scratch synthetic table.
 
-KNOWN LIMITATION: a FieldSlot.kind that classify.py doesn't (or doesn't
-yet) have a generator for is left as its original raw_text rather than
-dropped or replaced (see _fill_value). This is safe for slots produced
-from synthetic test fixtures, but if this module is ever pointed at a
-template extracted from a real, non-anonymized document, any span the
-classifier missed or mis-typed reaches the generated output unchanged.
-Nothing in this module re-checks that -- it trusts docgen.extract's
-classification completely.
+A FieldSlot.kind that has no generator in the registry is NOT copied
+through as its original raw_text (that would leak a real document's value
+into every generated copy): it's replaced by a same-shape scramble --
+digits for digits, letters for letters of the same script and case,
+punctuation/whitespace kept (see _scramble_like). KNOWN LIMITATION that
+remains: text outside any FieldSlot is still copied verbatim, so a real
+value the classifier never flagged at all (e.g. a person's name, which no
+regex here detects) reaches the output unchanged -- review template.yaml
+before filling a template extracted from a real, non-anonymized document.
 
 docgen.extract never actually emits `type == "list"` blocks today (only
 docgen/extract/schema.py's BlockType Literal allows for it), so the list
@@ -46,19 +47,41 @@ from ..extract.schema import BBox, FieldSlot, TemplateBlock, TemplateDocument, T
 
 _unknown_kind_warned: set = set()
 
+_LATIN_LOWER = "abcdefghijklmnopqrstuvwxyz"
+_CYRILLIC_LOWER = "абвгдежзийклмнопрстуфхцчшщъыьэюя"
+
+
+def _scramble_like(raw_text: str, rng: random.Random) -> str:
+    """A random string with raw_text's exact shape: each digit becomes a
+    random digit, each letter a random letter of the same script (Latin/
+    Cyrillic) and case, everything else (separators, spaces) is kept --
+    so a slot of an unknown kind still looks like the same kind of value
+    and keeps its width, without reproducing the real one."""
+    out = []
+    for ch in raw_text:
+        if ch.isdigit():
+            out.append(rng.choice("0123456789"))
+        elif ch.isalpha():
+            alphabet = _CYRILLIC_LOWER if ch.lower() in _CYRILLIC_LOWER else _LATIN_LOWER
+            picked = rng.choice(alphabet)
+            out.append(picked.upper() if ch.isupper() else picked)
+        else:
+            out.append(ch)
+    return "".join(out)
+
 
 def _fill_value(providers: Providers, kinds: Dict[str, Any], slot: FieldSlot) -> str:
     entry = kinds.get(slot.kind)
     if entry is None:
         # Unknown kind (e.g. classify.py grew a new one this registry
-        # hasn't caught up with yet) -- keep the original span rather than
-        # crash a whole fill run over one unmapped slot; warn once per kind
-        # per process (mirrors generate.py's wikipedia-fallback pattern) so
-        # the gap is visible without being noisy.
+        # hasn't caught up with yet) -- scramble the original span into a
+        # same-shape random value rather than crash a whole fill run over
+        # one unmapped slot, and never copy the real value through; warn
+        # once per kind per process so the gap is visible without being noisy.
         if slot.kind not in _unknown_kind_warned:
-            print(f"WARNING: no generator for FieldSlot.kind={slot.kind!r}; keeping original text for this slot")
+            print(f"WARNING: no generator for FieldSlot.kind={slot.kind!r}; using a same-shape random value")
             _unknown_kind_warned.add(slot.kind)
-        return slot.raw_text
+        return _scramble_like(slot.raw_text, providers.faker.random)
     _, generator = entry
     return generator(providers)
 

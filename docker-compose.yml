@@ -23,6 +23,9 @@ services:
       # thinking on Groq's hosted qwen3/gpt-oss models). Ignored by the
       # anthropic provider.
       LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-}
+      # Output-token budget per llm_vision call (default 4096) -- raise it if
+      # extraction warns that a response was truncated at max_tokens.
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-}
     volumes:
       # The whole repo, read-write, mounted over the image's own /app --
       # data/, templates/, out/ all become the SAME directories inside and

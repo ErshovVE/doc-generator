@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import base64
 import io
+import os
+import warnings
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from . import compare, refine
@@ -161,6 +163,34 @@ def _parse_blocks(raw_blocks: Any) -> List[TemplateBlock]:
     return blocks
 
 
+# Output-token budget per call. 4096 stays the default (some OpenAI-
+# compatible hosts cap output lower than that); a dense form's tool_use
+# JSON can need more -- raise it via LLM_MAX_TOKENS when the truncation
+# warning below fires.
+_DEFAULT_MAX_TOKENS = 4096
+
+
+def _max_tokens() -> int:
+    raw = os.environ.get("LLM_MAX_TOKENS")
+    try:
+        return int(raw) if raw else _DEFAULT_MAX_TOKENS
+    except ValueError:
+        return _DEFAULT_MAX_TOKENS
+
+
+def _warn_if_truncated(response: Any, what: str) -> None:
+    """A response cut off at max_tokens still parses -- as a partial block
+    list or transcript -- so without this check a truncated page silently
+    lost everything after the cut-off point."""
+    if getattr(response, "stop_reason", None) == "max_tokens":
+        warnings.warn(
+            f"llm_vision: {what} response was truncated at max_tokens={_max_tokens()} -- the page's "
+            "extraction is likely incomplete; set LLM_MAX_TOKENS higher and re-run",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+
+
 class _LLMVisionBackend:
     def __init__(self, client: Any = None, model: Optional[str] = None):
         if client is None:
@@ -215,7 +245,7 @@ class _LLMVisionBackend:
 
         response = self._client.messages.create(
             model=self._model,
-            max_tokens=4096,
+            max_tokens=_max_tokens(),
             tools=[_EXTRACT_BLOCKS_TOOL],
             tool_choice={"type": "tool", "name": "extract_blocks"},
             messages=[
@@ -226,6 +256,7 @@ class _LLMVisionBackend:
             ],
         )
 
+        _warn_if_truncated(response, "structured extraction")
         for block in response.content:
             if getattr(block, "type", None) == "tool_use":
                 raw_blocks = block.input.get("blocks", [])
@@ -235,7 +266,7 @@ class _LLMVisionBackend:
     def _extract_raw_text(self, page_image: "Image") -> str:
         response = self._client.messages.create(
             model=self._model,
-            max_tokens=4096,
+            max_tokens=_max_tokens(),
             messages=[
                 {
                     "role": "user",
@@ -244,5 +275,6 @@ class _LLMVisionBackend:
             ],
         )
 
+        _warn_if_truncated(response, "raw transcription")
         texts = [block.text for block in response.content if getattr(block, "type", None) == "text"]
         return "\n".join(texts)

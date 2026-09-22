@@ -278,6 +278,39 @@ def test_extract_page_blocks_merges_multiple_same_row_blanks_into_one():
     assert not any(b.text == "" for b in blocks)
 
 
+def test_extract_page_blocks_ignores_table_border_rules_as_blanks(monkeypatch):
+    # Regression: a bordered table's own horizontal row rules are exactly
+    # as thin/wide as a fill-in blank, and used to come out as one extra
+    # standalone "______" paragraph per rule after the table block.
+    from types import SimpleNamespace
+
+    from docgen.extract import pdf_layout
+    from docgen.extract.pdf_layout import extract_page_blocks
+
+    table = SimpleNamespace(bbox=(56.0, 100.0, 540.0, 180.0))
+    monkeypatch.setattr(
+        pdf_layout, "_table_to_block",
+        lambda tbl, page_index, page: TemplateBlock(type="table", page_index=page_index, bbox=tuple(tbl.bbox)),
+    )
+    words = [
+        {"text": "Label:", "x0": 56.0, "x1": 90.0, "top": 250.0, "bottom": 262.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
+    ]
+    table_rules = [{"x0": 56.0, "x1": 540.0, "top": y, "bottom": y + 0.5} for y in (99.8, 120.0, 140.0, 160.0, 179.9)]
+    real_blank = {"x0": 95.0, "x1": 300.0, "top": 262.5, "bottom": 263.0}
+    page = SimpleNamespace(
+        find_tables=lambda: [table],
+        extract_words=lambda extra_attrs=None: words,
+        images=[],
+        rects=[],
+        lines=table_rules + [real_blank],
+    )
+    blocks = extract_page_blocks(page, page_index=0)
+    assert [b.type for b in blocks] == ["table", "paragraph"]
+    assert not any(b.text == "" for b in blocks)
+    # the real blank outside the table still attaches to its label
+    assert blocks[1].trailing_blank_width_pt == pytest.approx(205.0, abs=0.5)
+
+
 def test_extract_page_blocks_rejects_a_bar_that_starts_before_the_line_begins():
     # Regression: a blank-bar grid row (e.g. one of several repeating rows
     # under a DIFFERENT, earlier line) can land within the vertical
@@ -465,3 +498,16 @@ def test_compute_page_geometry_clamps_negative_margins_to_zero():
     assert page.margin_bottom_pt == 0.0
     assert page.margin_left_pt == 10.0
     assert page.margin_top_pt == 10.0
+
+
+def test_compute_page_geometry_caps_trailing_margins_on_a_short_page():
+    # Regression: a page whose content only fills its top part (a short
+    # letter) used to get margin_bottom ~= the whole empty rest of the
+    # page, shrinking the .docx text area to a sliver.
+    page = TemplatePage(index=0, width_pt=612.0, height_pt=792.0, dpi=150)
+    blocks = [TemplateBlock(type="paragraph", page_index=0, text="short", bbox=(84.6, 73.8, 300.0, 163.2))]
+    compute_page_geometry(page, blocks)
+    assert page.margin_top_pt == pytest.approx(73.8)
+    assert page.margin_left_pt == pytest.approx(84.6)
+    assert page.margin_bottom_pt == pytest.approx(792.0 * 0.15, abs=0.1)
+    assert page.margin_right_pt == pytest.approx(612.0 * 0.15, abs=0.1)

@@ -54,7 +54,9 @@ def test_extract_template_round_trips_structure(tmp_path: Path, soffice_path: st
     assert len(table_block.table_rows) == 2
     assert len(table_block.table_rows[0]) == 2
 
-    paragraph = next(b for b in template.blocks if b.type == "paragraph")
+    # Located by content, not position: RandomStyleConfig may add a header
+    # (e.g. a date) that extracts as its own, earlier paragraph block.
+    paragraph = next(b for b in template.blocks if b.type == "paragraph" and "INN" in (b.text or ""))
     slot_kinds = {s.kind for s in paragraph.slots}
     assert "tax_id" in slot_kinds
     assert "date" in slot_kinds

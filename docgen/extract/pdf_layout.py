@@ -45,6 +45,12 @@ def _match_page_size_name(width_pt: float, height_pt: float) -> Optional[str]:
     return None
 
 
+# Largest right/bottom margin compute_page_geometry will infer, as a
+# fraction of the page dimension -- ~4.5cm on A4 portrait's height, ~3.1cm
+# on its width, above any real document's margin.
+_MAX_TRAILING_MARGIN_FRACTION = 0.15
+
+
 def compute_page_geometry(page: TemplatePage, page_blocks: List[TemplateBlock]) -> None:
     """Fill in `page`'s orientation/page_size_name/margin_*_pt fields in
     place, from its own width/height and the bounding box of everything
@@ -71,8 +77,14 @@ def compute_page_geometry(page: TemplatePage, page_blocks: List[TemplateBlock]) 
     # section.*_margin.
     page.margin_left_pt = max(0.0, round(content_x0, 1))
     page.margin_top_pt = max(0.0, round(content_top, 1))
-    page.margin_right_pt = max(0.0, round(page.width_pt - content_x1, 1))
-    page.margin_bottom_pt = max(0.0, round(page.height_pt - content_bottom, 1))
+    # Right/bottom are capped: they measure where the content ENDS, which
+    # on a short page (a one-paragraph letter, a half-filled form) or a page
+    # of short lines is nowhere near the real margin -- an uncapped bottom
+    # margin of ~630pt on a Letter page left a ~90pt-tall text area, pushing
+    # everything past the first few lines onto extra pages. Left/top are
+    # where content actually starts, so they're kept as measured.
+    page.margin_right_pt = max(0.0, round(min(page.width_pt - content_x1, page.width_pt * _MAX_TRAILING_MARGIN_FRACTION), 1))
+    page.margin_bottom_pt = max(0.0, round(min(page.height_pt - content_bottom, page.height_pt * _MAX_TRAILING_MARGIN_FRACTION), 1))
 
 # Substring match against a PDF fontname (already lowercased, subset tag
 # stripped) -> the nearest docgen/style.py::DEFAULT_FONTS entry known to
@@ -337,6 +349,19 @@ def _point_in_bbox(x: float, y: float, bbox: tuple) -> bool:
     return x0 <= x <= x1 and top <= y <= bottom
 
 
+# A table's outer top/bottom rules sit exactly on (or a hair outside) the
+# table's own bbox edge -- give the containment check a little slack.
+_TABLE_BAR_TOLERANCE_PT = 2.0
+
+
+def _bar_in_bbox(bar: Dict[str, float], bbox: tuple) -> bool:
+    x0, top, x1, bottom = bbox
+    t = _TABLE_BAR_TOLERANCE_PT
+    center_x = (bar["x0"] + bar["x1"]) / 2
+    center_y = (bar["top"] + bar["bottom"]) / 2
+    return x0 - t <= center_x <= x1 + t and top - t <= center_y <= bottom + t
+
+
 # A horizontal gap this wide (PDF points) between two words that landed in
 # the same y-band is never just normal word-spacing (even a generously
 # tracked heading rarely exceeds 15-20pt between words) -- it means the
@@ -403,13 +428,18 @@ def _group_words_into_lines(
     ordered = sorted(words, key=lambda w: (round(w["top"], 1), w["x0"]))
     y_bands: List[List[Dict[str, Any]]] = []
     current: List[Dict[str, Any]] = []
-    current_top = None
+    band_top = None
     for word in ordered:
-        if current and current_top is not None and abs(word["top"] - current_top) > _Y_TOLERANCE_PT:
+        # Compared against the band's FIRST word, not the previous one --
+        # chaining word-to-word let a run of words each within tolerance of
+        # its neighbor drift arbitrarily far and glue two real lines together.
+        if current and band_top is not None and abs(word["top"] - band_top) > _Y_TOLERANCE_PT:
             y_bands.append(current)
             current = []
+            band_top = None
         current.append(word)
-        current_top = word["top"]
+        if band_top is None:
+            band_top = word["top"]
     if current:
         y_bands.append(current)
 
@@ -458,7 +488,7 @@ def _line_to_block(
         type="heading" if is_heading else "paragraph",
         page_index=page_index,
         text=text,
-        level=1 if is_heading else 1,
+        level=1,
         bbox=(x0, top, x1, bottom),
         font_name=font_name,
         font_size_pt=size_value,
@@ -626,7 +656,16 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
     # where a blank already fills a wide gap so it doesn't mistake a
     # compound line's genuinely inline blanks for a column split (see
     # _split_line_by_column_gap / _gap_has_blank_bar).
-    blank_bars = _collect_blank_bars(page)
+    #
+    # Bars inside a found table are that table's own cell borders (a
+    # horizontal rule is exactly as thin/wide as a blank underline), not
+    # fill-in blanks -- the table block already reproduces them via
+    # table_border_style. Left in, every row rule of a bordered table came
+    # out as an extra standalone "______" paragraph after the table.
+    blank_bars = [
+        bar for bar in _collect_blank_bars(page)
+        if not any(_bar_in_bbox(bar, bbox) for bbox in table_bboxes)
+    ]
     lines = _group_words_into_lines(body_words, blank_bars)
     left_margin, right_edge = _text_margins(lines)
 

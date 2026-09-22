@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageStat
 
 from docgen.samples.pixel_diff import build_diff_png
 
@@ -12,10 +12,8 @@ def _mean_red_excess(png_path: Path) -> float:
     grayscale (R=G=B, regardless of how bright the page itself is),
     positive wherever the red heatmap has been composited in."""
     image = Image.open(png_path).convert("RGB")
-    red, green, _blue = image.split()
-    reds = list(red.getdata())
-    greens = list(green.getdata())
-    return sum(r - g for r, g in zip(reds, greens)) / len(reds)
+    red_mean, green_mean, _blue_mean = ImageStat.Stat(image).mean
+    return red_mean - green_mean
 
 
 def test_build_diff_png_is_dim_for_identical_images(tmp_path: Path):
@@ -50,8 +48,8 @@ def test_build_diff_png_highlights_a_differing_region(tmp_path: Path):
     with Image.open(out_png_path).convert("RGB") as diff_image:
         left_half = diff_image.crop((0, 0, 20, 60))
         right_half = diff_image.crop((20, 0, 40, 60))
-        left_half_red = sum(px[0] for px in left_half.getdata()) / (20 * 60)
-        right_half_red = sum(px[0] for px in right_half.getdata()) / (20 * 60)
+        left_half_red = ImageStat.Stat(left_half).mean[0]
+        right_half_red = ImageStat.Stat(right_half).mean[0]
 
     assert left_half_red > right_half_red
 
@@ -89,8 +87,8 @@ def test_build_diff_png_blur_suppresses_fine_texture_more_than_solid_blocks(tmp_
     with Image.open(out_png_path).convert("RGB") as diff_image:
         texture_region = diff_image.crop((0, 0, 30, 60))
         solid_region = diff_image.crop((30, 0, 60, 60))
-        texture_red = sum(px[0] for px in texture_region.getdata()) / (30 * 60)
-        solid_red = sum(px[0] for px in solid_region.getdata()) / (30 * 60)
+        texture_red = ImageStat.Stat(texture_region).mean[0]
+        solid_red = ImageStat.Stat(solid_region).mean[0]
 
     # Every pixel differs in both regions, but only the solid one should
     # still read as a strong, sharp diff after blurring.

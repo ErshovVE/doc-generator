@@ -5,8 +5,8 @@ description: "Run extract -> fill -> build on a real source PDF, render both sou
 
 Ported from this repo's Claude Code skill at `.claude/commands/compare-fill.md` -- read that
 file too if anything here is ambiguous, it's the source of truth and has more context than
-fits here. Take the PDF path and any `--seed`/`--locale`/`--page-index` values from the text
-typed after `/compare-fill`.
+fits here. Take the PDF path and any `--out`/`--seed`/`--locale`/`--page-index` values from the
+text typed after `/compare-fill`.
 
 Closes the loop between "docgen.extract/docgen.fill claims to reproduce a real document" and
 "does it actually look like it" -- extract -> fill -> build -> render the source PDF page and
@@ -30,13 +30,14 @@ made by actually looking at both images.
 
 ## Procedure
 
-1. Take the PDF path (required) and any `--seed`/`--locale`/`--page-index` overrides from the
-   text typed after `/compare-fill` (defaults: seed 42, locale ru_RU, page-index 0).
+1. Take the PDF path (required) and any `--out`/`--seed`/`--locale`/`--page-index` overrides
+   from the text typed after `/compare-fill` (defaults: out /app/out/compare-fill, seed 42,
+   locale ru_RU, page-index 0). Use these same values on every re-run in step 7.
 2. Run this shell command in the working directory (the doc-generator repo root, `/app` in
    this sandbox):
 
    ```
-   python -m docgen.samples.compare_to_source --pdf "<path>" --out /app/out/compare-fill --seed <S> --locale <L> --renderer libreoffice
+   python -m docgen.samples.compare_to_source --pdf "<path>" --out "<OUT>" --seed <S> --locale <L> --page-index <N> --renderer libreoffice
    ```
 
    `--renderer libreoffice` (requires a `soffice` install -- already present in this sandbox,
@@ -79,9 +80,12 @@ made by actually looking at both images.
    the right, scaled to the same width) and actually look at what it shows you -- don't assume
    from the code alone that a fix worked. **`read` cannot show you an image; it only returns
    raw bytes as text, which is useless for a PNG.** Call `view_image` on `diff_view.png` too if
-   a gap is subtle. Once you've formed your judgment from both, call `compact_context` before
-   moving on to steps 4-6 -- the images stay in conversation history otherwise and get resent
-   in full on every subsequent turn even though you no longer need them, for no benefit.
+   a gap is subtle. Once you've formed your judgment from both, write it down in one or two
+   plain-text sentences (what differs, where) before moving on to steps 4-6, so the finding
+   survives even if the images are later dropped from context. If your tool list has a
+   context-compaction tool, call it at this point -- the images otherwise stay in conversation
+   history and get resent in full on every subsequent turn for no benefit. If there is no such
+   tool, just continue; do not stop or retry looking for one.
 4. Find the single most visually significant remaining difference (page count/orientation
    first, then block presence/order, then alignment/indent, then font/size/color, then fine
    layout). Diagnose whether it's:
@@ -109,8 +113,8 @@ made by actually looking at both images.
    what went wrong and where.** A turn that ends on a tool result with no summary text is
    indistinguishable from a turn that silently did nothing at all -- this happened in
    practice with a smaller/free-tier model on this exact step, see "Known limitations" below.
-7. Re-run step 2, `view_image` `side_by_side_view.png`/`diff_view.png` again (then
-   `compact_context` again once judged), and go back to step 4. Stop when
+7. Re-run step 2, `view_image` `side_by_side_view.png`/`diff_view.png` again (then write the
+   judgment down and compact context again if available, as in step 3), and go back to step 4. Stop when
    it's close enough, or when a remaining gap is a structural limitation worth flagging rather
    than fixing right now (see "Known limitations" below for the ones already flagged).
    Summarize what you found and fixed at the end.
@@ -123,8 +127,9 @@ made by actually looking at both images.
   vs. the page's own margins. Most body text gets no override.
 - **Left-indent** -- `_detect_left_indent` catches a line indented well past the margin that
   isn't right-aligned or centered. Never set alongside `alignment`.
-- **Fill-in-the-blank underlines** -- forms draw these as thin vector rects, not text;
-  `_collect_blank_bars` finds them and attaches each to the line above it.
+- **Fill-in-the-blank underlines** -- forms draw these as thin vector rects/lines, not text;
+  `_collect_blank_bars` finds them and attaches each to the line above it. Rules inside a
+  detected table are its own borders and are dropped (not turned into blank lines).
 - **Real inter-block vertical spacing** -- `_assign_space_before` measures the actual gap
   between consecutive blocks instead of a fixed guess.
 - **Page geometry** -- `compute_page_geometry` sets real orientation, page size, and margins.
@@ -146,8 +151,10 @@ made by actually looking at both images.
   borders -- falls back to plain text + blank-bar extraction.
 - A page whose text layer is present but has a broken/garbled font encoding is not detected
   and never falls back to a vision backend.
-- Some fonts (Calibri, Verdana, Tahoma) have no truly metric-compatible open-source substitute
-  installed in this sandbox.
+- Some fonts (Verdana, Tahoma) have no truly metric-compatible open-source substitute installed
+  in this sandbox (Calibri is covered by Carlito).
+- Text outside a FieldSlot is copied verbatim into `filled.docx`, so an unflagged real value
+  (e.g. a person's name) from a real PDF survives unchanged -- don't share such output.
 - `classify.py`'s `postal_code` regex can over-match the integer part of a comma-decimal RU
   money amount; a bare 9-digit number is ambiguous between `kpp` and a BIK bank routing code.
 - A free/lite hosted model (confirmed with `gemini-3.1-flash-lite` over the OpenAI-compatible

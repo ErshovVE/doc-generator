@@ -188,3 +188,19 @@ def test_openai_adapter_translates_plain_text_response():
 
     assert result.content[0].type == "text"
     assert result.content[0].text == "transcribed text"
+
+
+def test_openai_adapter_reports_invalid_tool_arguments_clearly():
+    message = SimpleNamespace(content=None, tool_calls=[_FakeToolCall("extract_blocks", '{"blocks": [')])
+    raw_client = _FakeOpenAIRawClient(SimpleNamespace(choices=[SimpleNamespace(message=message)]))
+    client = _OpenAICompatibleClient(raw_client)
+    with pytest.raises(ValueError, match="extract_blocks"):
+        client.messages.create(model="m", max_tokens=10, messages=[])
+
+
+def test_openai_adapter_maps_length_finish_reason_to_max_tokens():
+    message = SimpleNamespace(content="partial", tool_calls=None)
+    choice = SimpleNamespace(message=message, finish_reason="length")
+    client = _OpenAICompatibleClient(_FakeOpenAIRawClient(SimpleNamespace(choices=[choice])))
+    response = client.messages.create(model="m", max_tokens=10, messages=[])
+    assert response.stop_reason == "max_tokens"

@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import re
 import time
+from email.utils import parsedate_to_datetime
 from typing import List, Optional, Tuple
+from urllib.parse import quote
 
 import requests
 from bs4 import BeautifulSoup, Tag
@@ -60,6 +62,27 @@ def _has_skip_class(tag: Tag) -> bool:
     return any(any(token in c for token in _SKIP_CLASS_TOKENS) for c in classes)
 
 
+# Upper bound on one Retry-After wait -- a misbehaving/hostile header must
+# not be able to park a generation run for hours.
+_MAX_RETRY_AFTER_S = 60.0
+
+
+def _retry_after_seconds(header_value: Optional[str], fallback: float) -> float:
+    """Retry-After is either delta-seconds or an HTTP-date (RFC 9110) --
+    float() alone raised ValueError on the date form."""
+    if not header_value:
+        return fallback
+    try:
+        seconds = float(header_value)
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(header_value)
+        except (TypeError, ValueError):
+            return fallback
+        seconds = retry_at.timestamp() - time.time()
+    return min(max(0.0, seconds), _MAX_RETRY_AFTER_S)
+
+
 def _get_with_retry(url: str, max_retries: int = 4, base_delay: float = 1.5) -> requests.Response:
     """Wikimedia's public API rate-limits generic User-Agents fairly
     aggressively -- a corpus generator hitting it in a tight loop *will*
@@ -74,8 +97,7 @@ def _get_with_retry(url: str, max_retries: int = 4, base_delay: float = 1.5) -> 
             time.sleep(base_delay * (2**attempt))
             continue
         if resp.status_code == 429 or resp.status_code >= 500:
-            retry_after = resp.headers.get("Retry-After")
-            delay = float(retry_after) if retry_after else base_delay * (2**attempt)
+            delay = _retry_after_seconds(resp.headers.get("Retry-After"), base_delay * (2**attempt))
             time.sleep(delay)
             continue
         resp.raise_for_status()
@@ -89,7 +111,9 @@ def _pick_random_title(lang: str) -> str:
 
 
 def _fetch_article_html(lang: str, title: str) -> str:
-    resp = _get_with_retry(f"{_API_ROOT.format(lang=lang)}/html/{title}")
+    # Percent-encoded as one path segment: a title like "AC/DC" or "C#"
+    # otherwise turns into a different path or a URL fragment.
+    resp = _get_with_retry(f"{_API_ROOT.format(lang=lang)}/html/{quote(title, safe='')}")
     return resp.text
 
 

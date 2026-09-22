@@ -35,6 +35,10 @@ endpoint will fail at request time, not at client construction:
                           extended thinking on those models; anthropic
                           provider ignores this -- it has no equivalent
                           switch here.)
+
+    LLM_MAX_TOKENS (optional, either provider -- output-token budget per
+                    llm_vision call, default 4096; raise it when extraction
+                    warns that a response was truncated at max_tokens)
 """
 from __future__ import annotations
 
@@ -141,10 +145,24 @@ class _OpenAICompatibleMessages:
 
         content: List[SimpleNamespace] = []
         for tool_call in getattr(message, "tool_calls", None) or []:
-            content.append(SimpleNamespace(type="tool_use", input=json.loads(tool_call.function.arguments)))
+            try:
+                tool_input = json.loads(tool_call.function.arguments or "{}")
+            except json.JSONDecodeError as exc:
+                # OpenAI-compatible endpoints (smaller hosted models in
+                # particular) do occasionally return malformed arguments --
+                # surface it as a clear error naming the tool, not a bare
+                # JSONDecodeError from deep inside the adapter.
+                raise ValueError(
+                    f"model returned invalid JSON arguments for tool {tool_call.function.name!r}: {exc}"
+                ) from exc
+            content.append(SimpleNamespace(type="tool_use", input=tool_input))
         if message.content:
             content.append(SimpleNamespace(type="text", text=message.content))
-        return SimpleNamespace(content=content)
+        # Mapped to the anthropic-shaped stop_reason llm_vision_backend.py
+        # checks for truncation.
+        finish_reason = getattr(response.choices[0], "finish_reason", None)
+        stop_reason = "max_tokens" if finish_reason == "length" else finish_reason
+        return SimpleNamespace(content=content, stop_reason=stop_reason)
 
 
 class _OpenAICompatibleClient:

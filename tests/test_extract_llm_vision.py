@@ -175,3 +175,14 @@ def test_analyze_real_api_smoke():
     backend = _LLMVisionBackend()
     blocks = backend.analyze(_tiny_image())
     assert isinstance(blocks, list)
+
+
+def test_truncated_response_warns(monkeypatch):
+    monkeypatch.setenv("LLM_MAX_TOKENS", "123")
+    structured = _tool_use_response([{"type": "paragraph", "text": "cut"}])
+    structured.stop_reason = "max_tokens"
+    client = _FakeClient([structured, _text_response("cut")])
+    backend = _LLMVisionBackend(client=client)
+    with pytest.warns(RuntimeWarning, match="truncated at max_tokens=123"):
+        backend.analyze(_tiny_image())
+    assert client.messages.calls[0]["max_tokens"] == 123

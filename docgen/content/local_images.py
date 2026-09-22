@@ -31,7 +31,11 @@ def list_local_images(dirs: List[str]) -> List[Path]:
         for candidate in base.rglob("*"):
             if candidate.is_file() and candidate.suffix.lower() in _IMAGE_EXTENSIONS:
                 paths.append(candidate)
-    return paths
+    # Sorted: rglob's order is filesystem-dependent (differs between NTFS
+    # and ext4, even between two copies of the same folder), and
+    # pick_local_image's seeded rng.choice indexes into this list -- the
+    # same seed must pick the same file on every machine.
+    return sorted(paths)
 
 
 def pick_local_image(paths: List[Path], rng: random.Random) -> Optional[ImageContent]:

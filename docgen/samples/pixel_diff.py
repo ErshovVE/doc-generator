@@ -11,9 +11,14 @@ layout instead of floating on a blank background).
     from docgen.samples.pixel_diff import build_diff_png
     build_diff_png(Path("original.png"), Path("generated.png"), Path("diff.png"))
 
-The right image is resized to the left image's exact size before
-diffing (same "left is the reference scale" convention
-build_side_by_side_png already uses) -- this is a heuristic visual aid,
+The right image is scaled to the left image's WIDTH, keeping its own
+aspect ratio (same "left is the reference scale" convention
+build_side_by_side_png already uses), then cropped -- or padded with
+white -- to the left image's height. Stretching it straight to the left's
+exact size (the old behavior) squashed a multi-page generated.png's whole
+flow into one page's height, which made the diff meaningless for any
+multi-page source; now its first page lines up with the single source
+page instead. This is a heuristic visual aid,
 not a pixel-perfect metric, since two different renderers (a PDF's own
 vector text vs. LibreOffice/mammoth's own rendering) never produce
 byte-identical output even from identical content; see
@@ -51,6 +56,17 @@ from PIL import Image, ImageChops, ImageFilter, ImageOps
 _BLUR_RADIUS_PX = 4.0  # tuned for the ~150 DPI renders compare_to_source.py produces
 
 
+def _fit_to_reference(image: Image.Image, reference_size: tuple) -> Image.Image:
+    """Scale `image` to reference_size's width (aspect ratio kept), then
+    crop or white-pad its bottom so it's exactly reference_size."""
+    ref_width, ref_height = reference_size
+    scaled_height = max(1, round(image.height * ref_width / image.width))
+    scaled = image.resize((ref_width, scaled_height))
+    canvas = Image.new("RGB", (ref_width, ref_height), "white")
+    canvas.paste(scaled.crop((0, 0, ref_width, min(scaled_height, ref_height))), (0, 0))
+    return canvas
+
+
 def build_diff_png(
     left_png_path: Path,
     right_png_path: Path,
@@ -59,7 +75,7 @@ def build_diff_png(
 ) -> None:
     left = Image.open(left_png_path).convert("RGB")
     right = Image.open(right_png_path).convert("RGB")
-    right_resized = right.resize(left.size)
+    right_resized = _fit_to_reference(right, left.size)
 
     blur = ImageFilter.GaussianBlur(radius=blur_radius)
     left_blurred = left.filter(blur)

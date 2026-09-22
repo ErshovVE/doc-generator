@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import io
 import math
-from datetime import date
+import random
+from datetime import date, timedelta
 from typing import Dict, List, Optional, Tuple
 
 from docx import Document
@@ -239,7 +240,10 @@ def _layout_table_grid(table_content: TableContent) -> Tuple[int, int, List[Plac
         for cell in row_cells:
             while occupied.get((r, c)):
                 c += 1
-            row_span = max(1, cell.row_span)
+            # Clamped to the rows that actually exist -- a malformed source
+            # (e.g. Wikipedia HTML with rowspan past the table's end) would
+            # otherwise make _render_table's merge() index a missing row.
+            row_span = max(1, min(cell.row_span, len(rows) - r))
             col_span = max(1, cell.col_span)
             for dr in range(row_span):
                 for dc in range(col_span):
@@ -404,7 +408,16 @@ def _add_table_block(
         caption_run.font.size = Pt(max(8, sampler.body_font_size() - 1))
 
     _render_table(container, table_content, sampler)
-    container.add_paragraph()  # breathing room so the next block doesn't hug the table
+    # Breathing room so the next block doesn't hug the table (and so two
+    # consecutive tables don't fuse into one in Word). For an extracted
+    # table (border_style set by docgen.extract) the source's real spacing
+    # already comes from the next block's space_before_pt, so the spacer is
+    # collapsed to a hairline instead of adding a full empty line of height.
+    spacer = container.add_paragraph()
+    if table_content.border_style is not None:
+        spacer.paragraph_format.space_before = Pt(0)
+        spacer.paragraph_format.space_after = Pt(0)
+        spacer.paragraph_format.line_spacing = Pt(1)
 
 
 def _add_image_block(
@@ -498,6 +511,24 @@ def _configure_section_page(section, sampler: StyleSampler) -> None:
         set_columns(section, column_count)
 
 
+# Window a seeded header/footer date is drawn from -- fixed, not relative
+# to today, so the same seed renders the same date on any day.
+_DOCUMENT_DATE_START = date(2015, 1, 1)
+_DOCUMENT_DATE_SPAN_DAYS = 365 * 10
+
+
+def _document_date(sampler: StyleSampler) -> date:
+    """The date a header/footer prints. With a seed it's derived from
+    that seed alone -- via its own Random, not sampler.rng, so drawing it
+    doesn't shift every later style decision -- making a seeded document
+    byte-for-byte reproducible regardless of when it's generated (it used
+    to embed date.today()). Unseeded runs keep today's date."""
+    if sampler.seed is None:
+        return date.today()
+    offset = random.Random(f"docgen-document-date-{sampler.seed}").randrange(_DOCUMENT_DATE_SPAN_DAYS)
+    return _DOCUMENT_DATE_START + timedelta(days=offset)
+
+
 def _configure_header_footer(doc: DocumentObject, section, title: str, sampler: StyleSampler) -> None:
     """Note: python-docx's add_section() strips the new section's own
     header/footer references so it "inherits" the prior section's by
@@ -508,7 +539,7 @@ def _configure_header_footer(doc: DocumentObject, section, title: str, sampler: 
     part. is_linked_to_previous = False forces a fresh, independent
     definition for this section before anything is written to it; it's a
     no-op for the document's first section, which already owns its own."""
-    today = date.today().isoformat()
+    today = _document_date(sampler).isoformat()
 
     if sampler.should_have_header():
         section.header.is_linked_to_previous = False

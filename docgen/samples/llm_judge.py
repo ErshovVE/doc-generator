@@ -17,6 +17,7 @@ opt-in `--judge` flag, never run automatically.
 from __future__ import annotations
 
 import base64
+import io
 from pathlib import Path
 from typing import Any, Dict
 
@@ -40,8 +41,25 @@ _JUDGE_PROMPT = (
 )
 
 
-def _image_block(png_path: Path) -> Dict[str, Any]:
-    data = base64.b64encode(png_path.read_bytes()).decode("ascii")
+# Long-side cap for each image sent to the judge. The full-resolution
+# renders don't fit vision-API limits for a multi-page generated.png
+# (150 DPI x several stacked pages blows past the ~8000px-per-side and
+# ~5MB-per-image caps), and the model downsamples far below this anyway
+# before it ever looks at the image.
+_JUDGE_MAX_DIMENSION_PX = 1568
+
+
+def _image_block(png_path: Path, max_dimension: int = _JUDGE_MAX_DIMENSION_PX) -> Dict[str, Any]:
+    from PIL import Image
+
+    with Image.open(png_path) as source:
+        scale = min(1.0, max_dimension / max(source.size))
+        image = source.convert("RGB")
+        if scale < 1.0:
+            image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))))
+        buffer = io.BytesIO()
+        image.quantize(colors=256, method=Image.Quantize.FASTOCTREE).save(buffer, format="PNG")
+    data = base64.b64encode(buffer.getvalue()).decode("ascii")
     return {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
 
 

@@ -59,3 +59,18 @@ def test_judge_render_fidelity_sends_all_three_images_and_returns_verdict_text(
     for block in image_blocks:
         assert block["source"]["media_type"] == "image/png"
         assert block["source"]["data"]  # non-empty base64 payload
+
+
+def test_image_block_downscales_a_tall_multi_page_render(tmp_path):
+    import base64
+    import io
+
+    from PIL import Image
+
+    from docgen.samples.llm_judge import _JUDGE_MAX_DIMENSION_PX, _image_block
+
+    tall = tmp_path / "generated.png"
+    Image.new("RGB", (1240, 9000), "white").save(tall)
+    block = _image_block(tall)
+    with Image.open(io.BytesIO(base64.b64decode(block["source"]["data"]))) as sent:
+        assert max(sent.size) == _JUDGE_MAX_DIMENSION_PX

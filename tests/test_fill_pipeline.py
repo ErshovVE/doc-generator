@@ -55,11 +55,19 @@ def test_substitute_slots_handles_multiple_slots_without_offset_drift():
     assert "12.05.2024" not in result
 
 
-def test_unknown_kind_keeps_original_text():
+def test_unknown_kind_is_scrambled_not_copied():
+    # A real value must never pass through verbatim just because its kind
+    # has no generator -- it becomes a same-shape random value instead.
     providers, kinds = _providers_and_kinds()
-    slot = FieldSlot(start=0, end=6, kind="not_a_real_kind", raw_text="XX-123")
+    raw = "XX-123456 Иван"
+    slot = FieldSlot(start=0, end=len(raw), kind="not_a_real_kind", raw_text=raw)
     value = _fill_value(providers, kinds, slot)
-    assert value == "XX-123"
+    assert value != raw
+    assert len(value) == len(raw)
+    assert value[2] == "-" and value[9] == " "
+    assert value[:2].isalpha() and value[:2].isupper() and value[:2].isascii()
+    assert value[3:9].isdigit()
+    assert value[10].isupper() and all(c.lower() in "абвгдежзийклмнопрстуфхцчшщъыьэюя" for c in value[10:])
 
 
 def test_fill_template_converts_heading_and_paragraph_blocks():

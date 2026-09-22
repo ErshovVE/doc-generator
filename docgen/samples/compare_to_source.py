@@ -65,7 +65,13 @@ def render_source_page_png(pdf_path: Path, page_index: int, out_png_path: Path, 
     via pdfplumber -- the ground truth to compare docgen's reproduction
     against."""
     with pdfplumber.open(str(pdf_path)) as pdf:
+        _check_page_index(pdf_path, page_index, len(pdf.pages))
         pdf.pages[page_index].to_image(resolution=resolution).save(str(out_png_path))
+
+
+def _check_page_index(pdf_path: Path, page_index: int, n_pages: int) -> None:
+    if not 0 <= page_index < n_pages:
+        raise ValueError(f"--page-index {page_index} is out of range: {pdf_path} has {n_pages} page(s)")
 
 
 _AGENT_VIEW_MAX_DIMENSION_PX = 1280
@@ -120,16 +126,15 @@ def build_side_by_side_png(left_png_path: Path, right_png_path: Path, out_png_pa
     each image just filling its own frame."""
     from PIL import Image
 
-    left = Image.open(left_png_path)
-    right = Image.open(right_png_path)
-    scale = left.width / right.width
-    right_scaled = right.resize((left.width, round(right.height * scale)))
+    with Image.open(left_png_path) as left, Image.open(right_png_path) as right:
+        scale = left.width / right.width
+        right_scaled = right.resize((left.width, round(right.height * scale)))
 
-    canvas_height = max(left.height, right_scaled.height)
-    gutter = 20
-    canvas = Image.new("RGB", (left.width + gutter + right_scaled.width, canvas_height), "white")
-    canvas.paste(left, (0, 0))
-    canvas.paste(right_scaled, (left.width + gutter, 0))
+        canvas_height = max(left.height, right_scaled.height)
+        gutter = 20
+        canvas = Image.new("RGB", (left.width + gutter + right_scaled.width, canvas_height), "white")
+        canvas.paste(left, (0, 0))
+        canvas.paste(right_scaled, (left.width + gutter, 0))
     canvas.save(str(out_png_path))
 
 
