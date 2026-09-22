@@ -10,6 +10,8 @@ whether to fall back to a vision backend instead (see docgen/extract/pipeline.py
 """
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -65,7 +67,12 @@ def compute_page_geometry(page: TemplatePage, page_blocks: List[TemplateBlock]) 
     bboxes = [b.bbox for b in page_blocks if b.bbox is not None]
     if not bboxes:
         return
-    content_x0 = min(bbox[0] for bbox in bboxes)
+    # Left margin from text, not tables, when there is text: a bordered
+    # table's rules sit a cell-padding's width LEFT of the margin by
+    # default (so its cell text lines up with the body text), and taking
+    # that edge as the margin shifted the whole generated page left by it.
+    text_x0s = [b.bbox[0] for b in page_blocks if b.bbox is not None and b.type not in ("table", "image")]
+    content_x0 = min(text_x0s) if text_x0s else min(bbox[0] for bbox in bboxes)
     content_top = min(bbox[1] for bbox in bboxes)
     content_x1 = max(bbox[2] for bbox in bboxes)
     content_bottom = max(bbox[3] for bbox in bboxes)
@@ -86,23 +93,58 @@ def compute_page_geometry(page: TemplatePage, page_blocks: List[TemplateBlock]) 
     page.margin_right_pt = max(0.0, round(min(page.width_pt - content_x1, page.width_pt * _MAX_TRAILING_MARGIN_FRACTION), 1))
     page.margin_bottom_pt = max(0.0, round(min(page.height_pt - content_bottom, page.height_pt * _MAX_TRAILING_MARGIN_FRACTION), 1))
 
-# Substring match against a PDF fontname (already lowercased, subset tag
-# stripped) -> the nearest docgen/style.py::DEFAULT_FONTS entry known to
-# render/substitute safely in both Word and LibreOffice. Order matters:
-# checked top to bottom, first hit wins ("helvetica" before a hypothetical
-# "helveticaneue" variant would still match the same entry either way, but
-# keep the more specific names first as this list grows).
+# Substring match against a PDF fontname (lowercased, subset tag and all
+# spaces/hyphens/underscores stripped -- "DejaVu Serif", "DejaVuSerif" and
+# "Dejavu-Serif" all become "dejavuserif") -> the family to write into the
+# .docx. Order matters: checked top to bottom, first hit wins, so more
+# specific names come first ("arialnarrow" before "arial", "dejavusansmono"
+# before "dejavusans", "ptastraserif" before "ptserif").
+#
+# Metric-compatible clones map to the family they clone, since that's what
+# the .docx should say and every renderer substitutes it back correctly:
+# Liberation/Tinos/Arimo/Cousine, the URW Nimbus fonts Ghostscript embeds,
+# GNU FreeFont, Carlito/Caladea, and PT Astra Serif (the Russian
+# government's Times New Roman replacement). Families with no metric
+# twin among the Word core fonts (DejaVu, PT Sans/Serif) keep their own
+# name: mapping DejaVu Serif to Times New Roman -- the old fallback for any
+# unrecognized font -- made every line of such a document visibly narrower
+# than the source. Those families are installed in docker/Dockerfile; a
+# Word machine without them substitutes a similar font.
 _FONT_NAME_HINTS: List[Tuple[str, str]] = [
+    ("ptastraserif", "Times New Roman"),
+    ("ptastrasans", "Arial"),
     ("times", "Times New Roman"),
+    ("tinos", "Times New Roman"),
+    ("liberationserif", "Times New Roman"),
+    ("nimbusroman", "Times New Roman"),
+    ("freeserif", "Times New Roman"),
     ("georgia", "Georgia"),
     ("cambria", "Cambria"),
+    ("caladea", "Cambria"),
     ("calibri", "Calibri"),
+    ("carlito", "Calibri"),
     ("verdana", "Verdana"),
     ("tahoma", "Tahoma"),
     ("consolas", "Courier New"),
     ("courier", "Courier New"),
+    ("cousine", "Courier New"),
+    ("liberationmono", "Courier New"),
+    ("nimbusmono", "Courier New"),
+    ("freemono", "Courier New"),
+    ("dejavusansmono", "DejaVu Sans Mono"),
+    ("dejavuserif", "DejaVu Serif"),
+    ("dejavusans", "DejaVu Sans"),
+    ("ptserif", "PT Serif"),
+    ("ptsans", "PT Sans"),
+    ("ptmono", "PT Mono"),
+    ("arialnarrow", "Arial Narrow"),
+    ("liberationsansnarrow", "Arial Narrow"),
     ("arial", "Arial"),
     ("helvetica", "Arial"),
+    ("arimo", "Arial"),
+    ("liberationsans", "Arial"),
+    ("nimbussans", "Arial"),
+    ("freesans", "Arial"),
 ]
 
 
@@ -115,6 +157,8 @@ def _normalize_font_name(raw_fontname: Optional[str]) -> Optional[str]:
     if not raw_fontname:
         return None
     name = raw_fontname.split("+", 1)[-1].lower()
+    for separator in (" ", "-", "_"):
+        name = name.replace(separator, "")
     for hint, safe_name in _FONT_NAME_HINTS:
         if hint in name:
             return safe_name
@@ -295,19 +339,172 @@ def _assign_space_before(blocks: List[TemplateBlock]) -> None:
     (_TIGHT_LINE_GAP_PT), so a tight group of lines gets ~0 extra space
     and a deliberate blank-line separator gets it reproduced close to its
     real size, instead of docgen.fill applying the same fixed spacing
-    everywhere regardless of what the source actually did."""
-    prev_bottom: Optional[float] = None
+    everywhere regardless of what the source actually did.
+
+    Blocks in a side-by-side column (`column` set, see
+    _assign_side_by_side_columns) are measured against the previous block
+    of the SAME column -- each column renders as its own cell, stacked
+    independently -- and the first block after a column region against
+    the lowest point of either column."""
+    flow_bottom: Optional[float] = None
+    column_bottoms: Dict[int, float] = {}
+    region_start_bottom: Optional[float] = None
+    region_top = 0.0
     for block in blocks:
         if block.bbox is None:
             continue
+        if block.column is None:
+            if column_bottoms:
+                flow_bottom = max([b for b in column_bottoms.values()] + ([flow_bottom] if flow_bottom is not None else []))
+                column_bottoms = {}
+            prev_bottom = flow_bottom
+        else:
+            if not column_bottoms:
+                region_start_bottom = flow_bottom
+                region_top = block.bbox[1]
+            prev_bottom = column_bottoms.get(block.column, region_start_bottom)
         top = block.bbox[1]
         if prev_bottom is not None:
             gap = top - prev_bottom
-            if gap > _TIGHT_LINE_GAP_PT:
-                block.space_before_pt = round(gap - _TIGHT_LINE_GAP_PT, 1)
-            else:
-                block.space_before_pt = 0.0
-        prev_bottom = _effective_bottom_pt(block)
+            # The full gap, not gap minus the threshold: prev_bottom is
+            # already a rendered line's bottom (_effective_bottom_pt), so
+            # subtracting _TIGHT_LINE_GAP_PT on top counted the normal line
+            # advance twice -- measured with docgen/samples/layout_metric.py,
+            # every spaced line came out ~4.4pt higher than its source,
+            # adding up to a 20pt drift by the fifth line. The threshold
+            # still snaps a tight group's small gaps to exactly 0.
+            block.space_before_pt = round(gap, 1) if gap > _TIGHT_LINE_GAP_PT else 0.0
+        elif block.column is None:
+            # The page's first block sits right at the top margin (which
+            # compute_page_geometry measured from this very block) -- no
+            # extra gap. Left unset, the builder's sampled default (4pt in
+            # docgen.fill) pushed every page's content down by that much.
+            block.space_before_pt = 0.0
+        elif block.column not in column_bottoms:
+            # A column's first block in a region that opens the page: both
+            # cells start at the region's top, so this column's own offset
+            # below that top is its whole spacing (e.g. a right column that
+            # starts one line below a title in the left column).
+            block.space_before_pt = round(max(0.0, top - region_top), 1)
+        bottom = _effective_bottom_pt(block)
+        if block.column is None:
+            flow_bottom = bottom
+        else:
+            column_bottoms[block.column] = bottom
+
+
+# Two-column layout detection (_detect_column_split / _split_line_at_column
+# / _assign_side_by_side_columns). A right column is a set of at least
+# _MIN_COLUMN_PAIR_ROWS lines that start at one shared x (within
+# _COLUMN_X_TOLERANCE_PT) well right of the margin, each with a left-column
+# line beside it at about the same height -- that last condition is what
+# separates real columns from an ordinary indented block. The two columns'
+# lines don't have to share rows: real columns flow independently (their
+# baselines are routinely offset by a fraction of a line).
+_MIN_COLUMN_PAIR_ROWS = 3
+_COLUMN_X_TOLERANCE_PT = 4.0
+_MIN_COLUMN_OFFSET_PT = 80.0
+# A word gap this wide that contains the column split separates the two
+# columns even though it's far below _COLUMN_GAP_MIN_PT (a left-column
+# line that runs almost up to the right column).
+_MIN_SPLIT_WORD_GAP_PT = 8.0
+
+_BBox = Tuple[float, float, float, float]
+
+
+def _has_neighbor_beside(bbox: _BBox, others: List[_BBox]) -> bool:
+    """Some bbox in `others` sits at about the same height as `bbox` --
+    their vertical centers within one line height of each other."""
+    height = bbox[3] - bbox[1]
+    center = (bbox[1] + bbox[3]) / 2
+    return any(abs((o[1] + o[3]) / 2 - center) <= max(height, o[3] - o[1]) for o in others)
+
+
+def _detect_column_split(bboxes: List[_BBox], left_margin: float) -> Optional[float]:
+    """The x where a side-by-side right column starts, or None."""
+    starts = sorted(b[0] for b in bboxes if b[0] - left_margin >= _MIN_COLUMN_OFFSET_PT)
+    best: Optional[float] = None
+    best_pairs = 0
+    for i, start in enumerate(starts):
+        cluster_top = start + _COLUMN_X_TOLERANCE_PT
+        if i > 0 and starts[i - 1] >= start - _COLUMN_X_TOLERANCE_PT:
+            continue  # this cluster was already counted from an earlier start
+        right = [b for b in bboxes if start - 0.01 <= b[0] <= cluster_top]
+        left = [b for b in bboxes if b[2] <= start - 1.0]
+        pairs = sum(1 for b in right if _has_neighbor_beside(b, left))
+        if pairs > best_pairs:
+            best, best_pairs = start, pairs
+    return best if best_pairs >= _MIN_COLUMN_PAIR_ROWS else None
+
+
+def _split_line_at_column(line: List[Dict[str, Any]], split: float) -> List[List[Dict[str, Any]]]:
+    """Cut a line whose words straddle the column split at the word gap
+    that contains it, when that gap is wider than normal word spacing."""
+    ordered = sorted(line, key=lambda w: w["x0"])
+    for i in range(1, len(ordered)):
+        prev_word, word = ordered[i - 1], ordered[i]
+        if (
+            prev_word["x1"] < split <= word["x0"] + _COLUMN_X_TOLERANCE_PT
+            and word["x0"] - prev_word["x1"] >= _MIN_SPLIT_WORD_GAP_PT
+        ):
+            return [ordered[:i], ordered[i:]]
+    return [line]
+
+
+def _assign_side_by_side_columns(blocks: List[TemplateBlock], left_margin: float, split: Optional[float]) -> None:
+    """Tags the blocks of each two-column region with `column` 0/1 plus
+    `column_x0_pt`, so docgen/builder.py renders the two sides next to
+    each other (a borderless layout table) instead of stacking every
+    right-column line under the left column's -- a document header with
+    the addressee on the left and payment details on the right, or a
+    key/value form with values at a fixed x.
+
+    A region is a maximal run of text blocks (top-to-bottom) that each sit
+    entirely on one side of `split`, with at least _MIN_COLUMN_PAIR_ROWS
+    right-column blocks that have a left-column block beside them. A
+    table/image, or a line crossing the split (a full-width paragraph),
+    ends the region. Indents are re-based on the block's own column, and
+    "center" alignment (measured against the whole page) is dropped
+    inside a column, where it no longer means anything."""
+    if split is None:
+        return
+
+    def side(block: TemplateBlock) -> Optional[int]:
+        if block.type not in ("paragraph", "heading") or block.bbox is None or block.right_tab_stop_pt is not None:
+            return None
+        if block.bbox[0] >= split - _COLUMN_X_TOLERANCE_PT:
+            return 1
+        if block.bbox[2] <= split:
+            return 0
+        return None
+
+    def flush(region: List[TemplateBlock]) -> None:
+        left = [b.bbox for b in region if side(b) == 0]
+        pairs = sum(1 for b in region if side(b) == 1 and _has_neighbor_beside(b.bbox, left))
+        if pairs < _MIN_COLUMN_PAIR_ROWS:
+            return
+        for block in region:
+            column = side(block)
+            column_x0 = left_margin if column == 0 else split
+            block.column = column
+            block.column_x0_pt = round(column_x0, 1)
+            # "center" was judged against the whole page, and "right" on a
+            # line that starts right at its column's edge is just a
+            # column-left line that happens to reach the page's right edge.
+            if block.alignment == "center" or (
+                block.alignment == "right" and abs(block.bbox[0] - column_x0) <= _COLUMN_X_TOLERANCE_PT
+            ):
+                block.alignment = None
+            block.left_indent_pt = _detect_left_indent(block.bbox[0], column_x0, block.alignment)
+
+    region: List[TemplateBlock] = []
+    for block in blocks:
+        if side(block) is not None:
+            region.append(block)
+        else:
+            flush(region)
+            region = []
+    flush(region)
 
 
 def _collect_blank_bars(page: Any) -> List[Dict[str, float]]:
@@ -337,11 +534,147 @@ def _collect_blank_bars(page: Any) -> List[Dict[str, float]]:
     return bars
 
 
+# A form checkbox: a small, (nearly) square vector rect -- bigger than a
+# blank-bar's thickness, smaller than any real box/cell. Checked when a mark
+# sits inside it: an "X"/tick glyph, a filled inner square, or a line.
+_CHECKBOX_MIN_SIDE_PT = 5.0
+_CHECKBOX_MAX_SIDE_PT = 16.0
+_CHECKBOX_MAX_SIDE_DIFF_PT = 1.5
+_CHECKBOX_MARK_CHARS = {"x", "X", "\u00d7", "v", "V", "\u2713", "\u2714", "\u2715", "\u2716", "\u2717", "\u2718"}
+
+
+def _inside(inner: Dict[str, float], outer: Dict[str, float], tolerance: float = 1.0) -> bool:
+    return (
+        inner["x0"] >= outer["x0"] - tolerance and inner["x1"] <= outer["x1"] + tolerance
+        and inner["top"] >= outer["top"] - tolerance and inner["bottom"] <= outer["bottom"] + tolerance
+    )
+
+
+def _same_bbox(a: Dict[str, float], b: Dict[str, float], tolerance: float = 1.0) -> bool:
+    return all(abs(a[key] - b[key]) <= tolerance for key in ("x0", "x1", "top", "bottom"))
+
+
+def _collect_checkbox_words(
+    page: Any, words: List[Dict[str, Any]], exclude_bboxes: List[tuple], font_size: float
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Checkboxes are drawn, not typed -- pdfplumber's word extraction never
+    sees them, and the schema had no way to represent one, so a form's
+    "☐ Male ☐ Female" came out as "Male Female". Each checkbox rect becomes
+    a pseudo-word "☐" (or "☒" when a mark is found inside it) at the box's
+    own position, so it flows through line grouping, column splitting and
+    styling exactly like a real word; classify.py then turns it into a
+    "checkbox" FieldSlot whose state docgen.fill re-rolls.
+
+    Returns (checkbox pseudo-words, `words` minus any mark glyph consumed
+    as a checkbox's "checked" state). Rects inside `exclude_bboxes`
+    (tables) are skipped -- a tiny table cell is not a checkbox."""
+    candidates = []
+    for rect in page.rects:
+        width = rect["x1"] - rect["x0"]
+        height = rect["bottom"] - rect["top"]
+        if not (_CHECKBOX_MIN_SIDE_PT <= width <= _CHECKBOX_MAX_SIDE_PT and _CHECKBOX_MIN_SIDE_PT <= height <= _CHECKBOX_MAX_SIDE_PT):
+            continue
+        if abs(width - height) > _CHECKBOX_MAX_SIDE_DIFF_PT:
+            continue
+        center_x, center_y = (rect["x0"] + rect["x1"]) / 2, (rect["top"] + rect["bottom"]) / 2
+        if any(_point_in_bbox(center_x, center_y, bbox) for bbox in exclude_bboxes):
+            continue
+        candidates.append({"x0": rect["x0"], "x1": rect["x1"], "top": rect["top"], "bottom": rect["bottom"], "checked": False})
+
+    # Largest first, so a square nested inside another one (a filled check
+    # mark drawn as its own inner rect) is seen after its outer box and
+    # marks it checked instead of becoming a second checkbox.
+    candidates.sort(key=lambda b: (b["x1"] - b["x0"]) * (b["bottom"] - b["top"]), reverse=True)
+    boxes: List[Dict[str, Any]] = []
+    for candidate in candidates:
+        outer = next((box for box in boxes if _inside(candidate, box)), None)
+        if outer is not None:
+            outer["checked"] = True
+        else:
+            boxes.append(candidate)
+
+    consumed: set = set()
+    for box in boxes:
+        box_area = (box["x1"] - box["x0"]) * (box["bottom"] - box["top"])
+        for rect in page.rects:
+            rect_area = (rect["x1"] - rect["x0"]) * (rect["bottom"] - rect["top"])
+            if rect.get("fill") and rect_area < box_area * 0.8 and _inside(rect, box):
+                box["checked"] = True
+        for line in page.lines:
+            if _inside(line, box):
+                box["checked"] = True  # an "X" or tick drawn as line segments
+        for curve in getattr(page, "curves", []):
+            # A curve tracing the box's own outline (some producers draw the
+            # square as a path, not a rect) is the box itself, not a mark.
+            if _inside(curve, box) and not _same_bbox(curve, box):
+                box["checked"] = True
+        for index, word in enumerate(words):
+            if word["text"] in _CHECKBOX_MARK_CHARS and _inside(word, box, tolerance=2.0):
+                box["checked"] = True
+                consumed.add(index)
+
+    checkbox_words = [
+        {
+            "text": "\u2612" if box["checked"] else "\u2610",
+            "x0": box["x0"], "x1": box["x1"], "top": box["top"], "bottom": box["bottom"],
+            # The surrounding text's size, not the box's own height: a
+            # pseudo-word with a larger "size" would make its whole line
+            # look like a heading to _is_heading_line.
+            "size": font_size, "fontname": "", "non_stroking_color": None,
+        }
+        for box in boxes
+    ]
+    remaining = [word for index, word in enumerate(words) if index not in consumed]
+    return checkbox_words, remaining
+
+
 def has_text_layer(page: Any) -> bool:
     """True if extract_text() yields a non-trivial amount of real text --
     scanned/photographed pages have no text layer at all, only an image."""
     text = page.extract_text() or ""
     return len(text.strip()) >= _MIN_TEXT_LAYER_CHARS
+
+
+# pdfminer's placeholder for a glyph it couldn't map to Unicode (no or
+# broken ToUnicode CMap).
+_CID_PLACEHOLDER_RE = re.compile(r"\(cid:\d+\)")
+# Fraction of a page's non-space characters that must look broken before
+# its text layer is distrusted -- well above the stray symbol or accented
+# letter real text has.
+_GARBLED_TEXT_RATIO = 0.3
+# Accented Latin-1 letters (À-ÿ): what Cyrillic text decoded with the wrong
+# single-byte code page turns into ("Привет" -> "Ïðèâåò").
+_LATIN1_ACCENTED_RANGE = ("\u00c0", "\u00ff")
+
+
+def garbled_text_ratio(text: str) -> float:
+    """Share of `text`'s non-space characters that look like a broken font
+    encoding rather than real text: pdfminer "(cid:N)" placeholders,
+    private-use/unassigned/control characters and U+FFFD, and -- when
+    they dominate the page's letters -- accented Latin-1 letters, the
+    signature of Cyrillic mis-decoded through a Western code page."""
+    cid_chars = sum(len(m.group(0)) for m in _CID_PLACEHOLDER_RE.finditer(text))
+    rest = _CID_PLACEHOLDER_RE.sub("", text)
+    chars = [c for c in rest if not c.isspace()]
+    total = len(chars) + cid_chars
+    if total == 0:
+        return 0.0
+    broken = sum(1 for c in chars if c == "\ufffd" or unicodedata.category(c) in ("Co", "Cn", "Cc", "Cs"))
+    letters = [c for c in chars if c.isalpha()]
+    lo, hi = _LATIN1_ACCENTED_RANGE
+    accented = sum(1 for c in letters if lo <= c <= hi)
+    if letters and accented / len(letters) > _GARBLED_TEXT_RATIO:
+        broken += accented
+    return (broken + cid_chars) / total
+
+
+def text_layer_is_garbled(page: Any) -> bool:
+    """True when the page HAS a text layer (see has_text_layer) but its
+    characters are mostly not real text -- a font with no or a corrupt
+    ToUnicode CMap. has_text_layer alone only counts characters, so such a
+    page used to be extracted as confident garbage instead of falling back
+    to a vision backend (see docgen/extract/pipeline.py)."""
+    return garbled_text_ratio(page.extract_text() or "") > _GARBLED_TEXT_RATIO
 
 
 def _point_in_bbox(x: float, y: float, bbox: tuple) -> bool:
@@ -405,6 +738,10 @@ def _split_line_by_column_gap(
         if (
             current and prev_x1 is not None and (word["x0"] - prev_x1) > _COLUMN_GAP_MIN_PT
             and not _gap_has_blank_bar(prev_x1, word["x0"], band_top, band_bottom, blank_bars)
+            # A label followed by checkbox options ("Пол:   ☐ М   ☐ Ж") is
+            # one form row, however wide its gaps -- kept together and laid
+            # out with tab stops instead (_line_text_and_tab_stops).
+            and word["text"] not in _CHECKBOX_GLYPHS
         ):
             fragments.append(current)
             current = []
@@ -464,10 +801,36 @@ def _is_heading_line(line: List[Dict[str, Any]], modal_size: float) -> bool:
     return max_size >= modal_size * _HEADING_SIZE_RATIO or (is_bold and max_size >= modal_size)
 
 
+_CHECKBOX_GLYPHS = ("\u2610", "\u2612")
+# A gap at least this wide before a checkbox option becomes a tab to the
+# option's real x (see _line_text_and_tab_stops) instead of one space.
+_CHECKBOX_TAB_GAP_PT = 12.0
+
+
+def _line_text_and_tab_stops(line: List[Dict[str, Any]]) -> Tuple[str, Optional[List[float]]]:
+    """The line's words joined by spaces -- except that a wide gap before
+    a checkbox glyph becomes a tab, with a left tab stop at that
+    checkbox's own x (PDF points from the page's left edge), so a form
+    row's options keep their source columns."""
+    ordered = sorted(line, key=lambda w: w["x0"])
+    parts: List[str] = []
+    stops: List[float] = []
+    for i, word in enumerate(ordered):
+        if i:
+            gap = word["x0"] - ordered[i - 1]["x1"]
+            if word["text"] in _CHECKBOX_GLYPHS and gap >= _CHECKBOX_TAB_GAP_PT:
+                parts.append("\t")
+                stops.append(round(word["x0"], 1))
+            else:
+                parts.append(" ")
+        parts.append(word["text"])
+    return "".join(parts), (stops or None)
+
+
 def _line_to_block(
     line: List[Dict[str, Any]], page_index: int, modal_size: float, left_margin: float, right_edge: float
 ) -> TemplateBlock:
-    text = " ".join(w["text"] for w in line)
+    text, tab_stops_pt = _line_text_and_tab_stops(line)
     x0 = min(w["x0"] for w in line)
     x1 = max(w["x1"] for w in line)
     top = min(w["top"] for w in line)
@@ -497,10 +860,13 @@ def _line_to_block(
         color_rgb=color_rgb,
         left_indent_pt=left_indent_pt,
         alignment=alignment,
+        tab_stops_pt=tab_stops_pt,
     )
 
 
-def _merge_same_row_right_aligned_pairs(blocks: List[TemplateBlock]) -> List[TemplateBlock]:
+def _merge_same_row_right_aligned_pairs(
+    blocks: List[TemplateBlock], column_split: Optional[float] = None
+) -> List[TemplateBlock]:
     """A label-left/date-or-location-right line (a resume's "JSC GREENATOM
     ... Moscow, Russia", or "Senior MLE ... July 2024 - August 2026")
     lands in pdfplumber's word extraction as two unrelated same-y-band
@@ -535,6 +901,10 @@ def _merge_same_row_right_aligned_pairs(blocks: List[TemplateBlock]) -> List[Tem
         if (
             same_row
             and next_block.alignment == "right"
+            # A right fragment starting at a detected column boundary is a
+            # right-COLUMN line (_assign_side_by_side_columns places it),
+            # not a right-flush date/location on a label's row.
+            and not (column_split is not None and abs(next_block.bbox[0] - column_split) <= _COLUMN_X_TOLERANCE_PT)
             and block.alignment is None
             and block.text
             and next_block.text
@@ -605,6 +975,21 @@ def _table_column_widths_pt(table: Any) -> Optional[List[float]]:
         return None
 
 
+def _table_row_heights_pt(table: Any) -> Optional[List[float]]:
+    """Each row's real height in the source PDF, from pdfplumber's own
+    detected row boundaries (table.rows, each a CellGroup spanning that
+    row's cells) -- the row counterpart of _table_column_widths_pt."""
+    rows = table.rows
+    if not rows:
+        return None
+    try:
+        return [round(row.bbox[3] - row.bbox[1], 1) for row in rows]
+    except ValueError:
+        # A row with every cell None has no bbox (same case as a fully
+        # blank column in _table_column_widths_pt).
+        return None
+
+
 def _table_font_size_pt(page: Any, table: Any) -> Optional[float]:
     """This table's own modal font size, from the real words inside its
     bbox -- a real form/receipt routinely sets a table's text noticeably
@@ -633,6 +1018,7 @@ def _table_to_block(table: Any, page_index: int, page: Any) -> TemplateBlock:
         table_border_style=_classify_table_border_style(page, table),
         table_column_widths_pt=_table_column_widths_pt(table),
         table_font_size_pt=_table_font_size_pt(page, table),
+        table_row_heights_pt=_table_row_heights_pt(table),
     )
 
 
@@ -651,6 +1037,8 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
         if not any(_point_in_bbox((w["x0"] + w["x1"]) / 2, (w["top"] + w["bottom"]) / 2, bbox) for bbox in table_bboxes)
     ]
     modal_size = _modal_body_size(body_words)
+    checkbox_words, body_words = _collect_checkbox_words(page, body_words, table_bboxes, modal_size)
+    body_words = body_words + checkbox_words
     # Collected before line-grouping (not after, as with the blank-bar
     # ATTACH pass just below) -- _group_words_into_lines needs to know
     # where a blank already fills a wide gap so it doesn't mistake a
@@ -668,9 +1056,15 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
     ]
     lines = _group_words_into_lines(body_words, blank_bars)
     left_margin, right_edge = _text_margins(lines)
+    column_split = _detect_column_split(
+        [(min(w["x0"] for w in l), min(w["top"] for w in l), max(w["x1"] for w in l), max(w["bottom"] for w in l)) for l in lines],
+        left_margin,
+    )
+    if column_split is not None:
+        lines = [fragment for line in lines for fragment in _split_line_at_column(line, column_split)]
 
     line_blocks = [_line_to_block(line, page_index, modal_size, left_margin, right_edge) for line in lines]
-    line_blocks = _merge_same_row_right_aligned_pairs(line_blocks)
+    line_blocks = _merge_same_row_right_aligned_pairs(line_blocks, column_split)
 
     # Fill-in-the-blank underlines each attach to whichever line block sits
     # directly above it on the same visual row ("Label: ______"); a bar
@@ -736,5 +1130,6 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
 
     entries.sort(key=lambda pair: pair[0])
     final_blocks = [block for _, block in entries]
+    _assign_side_by_side_columns(final_blocks, left_margin, column_split)
     _assign_space_before(final_blocks)
     return final_blocks

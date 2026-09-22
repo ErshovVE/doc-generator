@@ -18,7 +18,7 @@ import yaml
 from PIL import Image
 
 from .classify import classify_text
-from .pdf_layout import compute_page_geometry, extract_page_blocks, has_text_layer
+from .pdf_layout import compute_page_geometry, extract_page_blocks, has_text_layer, text_layer_is_garbled
 from .render import render_pages
 from .schema import TemplateBlock, TemplateDocument, TemplatePage
 from .vision_backends import get_vision_backend
@@ -31,6 +31,24 @@ def _classify_block_in_place(block: TemplateBlock) -> None:
         for row in block.table_rows:
             for cell in row:
                 cell.slots = classify_text(cell.text)
+
+
+def _use_vision_for_garbled_page(plumber_page, page_index: int, vision_backend_name: str) -> bool:
+    """A text layer that exists but is garbage (broken font encoding, see
+    pdf_layout.text_layer_is_garbled) goes to the vision backend, like a
+    scanned page. With no vision backend configured there's nothing better
+    to fall back to, so the native (garbled) extraction is kept -- its
+    positions/fonts are still right -- and a warning says what to do."""
+    if not text_layer_is_garbled(plumber_page):
+        return False
+    if vision_backend_name == "none":
+        print(
+            f"WARNING: page {page_index}: the text layer looks garbled (broken font encoding); "
+            "extracting it anyway -- pass --vision-backend llm_vision to read this page from its image instead"
+        )
+        return False
+    print(f"page {page_index}: garbled text layer, using the {vision_backend_name!r} vision backend")
+    return True
 
 
 def extract_template(
@@ -56,7 +74,9 @@ def extract_template(
 
         with pdfplumber.open(str(pdf_path)) as pdf:
             for page_index, (plumber_page, image) in enumerate(zip(pdf.pages, page_images)):
-                if has_text_layer(plumber_page):
+                if has_text_layer(plumber_page) and not _use_vision_for_garbled_page(
+                    plumber_page, page_index, vision_backend_name
+                ):
                     page_blocks = extract_page_blocks(plumber_page, page_index)
                 else:
                     page_blocks = backend.analyze(image)

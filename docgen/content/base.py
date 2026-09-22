@@ -53,6 +53,10 @@ class TableContent:
     # font size (routinely smaller than the surrounding body text) has to
     # be reproduced, not left to the sampler's normal body font size.
     font_size_pt: Optional[float] = None
+    # Each row's real minimum height (PDF points) -- see
+    # docgen/extract/schema.py's table_row_heights_pt. None keeps the
+    # builder's normal auto-height rows.
+    row_heights_pt: Optional[List[float]] = None
 
 
 @dataclass
@@ -137,3 +141,11 @@ class ContentBlock:
     # same-row label-left/date-or-location-right line pdfplumber's own
     # extraction always sees as two unrelated fragments).
     right_tab_stop_pt: Optional[float] = None
+    # Where this block's column starts (PDF points from the page's left
+    # edge), for a block pdf_layout.py placed in a side-by-side column --
+    # see docgen/extract/schema.py's matching field. Used by
+    # docgen/builder.py::_render_column_group to size the layout table.
+    column_x0_pt: Optional[float] = None
+    # Left tab stops (PDF points from the page's left edge) for the "\t"s
+    # in `text` -- see docgen/extract/schema.py's matching field.
+    tab_stops_pt: Optional[List[float]] = None

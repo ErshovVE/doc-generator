@@ -19,7 +19,10 @@ generator is a judgment call, not a pixel-diff threshold -- two different
 renderers (a PDF's own vector text vs. mammoth+Chromium's HTML/CSS) will
 never produce byte-identical pixels even from identical OOXML.
 
-With `--renderer libreoffice` the comparison is page by page: source
+With `--renderer libreoffice` it also writes filled.pdf and
+layout_metrics.json -- a 0..1 layout-fidelity score per page and overall
+(docgen/samples/layout_metric.py), also printed -- and the comparison is
+page by page: source
 page N vs generated page N (docgen.builder starts a new .docx page
 wherever the source's page_index changes), each pair written to
 pages/{original,generated,side_by_side,diff}_page_NNN.png; the top-level
@@ -66,11 +69,9 @@ from ..style import StyleSampler, fill_style_config
 from .llm_judge import judge_render_fidelity
 from .pixel_diff import build_diff_png
 from .preview import render_preview_png
-from .render_via_libreoffice import (
-    rasterize_pdf_pages,
-    render_docx_page_images_via_libreoffice,
-    stack_pages_png,
-)
+from ..convert import convert_docx_to_pdf, find_soffice
+from .layout_metric import measure_layout_fidelity, write_report
+from .render_via_libreoffice import rasterize_pdf_pages, stack_pages_png
 
 _SOURCE_RENDER_RESOLUTION_DPI = 150
 
@@ -160,8 +161,17 @@ def _blank_like(reference: "Image.Image") -> "Image.Image":
     return Image.new("RGB", reference.size, "white")
 
 
+def _render_filled_pdf(docx_path: Path, out_dir: Path) -> Path:
+    """filled.docx -> filled.pdf next to it, via LibreOffice -- kept (not
+    a temp file) because both the page renders and the layout metric read it."""
+    soffice_path = find_soffice()
+    if not soffice_path:
+        raise RuntimeError("--renderer libreoffice requires LibreOffice (soffice) -- install it, or set SOFFICE_PATH")
+    return convert_docx_to_pdf(docx_path, out_dir, soffice_path)
+
+
 def _compare_page_by_page(
-    pdf_path: Path, docx_path: Path, out_dir: Path, page_index: int, generated_png: Path
+    pdf_path: Path, generated_pdf: Path, out_dir: Path, page_index: int, generated_png: Path
 ) -> Dict[str, List[Path]]:
     """Render every page of the source PDF and every page of filled.docx
     (as LibreOffice actually paginates it) and pair them up by index:
@@ -175,7 +185,9 @@ def _compare_page_by_page(
     page stacked, as an overview of the whole document."""
     source_pages = rasterize_pdf_pages(pdf_path, _SOURCE_RENDER_RESOLUTION_DPI)
     _check_page_index(pdf_path, page_index, len(source_pages))
-    generated_pages = render_docx_page_images_via_libreoffice(docx_path, resolution=_SOURCE_RENDER_RESOLUTION_DPI)
+    generated_pages = rasterize_pdf_pages(generated_pdf, _SOURCE_RENDER_RESOLUTION_DPI)
+    if not generated_pages:
+        raise RuntimeError(f"LibreOffice produced a PDF with zero pages: {generated_pdf}")
     if len(generated_pages) != len(source_pages):
         print(
             f"WARNING: page count differs -- source has {len(source_pages)} page(s), "
@@ -248,12 +260,20 @@ def compare_fill_to_source(
     side_by_side_png = out_dir / "side_by_side.png"
     diff_png = out_dir / "diff.png"
     page_paths: Dict[str, List[Path]] = {}
+    extra_paths: Dict[str, Path] = {}
 
     if renderer == "libreoffice":
         # Real page boundaries on both sides: source page N is diffed against
         # generated page N (see _compare_page_by_page), and the top-level
         # original/side_by_side/diff PNGs are the --page-index pair of those.
-        page_paths = _compare_page_by_page(pdf_path, docx_path, out_dir, page_index, generated_png)
+        generated_pdf = _render_filled_pdf(docx_path, out_dir)
+        page_paths = _compare_page_by_page(pdf_path, generated_pdf, out_dir, page_index, generated_png)
+        layout_report = measure_layout_fidelity(pdf_path, generated_pdf)
+        layout_metrics_path = out_dir / "layout_metrics.json"
+        write_report(layout_report, layout_metrics_path)
+        print(layout_report.summary())
+        extra_paths["filled_pdf"] = generated_pdf
+        extra_paths["layout_metrics"] = layout_metrics_path
         _copy_png(page_paths["original_pages"][page_index], original_png)
         _copy_png(page_paths["side_by_side_pages"][page_index], side_by_side_png)
         _copy_png(page_paths["diff_pages"][page_index], diff_png)
@@ -282,6 +302,7 @@ def compare_fill_to_source(
         "diff_png": diff_png,
         "side_by_side_view_png": side_by_side_view_png,
         "diff_view_png": diff_view_png,
+        **extra_paths,
         **page_paths,
     }
 

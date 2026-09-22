@@ -227,7 +227,7 @@ def test_assign_space_before_zero_for_tight_lines():
         TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(56.6, 74.6, 552.9, 88.6)),  # gap=2.2pt
     ]
     _assign_space_before(blocks)
-    assert blocks[0].space_before_pt is None  # first block -- nothing to measure from
+    assert blocks[0].space_before_pt == 0.0  # first block sits right at the top margin
     assert blocks[1].space_before_pt == 0.0
 
 
@@ -239,7 +239,10 @@ def test_assign_space_before_real_gap_for_a_field_separator():
         TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(56.6, 339.2, 154.6, 353.2)),  # gap=17.3pt
     ]
     _assign_space_before(blocks)
-    assert blocks[1].space_before_pt == pytest.approx(13.3, abs=0.1)  # 17.3 - _TIGHT_LINE_GAP_PT(4.0)
+    # The whole gap below the rendered line: prev_bottom already accounts for
+    # the normal line advance, so nothing more is subtracted (see
+    # _assign_space_before; the old "- _TIGHT_LINE_GAP_PT" double-counted it).
+    assert blocks[1].space_before_pt == pytest.approx(17.3, abs=0.1)
 
 
 def test_extract_page_blocks_merges_multiple_same_row_blanks_into_one():
@@ -511,3 +514,181 @@ def test_compute_page_geometry_caps_trailing_margins_on_a_short_page():
     assert page.margin_left_pt == pytest.approx(84.6)
     assert page.margin_bottom_pt == pytest.approx(792.0 * 0.15, abs=0.1)
     assert page.margin_right_pt == pytest.approx(612.0 * 0.15, abs=0.1)
+
+
+def _checkbox_page(rects, words, lines=(), curves=()):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        find_tables=lambda: [],
+        extract_words=lambda extra_attrs=None: list(words),
+        images=[], rects=list(rects), lines=list(lines), curves=list(curves),
+    )
+
+
+def _plain_word(text, x0, x1, top=100.0, bottom=111.0):
+    return {"text": text, "x0": x0, "x1": x1, "top": top, "bottom": bottom, "size": 11.0,
+            "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)}
+
+
+def test_checkboxes_become_glyphs_in_line_text_and_checkbox_slots():
+    # "☐ Мужской ☒ Женский": the second box has an "X" glyph inside it,
+    # which is consumed as its checked state rather than kept as text.
+    from docgen.extract.classify import classify_text
+    from docgen.extract.pdf_layout import extract_page_blocks
+
+    rects = [
+        {"x0": 60.0, "x1": 69.0, "top": 101.0, "bottom": 110.0, "fill": False},
+        {"x0": 140.0, "x1": 149.0, "top": 101.0, "bottom": 110.0, "fill": False},
+    ]
+    words = [
+        _plain_word("Мужской", 72.0, 120.0),
+        _plain_word("X", 141.5, 147.5, 101.5, 109.5),
+        _plain_word("Женский", 152.0, 200.0),
+    ]
+    blocks = extract_page_blocks(_checkbox_page(rects, words), page_index=0)
+    # the ~20pt gap before the second option becomes a tab to its real x
+    assert [b.text for b in blocks] == ["☐ Мужской\t☒ Женский"]
+    assert blocks[0].tab_stops_pt == [140.0]
+    assert blocks[0].type == "paragraph"  # the pseudo-words must not make it a heading
+    assert [s.kind for s in classify_text(blocks[0].text)] == ["checkbox", "checkbox"]
+
+
+def test_checkbox_marks_filled_inner_square_and_ignores_its_own_outline():
+    from docgen.extract.pdf_layout import extract_page_blocks
+
+    rects = [
+        {"x0": 60.0, "x1": 70.0, "top": 100.0, "bottom": 110.0, "fill": False},
+        {"x0": 62.5, "x1": 67.5, "top": 102.5, "bottom": 107.5, "fill": True},  # inner fill = checked
+        {"x0": 140.0, "x1": 150.0, "top": 100.0, "bottom": 110.0, "fill": False},
+    ]
+    outline = {"x0": 140.0, "x1": 150.0, "top": 100.0, "bottom": 110.0}  # box drawn again as a path
+    words = [_plain_word("Да", 73.0, 90.0), _plain_word("Нет", 153.0, 175.0)]
+    blocks = extract_page_blocks(_checkbox_page(rects, words, curves=[outline]), page_index=0)
+    assert [b.text for b in blocks] == ["☒ Да\t☐ Нет"]
+
+
+def test_small_square_inside_a_table_is_not_a_checkbox(monkeypatch):
+    from types import SimpleNamespace
+
+    from docgen.extract import pdf_layout
+    from docgen.extract.pdf_layout import extract_page_blocks
+
+    table = SimpleNamespace(bbox=(50.0, 90.0, 300.0, 130.0))
+    monkeypatch.setattr(
+        pdf_layout, "_table_to_block",
+        lambda tbl, page_index, page: TemplateBlock(type="table", page_index=page_index, bbox=tuple(tbl.bbox)),
+    )
+    page = _checkbox_page([{"x0": 60.0, "x1": 69.0, "top": 101.0, "bottom": 110.0, "fill": False}], [])
+    page.find_tables = lambda: [table]
+    blocks = extract_page_blocks(page, page_index=0)
+    assert [b.type for b in blocks] == ["table"]
+
+
+def test_fill_rerolls_checkbox_state():
+    from docgen.extract.classify import classify_text
+    from docgen.fill.pipeline import fill_template
+    from docgen.extract.schema import TemplateDocument
+
+    text = " ".join(["☐"] * 40)
+    doc = TemplateDocument(
+        source_pdf="x.pdf", extracted_at="2024-01-01T00:00:00+00:00",
+        pages=[TemplatePage(index=0, width_pt=595.0, height_pt=842.0, dpi=200)],
+        blocks=[TemplateBlock(type="paragraph", page_index=0, text=text, slots=classify_text(text))],
+    )
+    filled = fill_template(doc, seed=5).pop().text
+    assert set(filled.split()) == {"☐", "☒"}
+    assert fill_template(doc, seed=5).pop().text == filled  # reproducible per seed
+
+
+def test_normalize_font_name_maps_clones_and_keeps_dejavu_pt():
+    assert _normalize_font_name("ABCDEF+LiberationSerif-Bold") == "Times New Roman"
+    assert _normalize_font_name("NimbusSans-Regular") == "Arial"
+    assert _normalize_font_name("PTAstraSerif-Regular") == "Times New Roman"
+    assert _normalize_font_name("ArialNarrow") == "Arial Narrow"
+    assert _normalize_font_name("DejaVuSansMono") == "DejaVu Sans Mono"
+    assert _normalize_font_name("DejaVu Serif") == "DejaVu Serif"
+    assert _normalize_font_name("PTSans-Regular") == "PT Sans"
+    assert _normalize_font_name("Carlito") == "Calibri"
+
+
+def test_garbled_text_ratio_flags_broken_encodings_but_not_real_text():
+    from docgen.extract.pdf_layout import garbled_text_ratio
+
+    assert garbled_text_ratio("Договор аренды № 12 от 01.02.2024 г., ИНН 7707083893") < 0.05
+    assert garbled_text_ratio("Café résumé naïve -- déjà vu, façade") < 0.3  # real accented Latin
+    assert garbled_text_ratio("(cid:12)(cid:45)(cid:7) (cid:88)(cid:3)") > 0.9
+    assert garbled_text_ratio("Ïðèâåò, ìèð! Äîãîâîð àðåíäû") > 0.5  # cp1251 read as Latin-1
+    assert garbled_text_ratio(" ") > 0.9  # private-use glyphs
+    assert garbled_text_ratio("") == 0.0
+
+
+def test_garbled_page_goes_to_vision_backend_only_when_one_is_configured(capsys):
+    from types import SimpleNamespace
+
+    from docgen.extract.pipeline import _use_vision_for_garbled_page
+
+    garbled = SimpleNamespace(extract_text=lambda: "(cid:1)(cid:2)(cid:3)(cid:4)(cid:5)")
+    clean = SimpleNamespace(extract_text=lambda: "Обычный текст страницы договора")
+    assert _use_vision_for_garbled_page(garbled, 0, "llm_vision") is True
+    assert _use_vision_for_garbled_page(garbled, 0, "none") is False
+    assert "garbled" in capsys.readouterr().out
+    assert _use_vision_for_garbled_page(clean, 0, "llm_vision") is False
+
+
+def _column_page(word_rows):
+    from types import SimpleNamespace
+
+    words = [_plain_word(text, x0, x1, top, top + 11.0) for text, x0, x1, top in word_rows]
+    return SimpleNamespace(find_tables=lambda: [], extract_words=lambda extra_attrs=None: words,
+                           images=[], rects=[], lines=[], curves=[])
+
+
+def test_side_by_side_columns_are_detected_even_with_offset_baselines():
+    # Right column lines sit 10pt lower than the left column's (independent
+    # line flow), and the first row's left text runs to within ~16pt of the
+    # right column -- below _COLUMN_GAP_MIN_PT, so only the column split
+    # can separate them.
+    from docgen.extract.pdf_layout import extract_page_blocks
+
+    rows = [
+        ("Получатель:", 90.0, 150.0, 98.5), ("Мария", 250.0, 290.0, 98.5), ("Период:", 306.0, 350.0, 98.5),
+        ("Петровна", 90.0, 146.0, 113.2), ("ИНН", 306.0, 330.0, 123.2),
+        ("Казань", 90.0, 140.0, 137.9), ("Р/с", 306.0, 325.0, 147.9),
+        ("Лицевой", 90.0, 140.0, 162.6), ("Сумма", 306.0, 340.0, 172.6),
+        ("Итого", 90.0, 120.0, 211.9), ("начислено", 125.0, 460.0, 211.9),
+    ]
+    blocks = extract_page_blocks(_column_page(rows), page_index=0)
+    by_text = {b.text.split()[0]: b for b in blocks}
+    assert by_text["Получатель:"].column == 0 and by_text["Период:"].column == 1
+    assert by_text["ИНН"].column == 1 and by_text["ИНН"].column_x0_pt == pytest.approx(306.0)
+    assert by_text["Петровна"].column == 0 and by_text["Петровна"].column_x0_pt == pytest.approx(90.0)
+    assert by_text["Итого"].column is None  # full-width line after the region
+    # each column's spacing is measured within its own column
+    assert by_text["ИНН"].space_before_pt == pytest.approx(123.2 - (98.5 + 13.2), abs=0.2)
+
+
+def test_an_indented_block_without_text_beside_it_is_not_a_column():
+    from docgen.extract.pdf_layout import extract_page_blocks
+
+    rows = [("Основной", 90.0, 460.0, 100.0)] + [
+        (f"Подпись{i}", 320.0, 400.0, 130.0 + 25.0 * i) for i in range(4)
+    ]
+    blocks = extract_page_blocks(_column_page(rows), page_index=0)
+    assert all(b.column is None for b in blocks)
+
+
+def test_label_and_checkbox_options_stay_one_line_across_wide_gaps():
+    # "Пол:" is ~125pt left of its first option -- far past
+    # _COLUMN_GAP_MIN_PT -- but a gap before a checkbox is never a column
+    # split; it becomes a tab to the option's own x.
+    from docgen.extract.pdf_layout import extract_page_blocks
+
+    rects = [
+        {"x0": 220.0, "x1": 229.0, "top": 101.0, "bottom": 110.0, "fill": False},
+        {"x0": 340.0, "x1": 349.0, "top": 101.0, "bottom": 110.0, "fill": False},
+    ]
+    words = [_plain_word("Пол:", 70.0, 95.0), _plain_word("Мужской", 233.0, 280.0), _plain_word("Женский", 353.0, 400.0)]
+    blocks = extract_page_blocks(_checkbox_page(rects, words), page_index=0)
+    assert [b.text for b in blocks] == ["Пол:\t\u2610 Мужской\t\u2610 Женский"]
+    assert blocks[0].tab_stops_pt == [220.0, 340.0]

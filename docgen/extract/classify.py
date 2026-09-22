@@ -3,7 +3,7 @@ Regex/heuristic field classifier -- turns a block/cell's raw text into
 FieldSlots.
 
 _KIND_PATTERNS values MUST reuse docgen/content/kinds.py's column_kinds
-string keys ("tax_id", "reg_number", "date", "amount", "phone", "iban",
+(or slot_only_kinds, e.g. "checkbox") string keys ("tax_id", "reg_number", "date", "amount", "phone", "iban",
 "postal_code", "email", "bank_account", "card_number", "passport",
 "snils", "kpp", "vin", "ip_address", "url", "percent") wherever they
 overlap, so docgen/fill/pipeline.py can map FieldSlot.kind -> Faker/
@@ -25,6 +25,10 @@ from .schema import FieldSlot
 # Order matters: earlier patterns win ties on overlapping spans (see
 # classify_text's `claimed` list below). More specific/longer patterns first.
 _KIND_PATTERNS = [
+    # A form checkbox, already turned into a ☐/☒ glyph by pdf_layout.py
+    # (_collect_checkbox_words). Single characters no other pattern can
+    # match, so its position in this list doesn't matter.
+    ("checkbox", re.compile("[\u2610\u2612]")),
     ("reg_number", re.compile(r"(?<!\d)\d{15}(?!\d)|(?<!\d)\d{13}(?!\d)")),  # OGRN (RU): 13 or 15 digits
     ("tax_id", re.compile(r"(?<!\d)\d{12}(?!\d)|(?<!\d)\d{10}(?!\d)")),  # INN (RU) / loose SSN-ish: 10 or 12 digits
     ("kpp", re.compile(r"(?<!\d)\d{9}(?!\d)")),  # RU tax registration reason code: 9 digits

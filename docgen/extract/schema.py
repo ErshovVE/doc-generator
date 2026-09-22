@@ -126,11 +126,18 @@ class TemplateBlock:
     # source needed -- enough extra height, on a real receipt, to spill
     # a table that fit on one page onto two.
     table_font_size_pt: Optional[float] = None  # for table
+    # Each row's real height (PDF points), from pdfplumber's own detected
+    # row boundaries -- reproduced as a minimum row height in
+    # docgen/builder.py. Without it every extracted table's rows came out
+    # visibly taller than the source (default cell padding plus Word's own
+    # line box), stretching a dense form table well past its real height.
+    table_row_heights_pt: Optional[List[float]] = None  # for table
     # Real text styling read off the PDF's own glyphs (see
     # docgen/extract/pdf_layout.py::_line_to_block) -- for heading/paragraph/
     # list blocks only, None for table/image. font_name is already normalized
-    # to one of docgen/style.py's DEFAULT_FONTS (or None if the source font
-    # couldn't be matched to a safe substitute); color_rgb is converted from
+    # to a known family (see pdf_layout.py::_FONT_NAME_HINTS: a Word core
+    # font, or DejaVu/PT for sources that use those; None if the source font
+    # couldn't be matched at all); color_rgb is converted from
     # whatever colorspace the PDF used (grayscale/RGB/CMYK) to 8-bit RGB.
     # Lets docgen.fill reproduce the source document's actual look instead
     # of a generic fallback -- see docgen/style.py::fill_style_config, which
@@ -163,8 +170,8 @@ class TemplateBlock:
     left_indent_pt: Optional[float] = None
     # Extra vertical gap (PDF points) above this block, beyond a normal
     # single-line advance -- see docgen/extract/pdf_layout.py's post-sort
-    # gap pass in extract_page_blocks. None for the page's first block (no
-    # previous block to measure from). A real form/letter mixes lines that
+    # gap pass in extract_page_blocks. 0 for the page's first block (it
+    # sits right at the top margin, which is measured from it). A real form/letter mixes lines that
     # are tightly stacked (no extra gap -- a wrapped multi-line field, an
     # address block) with lines separated by a deliberate blank line (a
     # gap between distinct fields); without this, docgen.fill applied the
@@ -178,11 +185,9 @@ class TemplateBlock:
     # ContentBlock.column, and docgen/builder.py groups contiguous blocks
     # that share both a non-None column AND the same page_index into one
     # borderless layout table (see ContentBlock.column's docstring in
-    # docgen/content/base.py for the full mechanism). True side-by-side
-    # column reconstruction isn't attempted by pdf_layout.py's native
-    # extraction (see compare-fill's "Known limitations" -- two real page
-    # columns currently extract as sequential stacked blocks); this field
-    # exists for a vision backend or a hand-built template to set instead.
+    # docgen/content/base.py for the full mechanism). Set by pdf_layout.py's
+    # own two-column detection (_assign_side_by_side_columns, together with
+    # column_x0_pt below), or by a vision backend / hand-built template.
     column: Optional[int] = None
     # PDF points from the page's left edge where a right-flush tab stop
     # should sit, when this block's `text` already contains a literal
@@ -195,6 +200,17 @@ class TemplateBlock:
     # both the visual position and (repeated across a whole resume) adds
     # enough extra paragraph lines to spill a one-page source onto two.
     right_tab_stop_pt: Optional[float] = None
+    # For a block with `column` set by pdf_layout.py's two-column detection
+    # (_assign_side_by_side_columns): the x (PDF points from the page's left
+    # edge) where this block's column starts -- lets docgen/builder.py size
+    # the layout table's columns like the source's, and makes this block's
+    # left_indent_pt relative to its column rather than to the page margin.
+    column_x0_pt: Optional[float] = None
+    # Left tab stops (PDF points from the page's left edge), one per "\t"
+    # docgen/extract/pdf_layout.py::_line_to_block put in `text` for a
+    # wide gap before a checkbox option ("Пол:   ☐ Мужской   ☐ Женский")
+    # -- keeps each option at its source x instead of packing the row.
+    tab_stops_pt: Optional[List[float]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         # Every field below is omitted at its dataclass default (usually
@@ -228,6 +244,8 @@ class TemplateBlock:
             out["table_column_widths_pt"] = [_round_pt(w) for w in self.table_column_widths_pt]
         if self.table_font_size_pt is not None:
             out["table_font_size_pt"] = _round_pt(self.table_font_size_pt)
+        if self.table_row_heights_pt is not None:
+            out["table_row_heights_pt"] = [_round_pt(h) for h in self.table_row_heights_pt]
         if self.font_name is not None:
             out["font_name"] = self.font_name
         if self.font_size_pt is not None:
@@ -250,6 +268,10 @@ class TemplateBlock:
             out["column"] = self.column
         if self.right_tab_stop_pt is not None:
             out["right_tab_stop_pt"] = _round_pt(self.right_tab_stop_pt)
+        if self.column_x0_pt is not None:
+            out["column_x0_pt"] = _round_pt(self.column_x0_pt)
+        if self.tab_stops_pt is not None:
+            out["tab_stops_pt"] = [_round_pt(x) for x in self.tab_stops_pt]
         return out
 
 

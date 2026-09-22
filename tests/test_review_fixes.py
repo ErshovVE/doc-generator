@@ -119,3 +119,46 @@ def test_source_page_change_starts_a_new_docx_page():
     # the table gets a marker paragraph with the break right before it
     table_pos = next(i for i, (tag, _t, _el) in enumerate(texts) if tag == "tbl")
     assert breaks_before(body[table_pos - 1])
+
+
+def test_extracted_table_row_heights_become_minimum_heights_without_vertical_padding():
+    from docx.enum.table import WD_ROW_HEIGHT_RULE
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+
+    table = TableContent(rows=[[TableCellContent(text="a")], [TableCellContent(text="b")]], row_heights_pt=[13.3, 20.0])
+    doc = build_docx([ContentBlock(type="table", table=table)], StyleSampler(RandomStyleConfig(), seed=1))
+    docx_table = doc.tables[0]
+    assert [row.height for row in docx_table.rows] == [Pt(13.3), Pt(20.0)]
+    assert all(row.height_rule == WD_ROW_HEIGHT_RULE.AT_LEAST for row in docx_table.rows)
+    top_margin = docx_table.cell(0, 0)._tc.tcPr.find(qn("w:tcMar")).find(qn("w:top"))
+    assert top_margin.get(qn("w:w")) == "0"
+
+
+def test_column_group_uses_extracted_column_starts_for_widths():
+    from docx.oxml.ns import qn
+
+    from docgen.style import fill_style_config
+
+    blocks = [
+        ContentBlock(type="paragraph", text="left", column=0, column_x0_pt=56.7, page_index=0),
+        ContentBlock(type="paragraph", text="right", column=1, column_x0_pt=300.0, page_index=0),
+    ]
+    sampler = StyleSampler(fill_style_config(margins_cm=(2.0, 2.0, 2.0, 2.0)), seed=1)
+    doc = build_docx(blocks, sampler)
+    section = doc.sections[0]
+    widths = [cell.width.pt for cell in doc.tables[0].rows[0].cells]
+    text_width = section.page_width.pt - section.left_margin.pt - section.right_margin.pt
+    assert widths[0] == pytest.approx(300.0 - section.left_margin.pt, abs=0.5)
+    assert sum(widths) == pytest.approx(text_width, abs=0.5)
+    assert doc.tables[0]._tbl.tblPr.find(qn("w:tblInd")).get(qn("w:w")) == "0"
+
+
+def test_tab_stops_are_placed_relative_to_the_text_area():
+    from docgen.style import fill_style_config
+
+    block = ContentBlock(type="paragraph", text="Пол:\t\u2610 М", tab_stops_pt=[220.0], page_index=0)
+    doc = build_docx([block], StyleSampler(fill_style_config(margins_cm=(2.0, 2.0, 2.0, 2.0)), seed=1))
+    stops = doc.paragraphs[0].paragraph_format.tab_stops
+    assert len(stops) == 1
+    assert stops[0].position.pt == pytest.approx(220.0 - doc.sections[0].left_margin.pt, abs=0.1)

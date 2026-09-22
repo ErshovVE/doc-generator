@@ -17,7 +17,8 @@ from typing import Dict, List, Optional, Tuple
 from docx import Document
 from docx.document import Document as DocumentObject
 from docx.enum.section import WD_SECTION_START
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
+from docx.enum.table import WD_ROW_HEIGHT_RULE
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.image.exceptions import InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -37,6 +38,7 @@ from .oxml_extras import (
     set_page_border,
     set_paragraph_border,
     set_table_borders,
+    set_table_indent_zero,
     set_table_width_fixed_dxa,
     set_table_width_full,
 )
@@ -78,8 +80,17 @@ def _style_paragraph_format(
     left_indent_pt: Optional[float] = None,
     space_before_pt: Optional[float] = None,
     right_tab_stop_pt: Optional[float] = None,
+    tab_stops_pt: Optional[List[float]] = None,
+    tab_origin_pt: float = 0.0,
 ) -> None:
     pf = paragraph.paragraph_format
+    for stop_pt in tab_stops_pt or []:
+        # Extracted positions are page x; Word measures tab stops from the
+        # text area's left edge (`tab_origin_pt`: the margin, or the
+        # block's own column start inside a layout table).
+        position = stop_pt - tab_origin_pt
+        if position > 0:
+            pf.tab_stops.add_tab_stop(Pt(position), alignment=WD_TAB_ALIGNMENT.LEFT)
     if right_tab_stop_pt is not None:
         # Pairs with the literal "\t" docgen/extract/pdf_layout.py's
         # _merge_same_row_right_aligned_pairs already put in this block's
@@ -88,7 +99,11 @@ def _style_paragraph_format(
         # inspecting the run XML directly), but Word/LibreOffice then jump
         # to their own DEFAULT tab stop (a fixed, evenly-spaced grid),
         # landing nowhere near the source's real right-aligned position.
-        pf.tab_stops.add_tab_stop(Pt(right_tab_stop_pt), alignment=WD_TAB_ALIGNMENT.RIGHT)
+        # Page x -> offset from the text area's left edge, like tab_stops_pt
+        # below: passing the page x straight through put the right-flush
+        # text a whole left margin past its source position (at the page
+        # edge, for a typical margin).
+        pf.tab_stops.add_tab_stop(Pt(right_tab_stop_pt - tab_origin_pt), alignment=WD_TAB_ALIGNMENT.RIGHT)
     if alignment_override is None and left_indent_pt is not None:
         # A real extracted left-indent (docgen/extract/pdf_layout.py::
         # _detect_left_indent) means "left-aligned but indented", not "no
@@ -205,6 +220,8 @@ def _add_text_block(
     _style_paragraph_format(
         paragraph, sampler, alignment_override=block.alignment, left_indent_pt=block.left_indent_pt,
         space_before_pt=block.space_before_pt, right_tab_stop_pt=block.right_tab_stop_pt,
+        tab_stops_pt=block.tab_stops_pt,
+        tab_origin_pt=block.column_x0_pt if block.column_x0_pt is not None else styles_doc.sections[-1].left_margin.pt,
     )
     _maybe_add_paragraph_border(paragraph, sampler)
 
@@ -294,6 +311,20 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler)
     else:
         set_table_width_full(docx_table)
     padding_cm = sampler.cell_padding_cm()
+    # An extracted table's real row heights (docgen/extract/pdf_layout.py::
+    # _table_row_heights_pt) are reproduced as each row's MINIMUM height
+    # ("at least", not "exact": a filled value longer than the source's can
+    # still wrap and grow its row instead of being clipped), with no
+    # vertical cell padding on top -- the measured height already includes
+    # the source's own padding, and the sampler's padding plus Word's line
+    # box made every extracted row visibly taller than the source.
+    row_heights_pt = table_content.row_heights_pt
+    has_real_row_heights = row_heights_pt is not None and len(row_heights_pt) == n_rows
+    if has_real_row_heights:
+        for docx_row, height_pt in zip(docx_table.rows, row_heights_pt):
+            docx_row.height = Pt(height_pt)
+            docx_row.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
+    vertical_padding_cm = 0.0 if has_real_row_heights else padding_cm
 
     for r, c, row_span, col_span, cell_content in placements:
         start = docx_table.cell(r, c)
@@ -308,7 +339,7 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler)
             # real width is the sum of the grid columns it spans, which
             # gridCol already expresses on its own.
             target.width = Pt(column_widths_pt[c])
-        set_cell_margins(target, padding_cm, padding_cm, padding_cm, padding_cm)
+        set_cell_margins(target, vertical_padding_cm, vertical_padding_cm, padding_cm, padding_cm)
 
         if cell_content.nested_table is not None:
             _render_table(target, cell_content.nested_table, sampler)
@@ -404,6 +435,17 @@ def _add_table_block(
     if table_content is None or not table_content.rows:
         return
 
+    if block.space_before_pt:
+        # A table can't carry paragraph spacing itself, so the source's
+        # real gap above it (docgen.extract's space_before_pt) becomes an
+        # empty paragraph of exactly that height -- without it an extracted
+        # table sat flush against the block above.
+        spacer = container.add_paragraph()
+        spacer.paragraph_format.space_before = Pt(0)
+        spacer.paragraph_format.space_after = Pt(0)
+        spacer.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+        spacer.paragraph_format.line_spacing = Pt(max(1.0, block.space_before_pt))
+
     if table_content.caption:
         caption_paragraph = container.add_paragraph()
         caption_run = caption_paragraph.add_run(table_content.caption)
@@ -456,6 +498,29 @@ _DISPATCH = {
 }
 
 
+def _column_group_widths_pt(doc: DocumentObject, group: List[ContentBlock], n_cols: int) -> Optional[List[float]]:
+    """Each layout column's width (points) from the group's extracted
+    column start positions and the current section's text area, or None
+    when the blocks don't carry them (a hand-built/vision template) or they
+    don't describe n_cols increasing columns inside the text area."""
+    starts: Dict[int, float] = {}
+    for block in group:
+        if block.column is not None and block.column_x0_pt is not None:
+            starts[block.column] = min(starts.get(block.column, block.column_x0_pt), block.column_x0_pt)
+    if sorted(starts) != list(range(n_cols)):
+        return None
+    section = doc.sections[-1]
+    text_left = section.left_margin.pt
+    text_right = section.page_width.pt - section.right_margin.pt
+    # Column 0 always starts at the text area's left edge (the table's own
+    # left edge), whatever x the source measured for it.
+    edges = [text_left] + [starts[i] for i in range(1, n_cols)] + [text_right]
+    widths = [round(edges[i + 1] - edges[i], 1) for i in range(n_cols)]
+    if any(width <= 0 for width in widths):
+        return None
+    return widths
+
+
 def _render_column_group(doc: DocumentObject, group: List[ContentBlock], sampler: StyleSampler) -> None:
     """Renders a run of contiguous blocks that share a non-None `column`
     (and the same page_index -- see build_docx's caller) into one
@@ -468,9 +533,23 @@ def _render_column_group(doc: DocumentObject, group: List[ContentBlock], sampler
     document body."""
     n_cols = max((b.column or 0) for b in group) + 1
     table = doc.add_table(rows=1, cols=n_cols)
-    set_table_width_full(table)
     set_table_borders(table, top=None, bottom=None, left=None, right=None, insideH=None, insideV=None)
     cells = table.rows[0].cells
+    column_widths_pt = _column_group_widths_pt(doc, group, n_cols)
+    if column_widths_pt is None:
+        set_table_width_full(table)
+    else:
+        # Real column boundaries from extraction (ContentBlock.column_x0_pt):
+        # fixed widths plus zero cell margins, so each column's text starts
+        # exactly at its source x and the blocks' left indents (already
+        # re-based on their own column by pdf_layout.py) line up.
+        table.autofit = False
+        for index, width_pt in enumerate(column_widths_pt):
+            table.columns[index].width = Pt(width_pt)
+            cells[index].width = Pt(width_pt)
+            set_cell_margins(cells[index], 0.0, 0.0, 0.0, 0.0)
+        set_table_width_fixed_dxa(table, sum(column_widths_pt))
+        set_table_indent_zero(table)
     for cell in cells:
         # Every python-docx table cell starts with one empty paragraph;
         # drop it so a cell's first real block isn't preceded by a blank
@@ -490,7 +569,13 @@ def _render_column_group(doc: DocumentObject, group: List[ContentBlock], sampler
         if not cell.paragraphs:
             cell.add_paragraph()
 
-    doc.add_paragraph()  # breathing room so the next block doesn't hug the layout table
+    spacer = doc.add_paragraph()  # breathing room so the next block doesn't hug the layout table
+    if column_widths_pt is not None:
+        # Extracted layout: the next block's own space_before_pt already
+        # carries the source's real gap -- keep the spacer to a hairline.
+        spacer.paragraph_format.space_before = Pt(0)
+        spacer.paragraph_format.space_after = Pt(0)
+        spacer.paragraph_format.line_spacing = Pt(1)
 
 
 def _configure_section_page(section, sampler: StyleSampler) -> None:

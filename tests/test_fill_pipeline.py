@@ -796,14 +796,15 @@ def test_render_right_tab_stop_pt_adds_a_matching_right_tab_stop():
     # right position, Word/LibreOffice jump to their own default tab grid
     # instead of the source's real right-aligned position.
     from docx.enum.text import WD_TAB_ALIGNMENT
-    from docx.shared import Pt
 
     block = ContentBlock(type="paragraph", text="JSC GREENATOM\tMoscow, Russia", right_tab_stop_pt=552.9)
     sampler = StyleSampler(RandomStyleConfig(), seed=1)
     doc = build_docx([block], sampler)
     tab_stops = list(doc.paragraphs[0].paragraph_format.tab_stops)
     assert len(tab_stops) == 1
-    assert tab_stops[0].position == Pt(552.9)
+    # Word measures tab stops from the text area's left edge, so the page
+    # x 552.9 lands at 552.9 minus the section's left margin.
+    assert tab_stops[0].position.pt == pytest.approx(552.9 - doc.sections[0].left_margin.pt, abs=0.1)
     assert tab_stops[0].alignment == WD_TAB_ALIGNMENT.RIGHT
 
 

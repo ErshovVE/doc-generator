@@ -41,7 +41,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from ..content.base import ContentBlock, ImageContent, ListContent, TableCellContent, TableContent
-from ..content.kinds import Providers, column_kinds
+from ..content.kinds import Providers, column_kinds, slot_only_kinds
 from ..content.local_images import list_local_images, pick_local_image
 from ..extract.schema import BBox, FieldSlot, TemplateBlock, TemplateDocument, TemplatePage, TemplateTableCell
 
@@ -123,11 +123,11 @@ def _fill_block(
             type="table",
             table=TableContent(
                 rows=rows, border_style=block.table_border_style, column_widths_pt=block.table_column_widths_pt,
-                font_size_pt=block.table_font_size_pt,
+                font_size_pt=block.table_font_size_pt, row_heights_pt=block.table_row_heights_pt,
             ),
             level=block.level,
-            column=block.column,
-            page_index=block.page_index,
+            column=block.column, column_x0_pt=block.column_x0_pt,
+            page_index=block.page_index, space_before_pt=block.space_before_pt,
         )
 
     if block.type == "image":
@@ -140,7 +140,7 @@ def _fill_block(
             image_content = ImageContent(source_url="", alt_text=block.image_alt or "")
         return ContentBlock(
             type="image", image=image_content, level=block.level,
-            column=block.column, page_index=block.page_index,
+            column=block.column, column_x0_pt=block.column_x0_pt, page_index=block.page_index,
         )
 
     # heading / paragraph / list all key off block.text the same way, and
@@ -156,7 +156,7 @@ def _fill_block(
             bold=block.bold, italic=block.italic, color_rgb=block.color_rgb,
             alignment=block.alignment, trailing_blank_width_pt=block.trailing_blank_width_pt,
             left_indent_pt=block.left_indent_pt, space_before_pt=block.space_before_pt,
-            column=block.column, page_index=block.page_index,
+            column=block.column, column_x0_pt=block.column_x0_pt, page_index=block.page_index,
         )
     return ContentBlock(
         type=block.type, text=text, level=block.level,
@@ -164,7 +164,8 @@ def _fill_block(
         bold=block.bold, italic=block.italic, color_rgb=block.color_rgb,
         alignment=block.alignment, trailing_blank_width_pt=block.trailing_blank_width_pt,
         left_indent_pt=block.left_indent_pt, space_before_pt=block.space_before_pt,
-        column=block.column, page_index=block.page_index, right_tab_stop_pt=block.right_tab_stop_pt,
+        column=block.column, column_x0_pt=block.column_x0_pt, page_index=block.page_index, right_tab_stop_pt=block.right_tab_stop_pt,
+        tab_stops_pt=block.tab_stops_pt,
     )
 
 
@@ -179,7 +180,7 @@ def fill_template(
     which values are generated and (when local_image_dirs is given) which
     local image file is picked per image block."""
     providers = Providers(locale, seed)
-    kinds = column_kinds(providers.is_ru)
+    kinds = {**column_kinds(providers.is_ru), **slot_only_kinds(providers.is_ru)}
     rng = random.Random(seed)
     local_image_paths = list_local_images(local_image_dirs) if local_image_dirs else []
 
@@ -278,6 +279,7 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
         table_border_style=raw.get("table_border_style"),
         table_column_widths_pt=raw.get("table_column_widths_pt"),
         table_font_size_pt=raw.get("table_font_size_pt"),
+        table_row_heights_pt=raw.get("table_row_heights_pt"),
         font_name=raw.get("font_name"),
         font_size_pt=raw.get("font_size_pt"),
         bold=raw.get("bold"),
@@ -289,6 +291,8 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
         space_before_pt=raw.get("space_before_pt"),
         column=raw.get("column"),
         right_tab_stop_pt=raw.get("right_tab_stop_pt"),
+        column_x0_pt=raw.get("column_x0_pt"),
+        tab_stops_pt=raw.get("tab_stops_pt"),
     )
 
 

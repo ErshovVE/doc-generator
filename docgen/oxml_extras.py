@@ -139,6 +139,30 @@ def set_table_width_fixed_dxa(table, total_width_pt: float) -> None:
     tbl_w.set(qn("w:w"), str(round(total_width_pt * 20)))  # dxa = twentieths of a point
 
 
+def set_table_indent_zero(table) -> None:
+    """Pin the table's left edge exactly to the text margin (`w:tblInd` 0,
+    zero default cell margins).
+    Without it Word/LibreOffice shift a table left by its default cell
+    padding so cell TEXT lines up with the margin -- which, for a layout
+    table whose cell margins are already zero, pushes the text a few
+    points left of where the surrounding paragraphs start."""
+    tbl_pr = table._tbl.tblPr
+    tbl_ind = _get_or_add(tbl_pr, "w:tblInd", _TBLPR_ORDER)
+    tbl_ind.set(qn("w:w"), "0")
+    tbl_ind.set(qn("w:type"), "dxa")
+    # The table-level default cell margins too: LibreOffice measures
+    # tblInd to the first cell's TEXT using these defaults (108 twips left
+    # unless set), regardless of the per-cell tcMar overrides.
+    cell_mar = _get_or_add(tbl_pr, "w:tblCellMar", _TBLPR_ORDER)
+    for side in ("top", "left", "bottom", "right"):
+        el = cell_mar.find(qn(f"w:{side}"))
+        if el is None:
+            el = OxmlElement(f"w:{side}")
+            cell_mar.append(el)
+        el.set(qn("w:w"), "0")
+        el.set(qn("w:type"), "dxa")
+
+
 def set_table_width_full(table) -> None:
     """python-docx's Document.add_table()/_Cell.add_table() always write
     `w:tblW w:type="auto" w:w="0"` (see docx.oxml.table.CT_Tbl._tbl_xml) --

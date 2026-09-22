@@ -126,3 +126,25 @@ def column_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]
             lambda p: str(p.numeric.integer_number(1995, date.today().year)),
         ),
     }
+
+
+CHECKBOX_UNCHECKED = "\u2610"  # ☐
+CHECKBOX_CHECKED = "\u2612"  # ☒
+
+
+def slot_only_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]]]:
+    """FieldSlot kinds that only make sense inside an extracted document's
+    text, never as a whole column of docgen.generate's synthetic tables --
+    kept out of column_kinds() so adding one doesn't change which columns
+    an existing seed's synthetic table picks. docgen/fill/pipeline.py
+    merges both registries.
+
+    "checkbox": a form's tick box (docgen/extract/pdf_layout.py turns a
+    small square vector rect into a ☐/☒ glyph) -- its checked state is
+    form data, so it's re-rolled per filled document like any other slot."""
+    return {
+        "checkbox": (
+            "Отметка" if is_ru else "Checkbox",
+            lambda p: p.faker.random_element(elements=(CHECKBOX_UNCHECKED, CHECKBOX_CHECKED)),
+        ),
+    }

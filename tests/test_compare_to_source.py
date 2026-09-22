@@ -142,6 +142,27 @@ def test_compare_fill_to_source_writes_judge_verdict_when_judge_true(
     assert result["judge_verdict"].read_text(encoding="utf-8") == "verdict text"
 
 
+def _stub_libreoffice_side(monkeypatch: pytest.MonkeyPatch, source_pages, generated_pages) -> None:
+    """No real LibreOffice/PDFs: filled.pdf is a marker path, rasterizing
+    returns canned pages per side, and the layout metric returns a stub."""
+    from docgen.samples.layout_metric import LayoutReport
+
+    def _fake_render_filled_pdf(docx_path: Path, out_dir: Path) -> Path:
+        pdf = out_dir / "filled.pdf"
+        pdf.write_bytes(b"%PDF fake")
+        return pdf
+
+    monkeypatch.setattr(compare_to_source, "_render_filled_pdf", _fake_render_filled_pdf)
+    monkeypatch.setattr(
+        compare_to_source, "rasterize_pdf_pages",
+        lambda pdf_path, *a, **k: generated_pages if Path(pdf_path).name == "filled.pdf" else source_pages,
+    )
+    monkeypatch.setattr(
+        compare_to_source, "measure_layout_fidelity",
+        lambda *a, **k: LayoutReport(source_pages=len(source_pages), generated_pages=len(generated_pages), score=0.5),
+    )
+
+
 def test_libreoffice_renderer_diffs_page_by_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
     # Source: 2 pages; generated: 3 pages (spilled). Page N must be diffed
     # against page N -- not against a stacked strip of the whole document
@@ -157,8 +178,7 @@ def test_libreoffice_renderer_diffs_page_by_page(tmp_path: Path, monkeypatch: py
 
     source_pages = [_page(10), _page(60)]
     generated_pages = [_page(10), _page(60), _page(100)]
-    monkeypatch.setattr(compare_to_source, "rasterize_pdf_pages", lambda *a, **k: source_pages)
-    monkeypatch.setattr(compare_to_source, "render_docx_page_images_via_libreoffice", lambda *a, **k: generated_pages)
+    _stub_libreoffice_side(monkeypatch, source_pages, generated_pages)
 
     result = compare_fill_to_source(tmp_path / "irrelevant.pdf", tmp_path / "out", renderer="libreoffice", page_index=1)
 
@@ -179,10 +199,11 @@ def test_libreoffice_renderer_diffs_page_by_page(tmp_path: Path, monkeypatch: py
     assert result["original_png"].read_bytes() == result["original_pages"][1].read_bytes()
     with Image.open(result["generated_png"]) as stacked:
         assert stacked.height > 3 * 140  # all three real generated pages
+    assert '"score": 0.5' in result["layout_metrics"].read_text(encoding="utf-8")
 
 
 def test_libreoffice_renderer_rejects_out_of_range_page_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     _stub_out_the_extract_fill_build_pipeline(monkeypatch)
-    monkeypatch.setattr(compare_to_source, "rasterize_pdf_pages", lambda *a, **k: [Image.new("RGB", (10, 10), "white")])
+    _stub_libreoffice_side(monkeypatch, [Image.new("RGB", (10, 10), "white")], [Image.new("RGB", (10, 10), "white")])
     with pytest.raises(ValueError, match="out of range"):
         compare_fill_to_source(tmp_path / "irrelevant.pdf", tmp_path / "out", renderer="libreoffice", page_index=3)
