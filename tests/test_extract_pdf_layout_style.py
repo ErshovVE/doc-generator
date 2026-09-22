@@ -692,3 +692,19 @@ def test_label_and_checkbox_options_stay_one_line_across_wide_gaps():
     blocks = extract_page_blocks(_checkbox_page(rects, words), page_index=0)
     assert [b.text for b in blocks] == ["Пол:\t\u2610 Мужской\t\u2610 Женский"]
     assert blocks[0].tab_stops_pt == [220.0, 340.0]
+
+
+@pytest.mark.parametrize("fonts, expected", [
+    (["Arial-BoldMT", "Arial-BoldMT", "ArialMT"], True),
+    (["ArialMT", "ArialMT", "Arial-BoldMT"], False),
+    ([], None),
+])
+def test_table_header_bold_follows_the_majority_of_header_words(fonts, expected):
+    from types import SimpleNamespace
+
+    from docgen.extract.pdf_layout import _table_header_bold
+
+    words = [{"text": "h", "fontname": f} for f in fonts]
+    page = SimpleNamespace(crop=lambda bbox: SimpleNamespace(extract_words=lambda extra_attrs=None: words))
+    table = SimpleNamespace(rows=[SimpleNamespace(bbox=(0.0, 0.0, 100.0, 12.0))])
+    assert _table_header_bold(page, table) is expected

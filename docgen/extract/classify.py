@@ -54,6 +54,12 @@ _KIND_PATTERNS = [
     # ahead of it anyway so any edge case is decided in ip_address's favor,
     # not left to accidental non-collision.
     ("ip_address", re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b")),
+    # A span of years ("2021 - 2024", "2015-2018", "2019–2023"): a CV's or
+    # a record's period, variable data like any date. Must come before
+    # phone, whose broad digit/dash/space pattern otherwise claimed it
+    # ("Data Scientist 2021 - 2024" came out with a fake phone number);
+    # the unspaced forms used to match nothing and were copied verbatim.
+    ("year_range", re.compile(r"(?<!\d)(?:19|20)\d{2}\s*[-\u2013\u2014]\s*(?:19|20)\d{2}(?!\d)")),
     ("date", re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b")),
     # \b only after the letter-based markers (руб/USD/EUR) -- a symbol-only
     # marker (₽/$/€) is never itself a \w char, so a trailing \b after it

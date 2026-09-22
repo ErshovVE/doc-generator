@@ -132,6 +132,11 @@ class TemplateBlock:
     # visibly taller than the source (default cell padding plus Word's own
     # line box), stretching a dense form table well past its real height.
     table_row_heights_pt: Optional[List[float]] = None  # for table
+    # Whether the table's first (header) row is set in bold in the source,
+    # by majority of its words' fonts -- None when the row has no text.
+    # docgen.fill otherwise always bolded it (fill_style_config's
+    # header_row_bold), whatever the source looked like.
+    table_header_bold: Optional[bool] = None  # for table
     # Real text styling read off the PDF's own glyphs (see
     # docgen/extract/pdf_layout.py::_line_to_block) -- for heading/paragraph/
     # list blocks only, None for table/image. font_name is already normalized
@@ -246,6 +251,8 @@ class TemplateBlock:
             out["table_font_size_pt"] = _round_pt(self.table_font_size_pt)
         if self.table_row_heights_pt is not None:
             out["table_row_heights_pt"] = [_round_pt(h) for h in self.table_row_heights_pt]
+        if self.table_header_bold is not None:
+            out["table_header_bold"] = self.table_header_bold
         if self.font_name is not None:
             out["font_name"] = self.font_name
         if self.font_size_pt is not None:

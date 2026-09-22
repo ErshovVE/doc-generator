@@ -7,7 +7,9 @@ Both PDFs (the source, and filled.docx rendered to PDF by LibreOffice) go
 through the SAME native extractor (docgen/extract/pdf_layout.py::
 extract_page_blocks), and each source page's blocks are matched against
 the same page's generated blocks. What is compared is where each block
-STARTS (its left edge and top), not its width or text: docgen.fill
+STARTS (its left edge and top), not its width or text -- except for a
+right-anchored block (right-aligned, or a label with a right-flush value),
+whose right edge is checked too: docgen.fill
 replaces every field with fake data on purpose, so a line's width and
 characters are expected to differ even at perfect layout fidelity, while
 its position shouldn't.
@@ -22,7 +24,9 @@ Scoring, per source page:
   - blocks are grouped by kind (text / blank line / table / image) and
     matched greedily, closest first, within _MATCH_RADIUS_PT;
   - a matched pair scores 1 - distance / _MATCH_RADIUS_PT, where distance
-    is the Euclidean offset between the two blocks' top-left corners;
+    is the Euclidean offset between the two blocks' top-left corners
+    (for a right-anchored source block, the larger of its left/right edge
+    offsets stands in for the horizontal part);
   - page score = sum of pair scores / max(source blocks, generated blocks)
     -- a missing block and an extra one (e.g. a line that wrapped in the
     .docx but not in the source) both cost the same.
@@ -105,6 +109,23 @@ def _extract_pages(pdf_path: Path) -> List[List[TemplateBlock]]:
         ]
 
 
+def _right_anchored(block: TemplateBlock) -> bool:
+    """A block whose right edge is part of the layout: right-aligned, or a
+    label + right-flush value merged with a right tab stop."""
+    return block.alignment == "right" or block.right_tab_stop_pt is not None
+
+
+def _horizontal_offset(source: TemplateBlock, generated: TemplateBlock) -> float:
+    """Left-edge offset, or for a right-anchored source block whichever of
+    the left/right edge offsets is larger -- a right-flush value that lands
+    in the wrong place leaves the left edge untouched."""
+    dx_left = generated.bbox[0] - source.bbox[0]
+    if not _right_anchored(source):
+        return dx_left
+    dx_right = generated.bbox[2] - source.bbox[2]
+    return dx_right if abs(dx_right) > abs(dx_left) else dx_left
+
+
 def _match_page(source: List[TemplateBlock], generated: List[TemplateBlock]) -> Tuple[float, List[Tuple[float, float]]]:
     """Greedy closest-first matching of same-kind blocks by top-left
     corner. Returns (sum of pair scores, (dx, dy) per matched pair)."""
@@ -113,7 +134,7 @@ def _match_page(source: List[TemplateBlock], generated: List[TemplateBlock]) -> 
         for j, g in enumerate(generated):
             if _kind(s) != _kind(g):
                 continue
-            dx = g.bbox[0] - s.bbox[0]
+            dx = _horizontal_offset(s, g)
             dy = g.bbox[1] - s.bbox[1]
             distance = math.hypot(dx, dy)
             if distance < _MATCH_RADIUS_PT:

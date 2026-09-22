@@ -57,6 +57,9 @@ class TableContent:
     # docgen/extract/schema.py's table_row_heights_pt. None keeps the
     # builder's normal auto-height rows.
     row_heights_pt: Optional[List[float]] = None
+    # Whether the header row is bold in the source (see docgen/extract/
+    # schema.py's table_header_bold); None falls back to the style config.
+    header_bold: Optional[bool] = None
 
 
 @dataclass

@@ -122,3 +122,15 @@ def test_layout_fidelity_regression(name: str, tmp_path: Path, soffice_path: str
 
     assert report["generated_pages"] == report["source_pages"], report
     assert report["score"] >= min_score, json.dumps(report, indent=2, ensure_ascii=False)
+
+
+def test_right_flush_value_in_the_wrong_place_is_caught():
+    # Same left edge, but the right-flush part ends 70pt too far right --
+    # the old tab-stop bug; a left-edge-only comparison scored this 1.0.
+    source = TemplateBlock(type="paragraph", page_index=0, text="JSC\tMoscow", bbox=(70, 100, 525, 111),
+                           right_tab_stop_pt=525.0)
+    generated = TemplateBlock(type="paragraph", page_index=0, text="JSC\tMoscow", bbox=(70, 100, 595, 111),
+                              right_tab_stop_pt=595.0)
+    assert compare_page_blocks([[source]], [[generated]]).score == 0.0
+    ok = TemplateBlock(type="paragraph", page_index=0, text="JSC\tKazan", bbox=(70, 100, 524, 111))
+    assert compare_page_blocks([[source]], [[ok]]).score > 0.95

@@ -162,3 +162,13 @@ def test_tab_stops_are_placed_relative_to_the_text_area():
     stops = doc.paragraphs[0].paragraph_format.tab_stops
     assert len(stops) == 1
     assert stops[0].position.pt == pytest.approx(220.0 - doc.sections[0].left_margin.pt, abs=0.1)
+
+
+@pytest.mark.parametrize("header_bold, expected", [(False, False), (True, True), (None, True)])
+def test_extracted_header_weight_overrides_the_config(header_bold, expected):
+    from docgen.style import fill_style_config  # header_row_bold=True
+
+    table = TableContent(rows=[[TableCellContent(text="H", is_header=True)], [TableCellContent(text="b")]],
+                         header_bold=header_bold)
+    doc = build_docx([ContentBlock(type="table", table=table)], StyleSampler(fill_style_config(), seed=1))
+    assert bool(doc.tables[0].cell(0, 0).paragraphs[0].runs[0].font.bold) is expected

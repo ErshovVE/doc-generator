@@ -34,6 +34,7 @@ real list-item extraction.
 from __future__ import annotations
 
 import random
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -83,7 +84,23 @@ def _fill_value(providers: Providers, kinds: Dict[str, Any], slot: FieldSlot) ->
             _unknown_kind_warned.add(slot.kind)
         return _scramble_like(slot.raw_text, providers.faker.random)
     _, generator = entry
-    return generator(providers)
+    value = generator(providers)
+    if slot.kind == "year_range":
+        value = _with_source_year_separator(value, slot.raw_text)
+    return value
+
+
+_YEAR_SEPARATOR_RE = re.compile(r"\d{4}(\s*[-\u2013\u2014]\s*)\d{4}")
+
+
+def _with_source_year_separator(value: str, raw_text: str) -> str:
+    """Re-join a generated "YYYY - YYYY" with the source's own separator
+    ("2015-2018", "2019 – 2023") so the filled span looks like the original."""
+    source = _YEAR_SEPARATOR_RE.search(raw_text)
+    generated = _YEAR_SEPARATOR_RE.search(value)
+    if not source or not generated:
+        return value
+    return value[: generated.start(1)] + source.group(1) + value[generated.end(1):]
 
 
 def _substitute_slots(text: str, slots: List[FieldSlot], providers: Providers, kinds: Dict[str, Any]) -> str:
@@ -124,6 +141,7 @@ def _fill_block(
             table=TableContent(
                 rows=rows, border_style=block.table_border_style, column_widths_pt=block.table_column_widths_pt,
                 font_size_pt=block.table_font_size_pt, row_heights_pt=block.table_row_heights_pt,
+                header_bold=block.table_header_bold,
             ),
             level=block.level,
             column=block.column, column_x0_pt=block.column_x0_pt,
@@ -280,6 +298,7 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
         table_column_widths_pt=raw.get("table_column_widths_pt"),
         table_font_size_pt=raw.get("table_font_size_pt"),
         table_row_heights_pt=raw.get("table_row_heights_pt"),
+        table_header_bold=raw.get("table_header_bold"),
         font_name=raw.get("font_name"),
         font_size_pt=raw.get("font_size_pt"),
         bold=raw.get("bold"),

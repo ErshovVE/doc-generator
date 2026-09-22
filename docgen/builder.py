@@ -388,8 +388,13 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler)
                     else None
                 )
                 _style_run(run, sampler, is_heading=False, style_override=style_override)
-                if cell_content.is_header and sampler.config.table.header_row_bold:
-                    run.font.bold = True
+                if cell_content.is_header:
+                    # The source's own header weight when extraction read
+                    # it; otherwise the style config's choice, as before.
+                    if table_content.header_bold is not None:
+                        run.font.bold = table_content.header_bold
+                    elif sampler.config.table.header_row_bold:
+                        run.font.bold = True
 
         shade = None
         if cell_content.is_header and sampler.header_row_should_shade():

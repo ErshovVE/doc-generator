@@ -82,8 +82,9 @@ made by actually looking at both images.
 
    **Layout score**: the command also prints a 0..1 layout score per page and overall (saved as
    `layout_metrics.json`), with the mean dx/dy drift of matched blocks. Note it before and after
-   every fix: a real fix raises it; if it drops, undo the change. It only compares where blocks
-   start (left/top), so the images still show you WHAT is wrong.
+   every fix: a real fix raises it; if it drops, undo the change. It compares where blocks sit
+   (left/top, and the right edge of right-aligned blocks), so the images still show you WHAT
+   is wrong.
 3. Call the `view_image` tool on `side_by_side_view.png` (original on the left, generated on
    the right, scaled to the same width) and actually look at what it shows you -- don't assume
    from the code alone that a fix worked. **`read` cannot show you an image; it only returns
@@ -156,7 +157,8 @@ made by actually looking at both images.
   whose state docgen.fill re-rolls; options keep their x via tab stops.
 - **Garbled text layers** -- `text_layer_is_garbled` routes the page to the vision backend
   (only a warning with `--vision-backend none`).
-- **Table row heights, fonts (DejaVu/PT/metric clones), margins, tab stops** -- all extracted
+- **Table row heights and header weight, year ranges, fonts (DejaVu/PT/metric clones),
+  margins, tab stops** -- all extracted
   and applied; see `.claude/commands/compare-fill.md` for details.
 - **No decorative nested tables**.
 
@@ -172,9 +174,6 @@ made by actually looking at both images.
   (e.g. a person's name) from a real PDF survives unchanged -- don't share such output.
 - `classify.py`'s `postal_code` regex can over-match the integer part of a comma-decimal RU
   money amount; a bare 9-digit number is ambiguous between `kpp` and a BIK bank routing code.
-- `classify.py`'s `phone` pattern also matches a year range like "2021 - 2024" (it gets a fake
-  phone number); an extracted table's header row is always bold (`fill_style_config`'s
-  `header_row_bold`), whether or not the source's is.
 - A free/lite hosted model (confirmed with `gemini-3.1-flash-lite` over the OpenAI-compatible
   Google AI Studio endpoint) reliably completes the read-the-pipeline-output-and-judge-two-
   images half of this loop (steps 1-4, 7), but on multiple independent live runs went

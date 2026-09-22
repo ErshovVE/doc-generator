@@ -990,6 +990,22 @@ def _table_row_heights_pt(table: Any) -> Optional[List[float]]:
         return None
 
 
+def _table_header_bold(page: Any, table: Any) -> Optional[bool]:
+    """Whether most words in the table's first row use a bold font."""
+    rows = table.rows
+    if not rows:
+        return None
+    try:
+        header_bbox = tuple(rows[0].bbox)
+    except ValueError:
+        return None
+    words = page.crop(header_bbox).extract_words(extra_attrs=["fontname"])
+    if not words:
+        return None
+    bold = sum(1 for w in words if "bold" in (w.get("fontname") or "").lower())
+    return bold * 2 > len(words)
+
+
 def _table_font_size_pt(page: Any, table: Any) -> Optional[float]:
     """This table's own modal font size, from the real words inside its
     bbox -- a real form/receipt routinely sets a table's text noticeably
@@ -1019,6 +1035,7 @@ def _table_to_block(table: Any, page_index: int, page: Any) -> TemplateBlock:
         table_column_widths_pt=_table_column_widths_pt(table),
         table_font_size_pt=_table_font_size_pt(page, table),
         table_row_heights_pt=_table_row_heights_pt(table),
+        table_header_bold=_table_header_bold(page, table),
     )
 
 

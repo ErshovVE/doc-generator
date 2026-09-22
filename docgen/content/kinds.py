@@ -132,6 +132,11 @@ CHECKBOX_UNCHECKED = "\u2610"  # ☐
 CHECKBOX_CHECKED = "\u2612"  # ☒
 
 
+def _year_range(p: Providers) -> str:
+    start = p.faker.random_int(1995, 2020)
+    return f"{start} - {start + p.faker.random_int(1, 5)}"
+
+
 def slot_only_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]]]:
     """FieldSlot kinds that only make sense inside an extracted document's
     text, never as a whole column of docgen.generate's synthetic tables --
@@ -139,10 +144,18 @@ def slot_only_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], s
     an existing seed's synthetic table picks. docgen/fill/pipeline.py
     merges both registries.
 
+    "year_range": a span of years ("2021 - 2024") -- as a table column it
+    would just duplicate "date"/"year".
     "checkbox": a form's tick box (docgen/extract/pdf_layout.py turns a
     small square vector rect into a ☐/☒ glyph) -- its checked state is
     form data, so it's re-rolled per filled document like any other slot."""
     return {
+        # A plausible period of 1-5 years ending no later than 2025 (fixed,
+        # not today's year, so a seed always gives the same document).
+        "year_range": (
+            "Период" if is_ru else "Period",
+            lambda p: _year_range(p),
+        ),
         "checkbox": (
             "Отметка" if is_ru else "Checkbox",
             lambda p: p.faker.random_element(elements=(CHECKBOX_UNCHECKED, CHECKBOX_CHECKED)),

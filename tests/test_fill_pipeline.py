@@ -826,3 +826,18 @@ def test_render_space_before_override_uses_the_real_gap():
     sampler = StyleSampler(RandomStyleConfig(), seed=1)
     doc = build_docx([block], sampler)
     assert doc.paragraphs[0].paragraph_format.space_before == Pt(13.3)
+
+
+@pytest.mark.parametrize("raw", ["2021 - 2024", "2015-2018", "2019–2023"])
+def test_year_range_is_its_own_slot_and_keeps_the_source_separator(raw: str):
+    from docgen.content.kinds import slot_only_kinds
+    from docgen.extract.classify import classify_text
+
+    slots = classify_text(f"Data Scientist {raw}")
+    assert [s.kind for s in slots] == ["year_range"]  # not "phone"
+    providers, kinds = _providers_and_kinds(seed=3)
+    kinds = {**kinds, **slot_only_kinds(providers.is_ru)}
+    value = _fill_value(providers, kinds, slots[0])
+    separator = raw[4:-4]
+    start, end = value.split(separator)
+    assert 1995 <= int(start) < int(end) <= 2025
