@@ -82,6 +82,7 @@ def _style_paragraph_format(
     right_tab_stop_pt: Optional[float] = None,
     tab_stops_pt: Optional[List[float]] = None,
     tab_origin_pt: float = 0.0,
+    line_pitch_pt: Optional[float] = None,
 ) -> None:
     pf = paragraph.paragraph_format
     for stop_pt in tab_stops_pt or []:
@@ -140,6 +141,12 @@ def _style_paragraph_format(
         pf.space_before = Pt(sampler.space_before_pt())
         pf.space_after = Pt(sampler.space_after_pt())
         pf.line_spacing = sampler.line_spacing()
+    if line_pitch_pt is not None:
+        # An extracted exact line height (docgen/extract/pdf_layout.py's
+        # vertical layout model): a Length makes python-docx write
+        # w:lineRule="exact", so line positions don't depend on the
+        # rendering font's own metrics.
+        pf.line_spacing = Pt(line_pitch_pt)
 
 
 # PDF points per character of a fill-in-the-blank run, at a nominal
@@ -190,10 +197,37 @@ def _maybe_add_paragraph_border(paragraph, sampler: StyleSampler) -> None:
         set_paragraph_border(paragraph, spec)
 
 
+_RULE_WIDTH_PT = 0.5
+
+
+def _add_rule_block(container, block: ContentBlock, styles_doc: DocumentObject) -> None:
+    """A standalone fill-in rule from an extracted template (an empty-text
+    block with only a blank width): drawn as a 1pt-tall paragraph with a
+    bottom border spanning the rule's own x-range. As a line of "_" glyphs
+    it took a full text line of height, and every such rule (a table drawn
+    with row rules only has one per row) added ~8pt of drift below it."""
+    paragraph = container.add_paragraph()
+    pf = paragraph.paragraph_format
+    pf.space_before = Pt(block.space_before_pt or 0.0)
+    pf.space_after = Pt(0)
+    pf.line_spacing = Pt(1)
+    pf.first_line_indent = Pt(0)
+    left_indent = block.left_indent_pt or 0.0
+    pf.left_indent = Pt(left_indent)
+    if block.column_x0_pt is None:
+        section = styles_doc.sections[-1]
+        text_width = section.page_width.pt - section.left_margin.pt - section.right_margin.pt
+        pf.right_indent = Pt(max(0.0, text_width - left_indent - block.trailing_blank_width_pt))
+    set_paragraph_border(paragraph, border_spec("single", _RULE_WIDTH_PT, (0, 0, 0)), sides=("bottom",))
+
+
 def _add_text_block(
     container, block: ContentBlock, sampler: StyleSampler, styles_doc: DocumentObject
 ) -> None:
     if not block.text and not block.trailing_blank_width_pt:
+        return
+    if not block.text and block.page_index is not None:
+        _add_rule_block(container, block, styles_doc)
         return
     paragraph = container.add_paragraph()
     is_heading = block.type == "heading"
@@ -222,6 +256,7 @@ def _add_text_block(
         space_before_pt=block.space_before_pt, right_tab_stop_pt=block.right_tab_stop_pt,
         tab_stops_pt=block.tab_stops_pt,
         tab_origin_pt=block.column_x0_pt if block.column_x0_pt is not None else styles_doc.sections[-1].left_margin.pt,
+        line_pitch_pt=block.line_pitch_pt,
     )
     _maybe_add_paragraph_border(paragraph, sampler)
 
@@ -410,8 +445,12 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler)
         # -- reproduce that pattern exactly instead of sampling one, and
         # skip the named-Word-style path entirely: a named style bakes in
         # its own borders/banding, which would fight a forced side pattern.
-        # Line thickness/color are still sampled, same as the random path.
-        spec = border_spec(sampler.border_style(), sampler.border_width_pt(), sampler.border_color())
+        # Line color is still sampled; thickness is the source's when
+        # extraction measured it (table_border_width_pt).
+        border_width = sampler.border_width_pt()
+        if table_content.border_width_pt is not None:
+            border_width = table_content.border_width_pt
+        spec = border_spec(sampler.border_style(), border_width, sampler.border_color())
         if table_content.border_style == "full":
             set_table_borders(docx_table, top=spec, bottom=spec, left=spec, right=spec, insideH=spec, insideV=spec)
         elif table_content.border_style == "horizontal_only":
@@ -470,12 +509,41 @@ def _add_table_block(
         spacer.paragraph_format.line_spacing = Pt(1)
 
 
+# Placeholder picture for an extracted image block with no bytes: light
+# grey with a slightly darker frame, rendered at this many pixels per point.
+_PLACEHOLDER_PX_PER_PT = 2
+_PLACEHOLDER_FILL = (235, 235, 235)
+_PLACEHOLDER_FRAME = (200, 200, 200)
+
+
+def _placeholder_png(width_pt: float, height_pt: float) -> bytes:
+    from PIL import Image, ImageDraw
+
+    width_px = max(2, round(width_pt * _PLACEHOLDER_PX_PER_PT))
+    height_px = max(2, round(height_pt * _PLACEHOLDER_PX_PER_PT))
+    image = Image.new("RGB", (width_px, height_px), _PLACEHOLDER_FILL)
+    ImageDraw.Draw(image).rectangle([0, 0, width_px - 1, height_px - 1], outline=_PLACEHOLDER_FRAME, width=2)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 def _add_image_block(
     container, block: ContentBlock, sampler: StyleSampler, styles_doc: DocumentObject
 ) -> None:
-    if block.image is None or not block.image.data:
+    if block.image is None:
         return
-    if not sampler.should_insert_image():
+    size_pt = block.image_size_pt
+    data = block.image.data
+    if not data:
+        if size_pt is None:
+            return
+        # An extracted picture whose bytes were never stored: skipping it
+        # used to pull everything below it up by the picture's height (a
+        # letterhead logo's ~70pt on the letter sample). A same-size
+        # placeholder keeps the page's layout.
+        data = _placeholder_png(*size_pt)
+    if size_pt is None and not sampler.should_insert_image():
         return
     # Run-based insertion (not Document.add_picture, which only exists on
     # Document, not on a table _Cell -- see _render_column_group) works
@@ -484,14 +552,25 @@ def _add_image_block(
     paragraph = container.add_paragraph()
     try:
         run = paragraph.add_run()
-        run.add_picture(io.BytesIO(block.image.data), width=Cm(sampler.image_width_cm()))
+        if size_pt is not None:
+            run.add_picture(io.BytesIO(data), width=Pt(size_pt[0]), height=Pt(size_pt[1]))
+        else:
+            run.add_picture(io.BytesIO(data), width=Cm(sampler.image_width_cm()))
     except (InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError):
         # A source can hand us bytes that pass its own check (Content-Type
         # header for Wikipedia, file extension for local_images.py) but
         # aren't actually a decodable image -- skip this one block rather
         # than losing an entire batch generation run to it.
         return
-    paragraph.alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.image_alignment())
+    if size_pt is None:
+        paragraph.alignment = getattr(WD_ALIGN_PARAGRAPH, sampler.image_alignment())
+        return
+    # Extracted picture: the source's own position and gap above.
+    _style_paragraph_format(
+        paragraph, sampler, alignment_override=block.alignment, left_indent_pt=block.left_indent_pt,
+        space_before_pt=block.space_before_pt,
+    )
+    paragraph.paragraph_format.first_line_indent = Pt(0)
 
 
 _DISPATCH = {

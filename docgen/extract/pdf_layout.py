@@ -71,9 +71,16 @@ def compute_page_geometry(page: TemplatePage, page_blocks: List[TemplateBlock]) 
     # table's rules sit a cell-padding's width LEFT of the margin by
     # default (so its cell text lines up with the body text), and taking
     # that edge as the margin shifted the whole generated page left by it.
-    text_x0s = [b.bbox[0] for b in page_blocks if b.bbox is not None and b.type not in ("table", "image")]
+    # Empty-text blocks (standalone fill-in rules) don't count either: a
+    # rule is often drawn a few points left of the text it belongs with.
+    text_x0s = [
+        b.bbox[0] for b in page_blocks
+        if b.bbox is not None and b.type not in ("table", "image") and (b.text or "").strip()
+    ]
     content_x0 = min(text_x0s) if text_x0s else min(bbox[0] for bbox in bboxes)
-    content_top = min(bbox[1] for bbox in bboxes)
+    # From the rendered box tops, not glyph tops: the first line's glyph
+    # sits a little below the top of its line box (see _box_top_pt).
+    content_top = min(_box_top_pt(b) for b in page_blocks if b.bbox is not None)
     content_x1 = max(bbox[2] for bbox in bboxes)
     content_bottom = max(bbox[3] for bbox in bboxes)
     # A real PDF's content can extend right up to (or, via rounding or a
@@ -90,7 +97,14 @@ def compute_page_geometry(page: TemplatePage, page_blocks: List[TemplateBlock]) 
     # margin of ~630pt on a Letter page left a ~90pt-tall text area, pushing
     # everything past the first few lines onto extra pages. Left/top are
     # where content actually starts, so they're kept as measured.
-    page.margin_right_pt = max(0.0, round(min(page.width_pt - content_x1, page.width_pt * _MAX_TRAILING_MARGIN_FRACTION), 1))
+    # The right edge of the longest line is rarely the real right margin
+    # (lines stop short of it by up to a word's width), and a narrower text
+    # area makes a line that fit in the source wrap in the .docx. So the
+    # right margin is also capped at the left one: documents use symmetric
+    # margins or a narrower right one (e.g. GOST's 30mm left / 10-15mm right).
+    page.margin_right_pt = max(0.0, round(min(
+        page.width_pt - content_x1, page.width_pt * _MAX_TRAILING_MARGIN_FRACTION, page.margin_left_pt,
+    ), 1))
     page.margin_bottom_pt = max(0.0, round(min(page.height_pt - content_bottom, page.height_pt * _MAX_TRAILING_MARGIN_FRACTION), 1))
 
 # Substring match against a PDF fontname (lowercased, subset tag and all
@@ -228,6 +242,10 @@ _BLANK_BAR_MAX_HEIGHT_PT = 2.0
 # starts within this many points of that line's bottom -- i.e. it's really
 # on the same visual row ("Label: ______"), not a separate blank row.
 _BLANK_BAR_ATTACH_TOLERANCE_PT = 3.0
+# ...and may also start this far ABOVE the line's glyph bottom: an
+# underline drawn through the descender area ("Подпись заявителя ____",
+# rule 0.6pt above the label's bbox bottom) is still that label's blank.
+_BLANK_BAR_ATTACH_OVERLAP_PT = 2.0
 # ...and only when the bar's own left edge is at or after (allowing a
 # small rounding allowance) the line's own LEFT edge -- not its right edge,
 # since a compound line's inline blanks (e.g. "«___» ________ 20__ г." --
@@ -278,119 +296,180 @@ def _detect_alignment(x0: float, x1: float, left_margin: float, right_edge: floa
     return None
 
 
-# A line indented at least this far past the page's own left text margin,
-# but not flagged "right" or "center" by _detect_alignment, gets that
-# indent reproduced as a real left-indent rather than snapping to the
-# margin -- a real form's field labels are routinely indented into the
-# page (e.g. "от" starting ~226pt/8cm in from the margin in the form this
-# was tuned against) without being right-aligned or centered at all.
-_LEFT_INDENT_MIN_PT = 20.0
+# A line whose left edge sits at least this far from the page's own left
+# text margin (either way), and isn't flagged "right" or "center" by
+# _detect_alignment, gets that offset reproduced as a real left indent --
+# a form's field labels indented well into the page ("от" ~226pt in), but
+# also the few points between body text and a borderless table's cells
+# (their cell padding), or a rule drawn slightly left of the text. This
+# used to be 20pt, which snapped every smaller offset to the margin -- the
+# layout metric measured those as a whole page of blocks off by 2-5pt.
+# Anything under 1pt is glyph-bbox noise, not layout.
+_LEFT_INDENT_MIN_PT = 1.0
 
 
 def _detect_left_indent(x0: float, left_margin: float, alignment: Optional[str]) -> Optional[float]:
     if alignment is not None:
         return None  # left_indent and CENTER/RIGHT jc would just fight each other
     indent = x0 - left_margin
-    return round(indent, 1) if indent >= _LEFT_INDENT_MIN_PT else None
+    return round(indent, 1) if abs(indent) >= _LEFT_INDENT_MIN_PT else None
 
 
-# A gap at or below this (PDF points) between one block's bottom and the
-# next block's top is just the normal advance from one line to the next
-# within the same visual grouping (a wrapped multi-line field, tightly
-# stacked address lines) -- not a deliberate blank-line separator. Tuned
-# against the real form's own numbers: ~2.2pt within a tight group vs.
-# ~17-18pt between distinct fields (a full blank line at that font size).
-_TIGHT_LINE_GAP_PT = 4.0
-
-# docgen.builder always renders a block as a real paragraph line, at least
-# one full line tall once Word lays it out -- even a standalone blank bar
-# (docgen/extract/pdf_layout.py's own _collect_blank_bars/standalone_blanks
-# below), whose SOURCE bbox is just a ~0.5pt-thin drawn rule, not a real
-# text row. Word's own "single" line height for a serif body font like
-# Times New Roman comes out to roughly 1.2x the nominal font size (its
-# ascent+descent+internal leading, not just the glyph height pdfplumber's
-# bbox measures) -- close enough for this estimate's purpose, matching the
-# same font-size-driven approximation _BLANK_RUN_PT_PER_CHAR_AT_11PT
-# already makes in docgen/builder.py for the same run.
+# Vertical layout model (_assign_space_before): every text block is laid
+# out with an EXACT line height, line_pitch_pt -- this factor times its
+# font size for a single line, the measured top-to-top pitch for a wrapped
+# paragraph (_merge_wrapped_lines), or less when the next line sits closer
+# in the source -- and space_before_pt is the exact remainder up to the
+# next block's top. Nothing depends on the rendering font's own ascent/
+# descent/leading any more: with "single" spacing, a DejaVu/Times line
+# rendered ~1.16x its size, a few tenths short of any fixed estimate, and
+# small gaps were snapped to 0 on top -- measured with
+# docgen/samples/layout_metric.py, every tight line (a wrapped table cell,
+# an address block) drifted 1-2pt, adding up over a page.
 _RENDERED_LINE_HEIGHT_FACTOR = 1.2
+_MIN_LINE_HEIGHT_FACTOR = 1.0  # an exact line height never goes below this (glyphs would clip)
 _DEFAULT_LINE_FONT_SIZE_PT = 11.0
+# A standalone fill-in rule renders as a 1pt-tall paragraph with a 0.5pt
+# bottom border (docgen/builder.py), not as a full text line. Measured on
+# LibreOffice: the paragraph takes 1.5pt in all, and the rule is drawn
+# 1.21pt below its top.
+_RULE_RENDERED_HEIGHT_PT = 1.5
+_RULE_LINE_OFFSET_PT = 1.21
+# docgen/builder.py follows an extracted table with a 1pt spacer paragraph.
+_TABLE_SPACER_PT = 1.0
 
 
-def _effective_bottom_pt(block: TemplateBlock) -> float:
-    """This block's bbox bottom, or its top plus a full rendered line's
-    height, whichever is lower on the page -- never less than one line
-    tall. A thin standalone blank bar (bbox height ~0.5pt) still occupies
-    a full text line once rendered, and even a normal text line's bbox
-    (pdfplumber measures tight glyph extents, not Word's own line-box
-    height) comes out a couple points short of what Word will actually
-    advance by. Left uncorrected, _assign_space_before below measures a
-    gap-to-next that's too generous by exactly that shortfall on EVERY
-    line -- individually invisible, but enough accumulated over a real
-    multi-field form to spill a one-page source onto two pages (see
-    git history/PR discussion for the real form this was caught on)."""
-    size = block.font_size_pt or _DEFAULT_LINE_FONT_SIZE_PT
-    return max(block.bbox[3], block.bbox[1] + size * _RENDERED_LINE_HEIGHT_FACTOR)
+def _is_text_block(block: TemplateBlock) -> bool:
+    return block.type in ("paragraph", "heading", "list") and bool((block.text or "").strip())
+
+
+def _is_rule_block(block: TemplateBlock) -> bool:
+    return (
+        block.type == "paragraph" and not (block.text or "").strip() and block.trailing_blank_width_pt is not None
+    )
+
+
+def _font_size(block: TemplateBlock) -> float:
+    return block.font_size_pt or _DEFAULT_LINE_FONT_SIZE_PT
+
+
+def _line_count(block: TemplateBlock) -> int:
+    """Lines in a (possibly wrapped) text block: from its height and pitch."""
+    if block.line_pitch_pt is None or block.line_pitch_pt <= 0:
+        return 1
+    return max(1, 1 + round((block.bbox[3] - block.bbox[1] - _font_size(block)) / block.line_pitch_pt))
+
+
+# Where a glyph's top lands inside an exact-height line box, measured on
+# LibreOffice for DejaVu Serif / Times New Roman / Arial at 9-14pt with
+# line heights of 1.0-2.0x the size: a small font-dependent constant, plus
+# 80% of whatever the line height exceeds the font size by (the other 20%
+# goes below the baseline).
+_GLYPH_TOP_BASE_FACTOR = 0.03
+_GLYPH_TOP_EXTRA_SHARE = 0.8
+
+
+def _box_top_pt(block: TemplateBlock) -> float:
+    """Top of the box the builder renders this block in -- for text, its
+    first line box, which starts above the glyph top pdfplumber measures by
+    the glyph's offset within an exact line of line_pitch_pt; for a rule,
+    its 1pt paragraph, whose bottom border is the rule itself."""
+    if _is_rule_block(block):
+        return block.bbox[1] - _RULE_LINE_OFFSET_PT
+    if _is_text_block(block) and block.line_pitch_pt is not None:
+        size = _font_size(block)
+        offset = _GLYPH_TOP_BASE_FACTOR * size + _GLYPH_TOP_EXTRA_SHARE * (block.line_pitch_pt - size)
+        return block.bbox[1] - offset
+    return block.bbox[1]
+
+
+def _rendered_bottom_pt(block: TemplateBlock) -> float:
+    """Where the builder's rendering of this block ends: a text block's
+    exact line boxes, a rule's 1pt paragraph, or anything else's own bbox
+    (a table's row heights / an image's size are reproduced exactly)."""
+    if _is_rule_block(block):
+        return _box_top_pt(block) + _RULE_RENDERED_HEIGHT_PT
+    if _is_text_block(block):
+        pitch = block.line_pitch_pt or _font_size(block) * _RENDERED_LINE_HEIGHT_FACTOR
+        return _box_top_pt(block) + _line_count(block) * pitch
+    if block.type == "table":
+        # plus the 1pt spacer paragraph the builder puts after every table
+        return block.bbox[3] + _TABLE_SPACER_PT
+    return block.bbox[3]
 
 
 def _assign_space_before(blocks: List[TemplateBlock]) -> None:
-    """Sets space_before_pt in place, in document order, from the real
-    vertical gap between each consecutive pair of blocks (already sorted
-    by top) -- the part of the gap beyond a normal single-line advance
-    (_TIGHT_LINE_GAP_PT), so a tight group of lines gets ~0 extra space
-    and a deliberate blank-line separator gets it reproduced close to its
-    real size, instead of docgen.fill applying the same fixed spacing
-    everywhere regardless of what the source actually did.
+    """Sets, in place and in document order (blocks sorted by top), each
+    text block's exact line height (line_pitch_pt, see the model above) and
+    every block's space_before_pt: the gap from the previous block's
+    rendered bottom to this block's top.
+
+    A single-line text block followed closely by the next block (a tight
+    group: pitch below the default line height) gets its line height
+    shrunk to exactly that pitch, so the next line needs no space at all.
 
     Blocks in a side-by-side column (`column` set, see
     _assign_side_by_side_columns) are measured against the previous block
     of the SAME column -- each column renders as its own cell, stacked
     independently -- and the first block after a column region against
     the lowest point of either column."""
+    for block in blocks:
+        if block.bbox is not None and _is_text_block(block) and block.line_pitch_pt is None:
+            block.line_pitch_pt = round(_font_size(block) * _RENDERED_LINE_HEIGHT_FACTOR, 2)
+
+    flow_prev: Optional[TemplateBlock] = None
     flow_bottom: Optional[float] = None
-    column_bottoms: Dict[int, float] = {}
-    region_start_bottom: Optional[float] = None
+    column_prev: Dict[int, TemplateBlock] = {}
+    region_start_prev: Optional[TemplateBlock] = None
     region_top = 0.0
+
+    def bottom_after(prev: TemplateBlock, next_block: TemplateBlock) -> float:
+        # Tighten a single-line text block's exact line height to the
+        # source's pitch when the next line (same size) starts inside the
+        # default one -- glyph-to-glyph pitch equals box-to-box pitch then.
+        if (
+            _is_text_block(prev) and _line_count(prev) == 1
+            and _is_text_block(next_block) and _font_size(next_block) == _font_size(prev)
+        ):
+            pitch = next_block.bbox[1] - prev.bbox[1]
+            minimum = _font_size(prev) * _MIN_LINE_HEIGHT_FACTOR
+            if minimum <= pitch < prev.line_pitch_pt:
+                prev.line_pitch_pt = round(pitch, 2)
+                next_block.line_pitch_pt = min(next_block.line_pitch_pt or pitch, round(pitch, 2))
+        return _rendered_bottom_pt(prev)
+
     for block in blocks:
         if block.bbox is None:
             continue
-        if block.column is None:
-            if column_bottoms:
-                flow_bottom = max([b for b in column_bottoms.values()] + ([flow_bottom] if flow_bottom is not None else []))
-                column_bottoms = {}
-            prev_bottom = flow_bottom
-        else:
-            if not column_bottoms:
-                region_start_bottom = flow_bottom
-                region_top = block.bbox[1]
-            prev_bottom = column_bottoms.get(block.column, region_start_bottom)
         top = block.bbox[1]
+        if block.column is None:
+            if column_prev:
+                bottoms = [_rendered_bottom_pt(b) for b in column_prev.values()]
+                if flow_bottom is not None:
+                    bottoms.append(flow_bottom)
+                flow_bottom, flow_prev, column_prev = max(bottoms), None, {}
+            prev_bottom = bottom_after(flow_prev, block) if flow_prev is not None else flow_bottom
+        else:
+            if not column_prev:
+                region_start_prev = flow_prev
+                region_top = _box_top_pt(block)
+            prev = column_prev.get(block.column, region_start_prev)
+            prev_bottom = bottom_after(prev, block) if prev is not None else None
         if prev_bottom is not None:
-            gap = top - prev_bottom
-            # The full gap, not gap minus the threshold: prev_bottom is
-            # already a rendered line's bottom (_effective_bottom_pt), so
-            # subtracting _TIGHT_LINE_GAP_PT on top counted the normal line
-            # advance twice -- measured with docgen/samples/layout_metric.py,
-            # every spaced line came out ~4.4pt higher than its source,
-            # adding up to a 20pt drift by the fifth line. The threshold
-            # still snaps a tight group's small gaps to exactly 0.
-            block.space_before_pt = round(gap, 1) if gap > _TIGHT_LINE_GAP_PT else 0.0
+            block.space_before_pt = round(max(0.0, _box_top_pt(block) - prev_bottom), 1)
         elif block.column is None:
             # The page's first block sits right at the top margin (which
-            # compute_page_geometry measured from this very block) -- no
-            # extra gap. Left unset, the builder's sampled default (4pt in
-            # docgen.fill) pushed every page's content down by that much.
+            # compute_page_geometry measured from this very block).
             block.space_before_pt = 0.0
-        elif block.column not in column_bottoms:
+        else:
             # A column's first block in a region that opens the page: both
             # cells start at the region's top, so this column's own offset
-            # below that top is its whole spacing (e.g. a right column that
-            # starts one line below a title in the left column).
-            block.space_before_pt = round(max(0.0, top - region_top), 1)
-        bottom = _effective_bottom_pt(block)
+            # below that top is its whole spacing.
+            block.space_before_pt = round(max(0.0, _box_top_pt(block) - region_top), 1)
         if block.column is None:
-            flow_bottom = bottom
+            flow_prev, flow_bottom = block, None
         else:
-            column_bottoms[block.column] = bottom
+            column_prev[block.column] = block
 
 
 # Two-column layout detection (_detect_column_split / _split_line_at_column
@@ -412,16 +491,52 @@ _MIN_SPLIT_WORD_GAP_PT = 8.0
 _BBox = Tuple[float, float, float, float]
 
 
+# Two independently flowing columns' baselines can be offset by up to
+# about half a line pitch -- more than one line height when lines are
+# spaced out (a 24pt pitch put them 11.9pt apart against an 11pt height).
+_BESIDE_LINE_HEIGHTS = 1.5
+
+
 def _has_neighbor_beside(bbox: _BBox, others: List[_BBox]) -> bool:
     """Some bbox in `others` sits at about the same height as `bbox` --
-    their vertical centers within one line height of each other."""
+    their vertical centers within _BESIDE_LINE_HEIGHTS line heights."""
     height = bbox[3] - bbox[1]
     center = (bbox[1] + bbox[3]) / 2
-    return any(abs((o[1] + o[3]) / 2 - center) <= max(height, o[3] - o[1]) for o in others)
+    return any(
+        abs((o[1] + o[3]) / 2 - center) <= _BESIDE_LINE_HEIGHTS * max(height, o[3] - o[1]) for o in others
+    )
 
 
-def _detect_column_split(bboxes: List[_BBox], left_margin: float) -> Optional[float]:
-    """The x where a side-by-side right column starts, or None."""
+def _wide_gap_word_starts(lines: List[List[Dict[str, Any]]], left_margin: float) -> List[float]:
+    """x0 of every word that follows a gap wider than normal word spacing
+    (_MIN_SPLIT_WORD_GAP_PT) well right of the margin -- where a second
+    column starts INSIDE a line that _split_line_by_column_gap left whole
+    because the gap was under _COLUMN_GAP_MIN_PT (a two-column requisites
+    table whose left cells run to within a few dozen points of the right)."""
+    starts: List[float] = []
+    for line in lines:
+        ordered = sorted(line, key=lambda w: w["x0"])
+        for prev_word, word in zip(ordered, ordered[1:]):
+            if (
+                word["x0"] - prev_word["x1"] >= _MIN_SPLIT_WORD_GAP_PT
+                and word["x0"] - left_margin >= _MIN_COLUMN_OFFSET_PT
+            ):
+                starts.append(word["x0"])
+    return starts
+
+
+def _detect_column_split(
+    bboxes: List[_BBox], left_margin: float, inline_starts: Optional[List[float]] = None
+) -> Optional[float]:
+    """The x where a side-by-side right column starts, or None. Also
+    considers `inline_starts` (_wide_gap_word_starts): a column start
+    shared by at least _MIN_COLUMN_PAIR_ROWS lines' inner words counts
+    too -- those have left text beside them by construction."""
+    if inline_starts:
+        ordered = sorted(inline_starts)
+        for i, start in enumerate(ordered):
+            if sum(1 for x in ordered[i:] if x - start <= _COLUMN_X_TOLERANCE_PT) >= _MIN_COLUMN_PAIR_ROWS:
+                return start
     starts = sorted(b[0] for b in bboxes if b[0] - left_margin >= _MIN_COLUMN_OFFSET_PT)
     best: Optional[float] = None
     best_pairs = 0
@@ -480,8 +595,16 @@ def _assign_side_by_side_columns(blocks: List[TemplateBlock], left_margin: float
 
     def flush(region: List[TemplateBlock]) -> None:
         left = [b.bbox for b in region if side(b) == 0]
-        pairs = sum(1 for b in region if side(b) == 1 and _has_neighbor_beside(b.bbox, left))
-        if pairs < _MIN_COLUMN_PAIR_ROWS:
+        right = [b for b in region if side(b) == 1 and _has_neighbor_beside(b.bbox, left)]
+        if len(right) < _MIN_COLUMN_PAIR_ROWS:
+            return
+        # Rows whose two sides share a baseline are a table-like grid, not
+        # two independently flowing columns: those stay in the normal flow,
+        # where _merge_row_fragments keeps each row on one line with tab
+        # stops -- in two separate cells, a fake value that wraps on one
+        # side would push that side's later rows out of line.
+        aligned = sum(1 for b in right if any(abs(b.bbox[1] - l[1]) <= _Y_TOLERANCE_PT for l in left))
+        if aligned * 2 > len(right):
             return
         for block in region:
             column = side(block)
@@ -505,6 +628,125 @@ def _assign_side_by_side_columns(blocks: List[TemplateBlock], left_margin: float
             flush(region)
             region = []
     flush(region)
+
+
+def _merge_row_fragments(blocks: List[TemplateBlock], column_split: Optional[float] = None) -> List[TemplateBlock]:
+    """Joins the text fragments of one visual row (same band, same column)
+    into a single line: "\t" between fragments and a left tab stop at each
+    later fragment's own x. _split_line_by_column_gap cuts a row at every
+    wide gap (so two unrelated columns don't garble together), which left
+    a borderless table's cells, or a form row's label and value, as
+    separate blocks -- rendered one under another, doubling each row's
+    height. On one line with tab stops they keep both their row and their x.
+
+    Only plain left-aligned text fragments are joined; a fill-in-only
+    block, a centered/right-aligned piece, or anything before a right-flush
+    pair (right_tab_stop_pt) ends the run. A fragment that starts right at
+    the page's detected column split is the right half of a line
+    _split_line_at_column cut, so it's joined back whatever alignment the
+    page-edge test gave it (it often ends at the page's right text edge,
+    which _detect_alignment reads as "right")."""
+    def at_split(block: TemplateBlock) -> bool:
+        return column_split is not None and abs(block.bbox[0] - column_split) <= _COLUMN_X_TOLERANCE_PT
+
+    def joinable(block: TemplateBlock) -> bool:
+        return (
+            block.type in ("paragraph", "heading") and block.bbox is not None and bool((block.text or "").strip())
+            and (block.alignment is None or at_split(block))
+        )
+
+    merged: List[TemplateBlock] = []
+    for block in blocks:
+        prev = merged[-1] if merged else None
+        if (
+            prev is not None and joinable(prev) and joinable(block)
+            and prev.column == block.column
+            and abs(block.bbox[1] - prev.bbox[1]) <= _Y_TOLERANCE_PT
+            and block.bbox[0] > prev.bbox[2]
+            and prev.right_tab_stop_pt is None and prev.trailing_blank_width_pt is None
+        ):
+            merged[-1] = TemplateBlock(
+                type=prev.type, page_index=prev.page_index,
+                text=f"{prev.text}\t{block.text}", level=prev.level,
+                bbox=(prev.bbox[0], min(prev.bbox[1], block.bbox[1]), block.bbox[2], max(prev.bbox[3], block.bbox[3])),
+                font_name=prev.font_name, font_size_pt=prev.font_size_pt, bold=prev.bold, italic=prev.italic,
+                color_rgb=prev.color_rgb, left_indent_pt=prev.left_indent_pt,
+                trailing_blank_width_pt=block.trailing_blank_width_pt,
+                right_tab_stop_pt=block.right_tab_stop_pt,
+                column=prev.column, column_x0_pt=prev.column_x0_pt,
+                tab_stops_pt=(prev.tab_stops_pt or []) + [round(block.bbox[0], 1)] + (block.tab_stops_pt or []),
+            )
+        else:
+            merged.append(block)
+    return merged
+
+
+# Consecutive lines no further apart than this many font sizes (top to
+# top) can be one wrapped paragraph; a larger gap is a paragraph break.
+_WRAP_MAX_PITCH_FONT_SIZES = 1.6
+# Continuation lines must start within this of the first line's x.
+_WRAP_X_TOLERANCE_PT = 2.0
+
+
+def _next_word_fits(line: TemplateBlock, next_line: TemplateBlock, right_edge: float) -> bool:
+    """Whether next_line's first word would still have fit at the end of
+    `line` -- if it would, `line` ended by choice (a paragraph end, a
+    heading), not because it ran out of room. Word width estimated from
+    `line`'s own average character width."""
+    text = (line.text or "").strip()
+    first_word = (next_line.text or "").split()[0] if (next_line.text or "").split() else ""
+    char_width = (line.bbox[2] - line.bbox[0]) / max(1, len(text))
+    return line.bbox[2] + char_width * (1 + len(first_word)) <= right_edge
+
+
+def _merge_wrapped_lines(blocks: List[TemplateBlock], right_edge: float) -> List[TemplateBlock]:
+    """Re-joins a paragraph that the PDF wrapped over several lines -- each
+    line was its own block, so a longer fake value in line 1 wrapped IN THE
+    .DOCX onto an extra line of its own and pushed everything below down a
+    line. As one paragraph, the text re-wraps naturally and the paragraph
+    keeps its line count unless the whole text grew by a full line.
+
+    A line continues the previous one when the next line's first word
+    wouldn't have fit at the end of the previous one (it wrapped), and the
+    two share left edge, column, font and style at a normal line pitch.
+    The measured pitch becomes the paragraph's exact line height. Lines
+    carrying tabs, fill-in blanks or right-flush pairs are layout, never
+    merged."""
+    def plain(block: TemplateBlock) -> bool:
+        return (
+            block.type in ("paragraph", "heading") and block.bbox is not None and bool((block.text or "").strip())
+            and "\t" not in (block.text or "") and block.trailing_blank_width_pt is None
+            and block.right_tab_stop_pt is None and block.alignment is None
+        )
+
+    merged: List[TemplateBlock] = []
+    last_line: Optional[TemplateBlock] = None  # the previous block's LAST line, for the wrap test
+    for block in blocks:
+        prev = merged[-1] if merged else None
+        if (
+            prev is not None and last_line is not None and plain(prev) and plain(block)
+            and prev.type == block.type and prev.column == block.column
+            and (prev.font_name, prev.font_size_pt, prev.bold, prev.italic)
+            == (block.font_name, block.font_size_pt, block.bold, block.italic)
+            and abs(block.bbox[0] - last_line.bbox[0]) <= _WRAP_X_TOLERANCE_PT
+            and 0 < block.bbox[1] - last_line.bbox[1] <= _WRAP_MAX_PITCH_FONT_SIZES * _font_size(last_line)
+            and not _next_word_fits(last_line, block, right_edge)
+        ):
+            merged[-1] = TemplateBlock(
+                type=prev.type, page_index=prev.page_index, text=f"{prev.text} {block.text}", level=prev.level,
+                bbox=(min(prev.bbox[0], block.bbox[0]), prev.bbox[1], max(prev.bbox[2], block.bbox[2]), block.bbox[3]),
+                font_name=prev.font_name, font_size_pt=prev.font_size_pt, bold=prev.bold, italic=prev.italic,
+                color_rgb=prev.color_rgb, left_indent_pt=prev.left_indent_pt,
+                column=prev.column, column_x0_pt=prev.column_x0_pt,
+                line_pitch_pt=prev.line_pitch_pt or round(block.bbox[1] - last_line.bbox[1], 2),
+            )
+        else:
+            merged.append(block)
+        last_line = block
+    return merged
+
+
+_DUPLICATE_BAR_TOLERANCE_PT = 1.0
 
 
 def _collect_blank_bars(page: Any) -> List[Dict[str, float]]:
@@ -531,7 +773,18 @@ def _collect_blank_bars(page: Any) -> List[Dict[str, float]]:
         height = l["bottom"] - l["top"]
         if height <= _BLANK_BAR_MAX_HEIGHT_PT and width >= _BLANK_BAR_MIN_WIDTH_PT:
             bars.append({"x0": l["x0"], "x1": l["x1"], "top": l["top"], "bottom": l["bottom"]})
-    return bars
+    # One visual rule is sometimes drawn twice -- a thin rect AND a line
+    # segment on top of it (LibreOffice does this for a paragraph border) --
+    # which produced two standalone blank lines for one rule. Keep one.
+    unique: List[Dict[str, float]] = []
+    for bar in bars:
+        if not any(
+            abs(bar["x0"] - u["x0"]) <= _DUPLICATE_BAR_TOLERANCE_PT and abs(bar["x1"] - u["x1"]) <= _DUPLICATE_BAR_TOLERANCE_PT
+            and abs(bar["top"] - u["top"]) <= _DUPLICATE_BAR_TOLERANCE_PT
+            for u in unique
+        ):
+            unique.append(bar)
+    return unique
 
 
 # A form checkbox: a small, (nearly) square vector rect -- bigger than a
@@ -765,18 +1018,25 @@ def _group_words_into_lines(
     ordered = sorted(words, key=lambda w: (round(w["top"], 1), w["x0"]))
     y_bands: List[List[Dict[str, Any]]] = []
     current: List[Dict[str, Any]] = []
-    band_top = None
+    band_top: Optional[float] = None
+    band_bottom: Optional[float] = None
     for word in ordered:
-        # Compared against the band's FIRST word, not the previous one --
-        # chaining word-to-word let a run of words each within tolerance of
-        # its neighbor drift arbitrarily far and glue two real lines together.
-        if current and band_top is not None and abs(word["top"] - band_top) > _Y_TOLERANCE_PT:
-            y_bands.append(current)
-            current = []
-            band_top = None
+        # A word belongs to the current line when it's within tolerance of
+        # the line's FIRST word's top, or its vertical center falls inside
+        # that first word's extent. Anchoring on the first word (not the
+        # previous one) keeps a chain of near neighbors from drifting into
+        # the next line; the center test keeps a glyph from a fallback font
+        # (a "₽" whose box sits a fraction lower) on its own line.
+        if current and band_top is not None:
+            center = (word["top"] + word["bottom"]) / 2
+            same_line = abs(word["top"] - band_top) <= _Y_TOLERANCE_PT or band_top <= center <= band_bottom
+            if not same_line:
+                y_bands.append(current)
+                current = []
+                band_top = None
         current.append(word)
         if band_top is None:
-            band_top = word["top"]
+            band_top, band_bottom = word["top"], word["bottom"]
     if current:
         y_bands.append(current)
 
@@ -804,7 +1064,7 @@ def _is_heading_line(line: List[Dict[str, Any]], modal_size: float) -> bool:
 _CHECKBOX_GLYPHS = ("\u2610", "\u2612")
 # A gap at least this wide before a checkbox option becomes a tab to the
 # option's real x (see _line_text_and_tab_stops) instead of one space.
-_CHECKBOX_TAB_GAP_PT = 12.0
+_CHECKBOX_TAB_GAP_PT = 6.0  # clearly wider than a word space (~3pt at 11pt)
 
 
 def _line_text_and_tab_stops(line: List[Dict[str, Any]]) -> Tuple[str, Optional[List[float]]]:
@@ -990,6 +1250,18 @@ def _table_row_heights_pt(table: Any) -> Optional[List[float]]:
         return None
 
 
+def _table_border_width_pt(page: Any, table: Any) -> Optional[float]:
+    """The table's most common rule thickness: stroked lines' linewidth,
+    or the short side of thin filled rects (how some producers draw rules)."""
+    cropped = page.crop(table.bbox)
+    widths = [round(line.get("linewidth") or 0.0, 2) for line in cropped.lines if line.get("linewidth")]
+    for rect in cropped.rects:
+        thickness = min(rect["x1"] - rect["x0"], rect["bottom"] - rect["top"])
+        if 0 < thickness <= _BLANK_BAR_MAX_HEIGHT_PT:
+            widths.append(round(thickness, 2))
+    return _modal(widths)
+
+
 def _table_header_bold(page: Any, table: Any) -> Optional[bool]:
     """Whether most words in the table's first row use a bold font."""
     rows = table.rows
@@ -1036,6 +1308,7 @@ def _table_to_block(table: Any, page_index: int, page: Any) -> TemplateBlock:
         table_font_size_pt=_table_font_size_pt(page, table),
         table_row_heights_pt=_table_row_heights_pt(table),
         table_header_bold=_table_header_bold(page, table),
+        table_border_width_pt=_table_border_width_pt(page, table),
     )
 
 
@@ -1076,6 +1349,7 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
     column_split = _detect_column_split(
         [(min(w["x0"] for w in l), min(w["top"] for w in l), max(w["x1"] for w in l), max(w["bottom"] for w in l)) for l in lines],
         left_margin,
+        _wide_gap_word_starts(lines, left_margin),
     )
     if column_split is not None:
         lines = [fragment for line in lines for fragment in _split_line_at_column(line, column_split)]
@@ -1101,7 +1375,7 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
         candidates = [
             i for i, bar in enumerate(blank_bars)
             if i not in attached_bar_indices
-            and 0 <= (bar["top"] - block.bbox[3]) <= _BLANK_BAR_ATTACH_TOLERANCE_PT
+            and -_BLANK_BAR_ATTACH_OVERLAP_PT <= (bar["top"] - block.bbox[3]) <= _BLANK_BAR_ATTACH_TOLERANCE_PT
             and bar["x0"] >= block.bbox[0] - _BLANK_BAR_X_OVERLAP_TOLERANCE_PT
         ]
         if not candidates:
@@ -1138,15 +1412,22 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
         block = _table_to_block(table, page_index, page)
         entries.append((block.bbox[1], block))
     for image in page.images:
+        # Positioned like a text line: centered/right-flush, or indented
+        # from the margin -- a letterhead logo is routinely centered.
+        image_alignment = _detect_alignment(image["x0"], image["x1"], left_margin, right_edge)
         block = TemplateBlock(
             type="image",
             page_index=page_index,
             bbox=(image["x0"], image["top"], image["x1"], image["bottom"]),
+            alignment=image_alignment,
+            left_indent_pt=_detect_left_indent(image["x0"], left_margin, image_alignment),
         )
         entries.append((block.bbox[1], block))
 
     entries.sort(key=lambda pair: pair[0])
     final_blocks = [block for _, block in entries]
     _assign_side_by_side_columns(final_blocks, left_margin, column_split)
+    final_blocks = _merge_row_fragments(final_blocks, column_split)
+    final_blocks = _merge_wrapped_lines(final_blocks, right_edge)
     _assign_space_before(final_blocks)
     return final_blocks

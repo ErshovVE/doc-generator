@@ -128,7 +128,29 @@ _CITATION_DATE_RE = re.compile(
 def classify_text(text: str) -> List[FieldSlot]:
     """Run every pattern (in priority order), keep non-overlapping matches
     -- the first pattern to claim a span wins it; a later pattern's match
-    is dropped if it overlaps a span already claimed."""
+    is dropped if it overlaps a span already claimed.
+
+    A "\t" is a hard boundary: pdf_layout.py joins a row's separate cells
+    or fragments with tabs, and patterns whose character classes include
+    whitespace (amount's `[\d\s]*`, phone's) otherwise swallowed one cell
+    into the next -- "2\t1625.93 ₽" became a single amount, and filling it
+    dropped both the quantity and the tab that kept the columns apart."""
+    if not text:
+        return []
+    if "\t" in text:
+        slots: List[FieldSlot] = []
+        offset = 0
+        for segment in text.split("\t"):
+            for slot in _classify_segment(segment):
+                slot.start += offset
+                slot.end += offset
+                slots.append(slot)
+            offset += len(segment) + 1
+        return slots
+    return _classify_segment(text)
+
+
+def _classify_segment(text: str) -> List[FieldSlot]:
     if not text:
         return []
 

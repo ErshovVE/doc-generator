@@ -137,6 +137,10 @@ class TemplateBlock:
     # docgen.fill otherwise always bolded it (fill_style_config's
     # header_row_bold), whatever the source looked like.
     table_header_bold: Optional[bool] = None  # for table
+    # The table's rule thickness in the source (points, modal over its
+    # lines/thin rects) -- a 1pt rule where the source had 0.5pt made every
+    # row 0.5pt taller, several points over a table.
+    table_border_width_pt: Optional[float] = None  # for table
     # Real text styling read off the PDF's own glyphs (see
     # docgen/extract/pdf_layout.py::_line_to_block) -- for heading/paragraph/
     # list blocks only, None for table/image. font_name is already normalized
@@ -216,6 +220,10 @@ class TemplateBlock:
     # wide gap before a checkbox option ("Пол:   ☐ Мужской   ☐ Женский")
     # -- keeps each option at its source x instead of packing the row.
     tab_stops_pt: Optional[List[float]] = None
+    # Exact line height (points) for a text block -- see pdf_layout.py's
+    # vertical layout model: the font-size-based default, the measured
+    # pitch of a wrapped paragraph, or the tighter pitch to the next line.
+    line_pitch_pt: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         # Every field below is omitted at its dataclass default (usually
@@ -253,6 +261,8 @@ class TemplateBlock:
             out["table_row_heights_pt"] = [_round_pt(h) for h in self.table_row_heights_pt]
         if self.table_header_bold is not None:
             out["table_header_bold"] = self.table_header_bold
+        if self.table_border_width_pt is not None:
+            out["table_border_width_pt"] = _round_pt(self.table_border_width_pt)
         if self.font_name is not None:
             out["font_name"] = self.font_name
         if self.font_size_pt is not None:
@@ -279,6 +289,8 @@ class TemplateBlock:
             out["column_x0_pt"] = _round_pt(self.column_x0_pt)
         if self.tab_stops_pt is not None:
             out["tab_stops_pt"] = [_round_pt(x) for x in self.tab_stops_pt]
+        if self.line_pitch_pt is not None:
+            out["line_pitch_pt"] = round(self.line_pitch_pt, 2)
         return out
 
 

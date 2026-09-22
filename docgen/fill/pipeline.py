@@ -141,7 +141,7 @@ def _fill_block(
             table=TableContent(
                 rows=rows, border_style=block.table_border_style, column_widths_pt=block.table_column_widths_pt,
                 font_size_pt=block.table_font_size_pt, row_heights_pt=block.table_row_heights_pt,
-                header_bold=block.table_header_bold,
+                header_bold=block.table_header_bold, border_width_pt=block.table_border_width_pt,
             ),
             level=block.level,
             column=block.column, column_x0_pt=block.column_x0_pt,
@@ -153,12 +153,19 @@ def _fill_block(
         if image_content is None:
             # No bytes were ever captured by docgen.extract for this block
             # (schema.py's TemplateBlock.image_alt: "for image (no bytes
-            # stored)") -- builder.py's _add_image_block silently skips any
-            # ImageContent with no `data`, so this is a safe no-op image.
+            # stored)") -- builder.py's _add_image_block renders a neutral
+            # placeholder of the source picture's size (image_size_pt) in
+            # its place, or skips it when the size isn't known either.
             image_content = ImageContent(source_url="", alt_text=block.image_alt or "")
+        image_size_pt = (
+            (round(block.bbox[2] - block.bbox[0], 1), round(block.bbox[3] - block.bbox[1], 1))
+            if block.bbox is not None else None
+        )
         return ContentBlock(
             type="image", image=image_content, level=block.level,
             column=block.column, column_x0_pt=block.column_x0_pt, page_index=block.page_index,
+            image_size_pt=image_size_pt, alignment=block.alignment, left_indent_pt=block.left_indent_pt,
+            space_before_pt=block.space_before_pt,
         )
 
     # heading / paragraph / list all key off block.text the same way, and
@@ -183,7 +190,7 @@ def _fill_block(
         alignment=block.alignment, trailing_blank_width_pt=block.trailing_blank_width_pt,
         left_indent_pt=block.left_indent_pt, space_before_pt=block.space_before_pt,
         column=block.column, column_x0_pt=block.column_x0_pt, page_index=block.page_index, right_tab_stop_pt=block.right_tab_stop_pt,
-        tab_stops_pt=block.tab_stops_pt,
+        tab_stops_pt=block.tab_stops_pt, line_pitch_pt=block.line_pitch_pt,
     )
 
 
@@ -299,6 +306,7 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
         table_font_size_pt=raw.get("table_font_size_pt"),
         table_row_heights_pt=raw.get("table_row_heights_pt"),
         table_header_bold=raw.get("table_header_bold"),
+        table_border_width_pt=raw.get("table_border_width_pt"),
         font_name=raw.get("font_name"),
         font_size_pt=raw.get("font_size_pt"),
         bold=raw.get("bold"),
@@ -312,6 +320,7 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
         right_tab_stop_pt=raw.get("right_tab_stop_pt"),
         column_x0_pt=raw.get("column_x0_pt"),
         tab_stops_pt=raw.get("tab_stops_pt"),
+        line_pitch_pt=raw.get("line_pitch_pt"),
     )
 
 

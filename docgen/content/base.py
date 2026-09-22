@@ -60,6 +60,8 @@ class TableContent:
     # Whether the header row is bold in the source (see docgen/extract/
     # schema.py's table_header_bold); None falls back to the style config.
     header_bold: Optional[bool] = None
+    # The source's rule thickness (points); None lets the sampler pick.
+    border_width_pt: Optional[float] = None
 
 
 @dataclass
@@ -152,3 +154,11 @@ class ContentBlock:
     # Left tab stops (PDF points from the page's left edge) for the "\t"s
     # in `text` -- see docgen/extract/schema.py's matching field.
     tab_stops_pt: Optional[List[float]] = None
+    # For an image block filled from an extracted template: the source
+    # picture's (width, height) in points -- the builder inserts the
+    # picture (or, with no image bytes, a same-size placeholder) at exactly
+    # this size, so the page keeps the source's layout around it.
+    image_size_pt: Optional[Tuple[float, float]] = None
+    # Exact line height (points) -- see docgen/extract/schema.py's
+    # matching field. None keeps the style config's line spacing.
+    line_pitch_pt: Optional[float] = None

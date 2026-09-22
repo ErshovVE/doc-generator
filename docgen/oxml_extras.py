@@ -268,10 +268,10 @@ def set_page_border(section, spec: dict) -> None:
 # paragraph-level extras
 # --------------------------------------------------------------------------
 
-def set_paragraph_border(paragraph, spec: dict) -> None:
+def set_paragraph_border(paragraph, spec: dict, sides=("top", "left", "bottom", "right")) -> None:
     p_pr = paragraph._p.get_or_add_pPr()
     p_bdr = _get_or_add(p_pr, "w:pBdr", _PPR_ORDER)
-    for side in ("top", "left", "bottom", "right"):
+    for side in sides:
         _set_border_side(p_bdr, side, **spec)
 
 

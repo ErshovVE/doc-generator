@@ -202,7 +202,11 @@ def test_detect_left_indent_for_an_indented_left_aligned_line():
 def test_detect_left_indent_none_below_threshold():
     from docgen.extract.pdf_layout import _detect_left_indent
 
-    assert _detect_left_indent(x0=60.0, left_margin=56.6, alignment=None) is None
+    # sub-point jitter is glyph-bbox noise; a few points is real layout
+    # (e.g. a borderless table's cell padding), in either direction
+    assert _detect_left_indent(x0=57.2, left_margin=56.6, alignment=None) is None
+    assert _detect_left_indent(x0=60.0, left_margin=56.6, alignment=None) == pytest.approx(3.4)
+    assert _detect_left_indent(x0=51.3, left_margin=56.8, alignment=None) == pytest.approx(-5.5)
 
 
 def test_detect_left_indent_none_when_alignment_already_set():
@@ -219,30 +223,34 @@ def test_line_to_block_sets_left_indent_for_an_indented_label():
     assert block.left_indent_pt == pytest.approx(226.4, abs=0.1)
 
 
-def test_assign_space_before_zero_for_tight_lines():
+def test_assign_space_before_tight_lines_get_the_source_pitch_as_exact_line_height():
+    # 12pt top-to-top at 11pt text: tighter than the default 1.2x line
+    # height, so both lines get exactly that pitch and no extra space.
     from docgen.extract.pdf_layout import _assign_space_before
 
     blocks = [
-        TemplateBlock(type="paragraph", page_index=0, text="a", bbox=(56.6, 58.4, 552.9, 72.4)),
-        TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(56.6, 74.6, 552.9, 88.6)),  # gap=2.2pt
+        TemplateBlock(type="paragraph", page_index=0, text="a", bbox=(56.6, 58.4, 552.9, 69.4)),
+        TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(56.6, 70.4, 552.9, 81.4)),
     ]
     _assign_space_before(blocks)
     assert blocks[0].space_before_pt == 0.0  # first block sits right at the top margin
+    assert blocks[0].line_pitch_pt == pytest.approx(12.0)
+    assert blocks[1].line_pitch_pt == pytest.approx(12.0)
     assert blocks[1].space_before_pt == 0.0
 
 
 def test_assign_space_before_real_gap_for_a_field_separator():
+    # 31.3pt top-to-top at 11pt: one exact 13.2pt line, then the rest as
+    # space -- no snapping, no font-metric guess (see _assign_space_before).
     from docgen.extract.pdf_layout import _assign_space_before
 
     blocks = [
-        TemplateBlock(type="paragraph", page_index=0, text="a", bbox=(56.6, 307.9, 278.8, 321.9)),
-        TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(56.6, 339.2, 154.6, 353.2)),  # gap=17.3pt
+        TemplateBlock(type="paragraph", page_index=0, text="a", bbox=(56.6, 307.9, 278.8, 318.9)),
+        TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(56.6, 339.2, 154.6, 350.2)),
     ]
     _assign_space_before(blocks)
-    # The whole gap below the rendered line: prev_bottom already accounts for
-    # the normal line advance, so nothing more is subtracted (see
-    # _assign_space_before; the old "- _TIGHT_LINE_GAP_PT" double-counted it).
-    assert blocks[1].space_before_pt == pytest.approx(17.3, abs=0.1)
+    assert blocks[0].line_pitch_pt == pytest.approx(13.2)
+    assert blocks[1].space_before_pt == pytest.approx(31.3 - 13.2, abs=0.1)
 
 
 def test_extract_page_blocks_merges_multiple_same_row_blanks_into_one():
@@ -412,10 +420,11 @@ def test_extract_page_blocks_merges_a_same_row_right_aligned_label_pair():
 
 
 def test_extract_page_blocks_does_not_merge_two_left_aligned_lines():
-    # A genuine two-real-column page (the documented, accepted "not built
-    # yet" limitation) must NOT trip this merge: two ordinary same-row
-    # fragments where neither is individually flagged right-aligned stay
-    # as two separate blocks, same as before.
+    # Two ordinary same-row fragments where neither is flagged
+    # right-aligned must NOT become a right-flush pair (right_tab_stop_pt);
+    # they are one row joined by a LEFT tab stop at the second fragment's
+    # own x (_merge_row_fragments), not two blocks stacked one under the
+    # other as they used to be.
     from types import SimpleNamespace
 
     from docgen.extract.pdf_layout import extract_page_blocks
@@ -442,9 +451,10 @@ def test_extract_page_blocks_does_not_merge_two_left_aligned_lines():
     blocks = extract_page_blocks(page, page_index=0)
 
     row1 = [b for b in blocks if b.bbox[1] == 100.0]
-    assert len(row1) == 2
-    assert row1[0].text == "Left column"
-    assert row1[1].text == "Right column"
+    assert len(row1) == 1
+    assert row1[0].text == "Left column\tRight column"
+    assert row1[0].tab_stops_pt == [300.0]
+    assert row1[0].right_tab_stop_pt is None
 
 
 def test_group_words_into_lines_splits_unrelated_columns():
@@ -513,7 +523,8 @@ def test_compute_page_geometry_caps_trailing_margins_on_a_short_page():
     assert page.margin_top_pt == pytest.approx(73.8)
     assert page.margin_left_pt == pytest.approx(84.6)
     assert page.margin_bottom_pt == pytest.approx(792.0 * 0.15, abs=0.1)
-    assert page.margin_right_pt == pytest.approx(612.0 * 0.15, abs=0.1)
+    # capped at the left margin too (never wider than it), which is tighter here
+    assert page.margin_right_pt == pytest.approx(84.6, abs=0.1)
 
 
 def _checkbox_page(rects, words, lines=(), curves=()):
@@ -708,3 +719,42 @@ def test_table_header_bold_follows_the_majority_of_header_words(fonts, expected)
     page = SimpleNamespace(crop=lambda bbox: SimpleNamespace(extract_words=lambda extra_attrs=None: words))
     table = SimpleNamespace(rows=[SimpleNamespace(bbox=(0.0, 0.0, 100.0, 12.0))])
     assert _table_header_bold(page, table) is expected
+
+
+def test_wrapped_lines_merge_into_one_paragraph_only_when_the_line_really_wrapped():
+    from docgen.extract.pdf_layout import _merge_wrapped_lines
+
+    def line(text, x1, top):
+        return TemplateBlock(type="paragraph", page_index=0, text=text, bbox=(56.8, top, x1, top + 11.0), font_size_pt=11.0)
+
+    wrapped = [line("Общая стоимость услуг составляет 10 000 рублей и оплачивается в течение пяти", 537.7, 243.3),
+               line("рабочих дней с даты подписания акта.", 250.0, 257.8)]
+    merged = _merge_wrapped_lines(wrapped, right_edge=538.0)
+    assert len(merged) == 1
+    assert merged[0].text.endswith("пяти рабочих дней с даты подписания акта.")
+    assert merged[0].line_pitch_pt == pytest.approx(14.5)
+
+    # the first line ended well short of the edge: "Итого" would have fit -> a new paragraph
+    separate = [line("Короткая строка.", 150.0, 100.0), line("Итого начислено.", 200.0, 114.5)]
+    assert len(_merge_wrapped_lines(separate, right_edge=538.0)) == 2
+
+
+def test_duplicate_rule_drawn_as_rect_and_line_is_collected_once():
+    from types import SimpleNamespace
+
+    rule = {"x0": 51.3, "x1": 533.2, "top": 120.7, "bottom": 121.2}
+    page = SimpleNamespace(rects=[rule], lines=[{**rule, "bottom": 120.7}])
+    assert len(_collect_blank_bars(page)) == 1
+
+
+def test_table_border_width_is_the_modal_rule_thickness():
+    from types import SimpleNamespace
+
+    from docgen.extract.pdf_layout import _table_border_width_pt
+
+    cropped = SimpleNamespace(
+        lines=[{"linewidth": 0.5}, {"linewidth": 0.5}, {"linewidth": 1.0}],
+        rects=[{"x0": 0.0, "x1": 200.0, "top": 10.0, "bottom": 10.5}, {"x0": 0.0, "x1": 50.0, "top": 0.0, "bottom": 40.0}],
+    )
+    page = SimpleNamespace(crop=lambda bbox: cropped)
+    assert _table_border_width_pt(page, SimpleNamespace(bbox=(0, 0, 200, 40))) == 0.5

@@ -5,9 +5,10 @@ score. A change to extraction/fill/builder that makes the reproduction
 drift (spacing, margins, page breaks, columns) fails here with the score
 it dropped to, instead of only being visible by eyeballing side_by_side.png.
 
-Thresholds sit a few hundredths under the scores measured when the suite
-was written (table 0.949, two pages 0.971, two columns 0.882): raise them
-when a fix lifts a score, never lower them to make a change pass."""
+Thresholds sit a few hundredths under the scores last measured (table
+0.981, two pages 0.997, two columns 0.995, built-in samples 0.989-0.997):
+raise them when a fix lifts a score, never lower them to make a change
+pass."""
 from __future__ import annotations
 
 import json
@@ -99,22 +100,43 @@ def _two_column_document(document) -> None:
     document.add_paragraph("Итого начислено за период по всем услугам согласно тарифам поставщика.")
 
 
+# Each case's source: a function that fills a python-docx Document, or the
+# name of a docgen.samples built-in (letterhead image, borderless and
+# rule-only tables, fill-in lines, wrapped paragraphs), rendered with seed 7.
 _REGRESSION_CASES: Dict[str, tuple] = {
-    "table": (_table_document, 0.92),
-    "two_pages": (_two_page_document, 0.94),
-    "two_columns": (_two_column_document, 0.85),
+    "table": (_table_document, 0.96),
+    "two_pages": (_two_page_document, 0.97),
+    "two_columns": (_two_column_document, 0.97),
+    "sample_letter": ("letter", 0.97),
+    "sample_bank_statement": ("bank_statement", 0.97),
+    "sample_receipt": ("receipt", 0.97),
+    "sample_delivery_note": ("delivery_note", 0.97),
+    "sample_contract": ("contract", 0.97),
+    "sample_rental_agreement": ("rental_agreement", 0.97),
+    "sample_service_act": ("service_act", 0.97),
 }
+
+
+def _build_source_docx(source, docx_path: Path) -> None:
+    if isinstance(source, str):
+        from docgen.samples.__main__ import _generate_one
+        from docgen.samples.templates import DEFAULT_LOGO_DIR
+
+        name = _generate_one(source, 0, 7, "ru_RU", [DEFAULT_LOGO_DIR], docx_path.parent).split(":")[0]
+        (docx_path.parent / name).rename(docx_path)
+        return
+    document = Document()
+    source(document)
+    document.save(str(docx_path))
 
 
 @pytest.mark.parametrize("name", sorted(_REGRESSION_CASES))
 def test_layout_fidelity_regression(name: str, tmp_path: Path, soffice_path: str):
     from docgen.samples.compare_to_source import compare_fill_to_source
 
-    build, min_score = _REGRESSION_CASES[name]
-    document = Document()
-    build(document)
+    source, min_score = _REGRESSION_CASES[name]
     docx_path = tmp_path / f"{name}.docx"
-    document.save(str(docx_path))
+    _build_source_docx(source, docx_path)
     source_pdf = convert_docx_to_pdf(docx_path, tmp_path / "source", soffice_path)
 
     result = compare_fill_to_source(source_pdf, tmp_path / "out", renderer="libreoffice")

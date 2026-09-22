@@ -172,3 +172,31 @@ def test_extracted_header_weight_overrides_the_config(header_bold, expected):
                          header_bold=header_bold)
     doc = build_docx([ContentBlock(type="table", table=table)], StyleSampler(fill_style_config(), seed=1))
     assert bool(doc.tables[0].cell(0, 0).paragraphs[0].runs[0].font.bold) is expected
+
+
+def test_standalone_rule_renders_as_a_one_point_bordered_paragraph():
+    from docx.oxml.ns import qn
+
+    from docgen.style import fill_style_config
+
+    block = ContentBlock(type="paragraph", text="", trailing_blank_width_pt=200.0, left_indent_pt=-3.0,
+                         space_before_pt=5.0, page_index=0)
+    doc = build_docx([block], StyleSampler(fill_style_config(), seed=1))
+    paragraph = doc.paragraphs[0]
+    assert paragraph.text == ""  # no "_" glyphs
+    assert paragraph.paragraph_format.line_spacing.pt == pytest.approx(1.0)
+    borders = paragraph._p.pPr.find(qn("w:pBdr"))
+    assert borders.find(qn("w:bottom")) is not None and borders.find(qn("w:top")) is None
+
+
+def test_image_without_bytes_gets_a_placeholder_of_the_source_size():
+    from docgen.content.base import ImageContent
+    from docgen.style import fill_style_config
+
+    block = ContentBlock(type="image", image=ImageContent(source_url="", alt_text=""), image_size_pt=(226.8, 70.9),
+                         alignment="center", space_before_pt=0.0, page_index=0)
+    doc = build_docx([block], StyleSampler(fill_style_config(), seed=1))
+    shapes = doc.inline_shapes
+    assert len(shapes) == 1
+    assert shapes[0].width.pt == pytest.approx(226.8, abs=0.1)
+    assert shapes[0].height.pt == pytest.approx(70.9, abs=0.1)

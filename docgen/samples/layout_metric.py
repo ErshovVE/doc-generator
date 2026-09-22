@@ -7,9 +7,9 @@ Both PDFs (the source, and filled.docx rendered to PDF by LibreOffice) go
 through the SAME native extractor (docgen/extract/pdf_layout.py::
 extract_page_blocks), and each source page's blocks are matched against
 the same page's generated blocks. What is compared is where each block
-STARTS (its left edge and top), not its width or text -- except for a
-right-anchored block (right-aligned, or a label with a right-flush value),
-whose right edge is checked too: docgen.fill
+STARTS (its left edge and top), not its width or text -- plus the right
+edge of a right-anchored block (right-aligned, or a label with a
+right-flush value) and the x of every tab-separated part of a row: docgen.fill
 replaces every field with fake data on purpose, so a line's width and
 characters are expected to differ even at perfect layout fidelity, while
 its position shouldn't.
@@ -19,6 +19,7 @@ its position shouldn't.
     report.score  # 0..1
 
     python -m docgen.samples.layout_metric --corpus data/ --out out/layout --baseline layout_baseline.json
+    python -m docgen.samples.layout_metric --source form.pdf --generated out/compare/filled.pdf --details
 
 Scoring, per source page:
   - blocks are grouped by kind (text / blank line / table / image) and
@@ -97,7 +98,9 @@ class LayoutReport:
 
 def _kind(block: TemplateBlock) -> str:
     if block.type in ("paragraph", "heading", "list"):
-        return "text" if (block.text or "").strip() else "blank"
+        # A fill-in line is a vector rule in a source PDF but a run of "_"
+        # in the .docx docgen builds -- both are the same "blank" line.
+        return "text" if (block.text or "").replace("_", "").strip() else "blank"
     return block.type
 
 
@@ -116,14 +119,21 @@ def _right_anchored(block: TemplateBlock) -> bool:
 
 
 def _horizontal_offset(source: TemplateBlock, generated: TemplateBlock) -> float:
-    """Left-edge offset, or for a right-anchored source block whichever of
-    the left/right edge offsets is larger -- a right-flush value that lands
-    in the wrong place leaves the left edge untouched."""
-    dx_left = generated.bbox[0] - source.bbox[0]
-    if not _right_anchored(source):
-        return dx_left
-    dx_right = generated.bbox[2] - source.bbox[2]
-    return dx_right if abs(dx_right) > abs(dx_left) else dx_left
+    """The largest horizontal misplacement of any part of the block: its
+    left edge; for a right-anchored source block, its right edge (a
+    right-flush value in the wrong place leaves the left edge untouched);
+    and for a row joined with tab stops, each tab-separated part's own x
+    -- a row whose second column is glued on with a space instead of
+    sitting at its x gets no match at all."""
+    offsets = [generated.bbox[0] - source.bbox[0]]
+    if _right_anchored(source):
+        offsets.append(generated.bbox[2] - source.bbox[2])
+    source_stops = source.tab_stops_pt or []
+    generated_stops = generated.tab_stops_pt or []
+    if len(source_stops) != len(generated_stops):
+        return _MATCH_RADIUS_PT
+    offsets.extend(g - s for s, g in zip(source_stops, generated_stops))
+    return max(offsets, key=abs)
 
 
 def _match_page(source: List[TemplateBlock], generated: List[TemplateBlock]) -> Tuple[float, List[Tuple[float, float]]]:
@@ -180,6 +190,29 @@ def compare_page_blocks(
     )
 
 
+def block_table(source_pdf: Path, generated_pdf: Path) -> str:
+    """Source and generated blocks side by side, page by page, in document
+    order (kind, x0, top, x1, text) -- to see WHICH block drifted or went
+    missing when a page's score is low."""
+    def cell(block: Optional[TemplateBlock]) -> str:
+        if block is None:
+            return " " * 58
+        x0, top, x1, _ = block.bbox
+        return f"{_kind(block):5} {x0:6.1f} {top:6.1f} {x1:6.1f} {(block.text or '')[:22]!r:26}"
+
+    rows: List[str] = []
+    source_pages, generated_pages = _extract_pages(source_pdf), _extract_pages(generated_pdf)
+    for index in range(max(len(source_pages), len(generated_pages))):
+        source = source_pages[index] if index < len(source_pages) else []
+        generated = generated_pages[index] if index < len(generated_pages) else []
+        rows.append(f"--- page {index}: source | generated")
+        for i in range(max(len(source), len(generated))):
+            rows.append(
+                f"{cell(source[i] if i < len(source) else None)} | {cell(generated[i] if i < len(generated) else None)}"
+            )
+    return "\n".join(rows)
+
+
 def measure_layout_fidelity(source_pdf: Path, generated_pdf: Path) -> LayoutReport:
     return compare_page_blocks(_extract_pages(source_pdf), _extract_pages(generated_pdf))
 
@@ -219,6 +252,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", type=Path, help="source PDF (with --generated: score one pair)")
     parser.add_argument("--generated", type=Path, help="generated PDF to compare against --source")
+    parser.add_argument("--details", action="store_true", help="with --source/--generated: print both sides' blocks")
     parser.add_argument("--corpus", type=Path, help="folder of source PDFs to run the whole pipeline on")
     parser.add_argument("--out", type=Path, default=Path("out/layout"))
     parser.add_argument("--seed", type=int, default=42)
@@ -231,6 +265,8 @@ def main() -> None:
     if args.source and args.generated:
         report = measure_layout_fidelity(args.source, args.generated)
         print(report.summary())
+        if args.details:
+            print(block_table(args.source, args.generated))
         return
     if not args.corpus:
         parser.error("pass --source and --generated, or --corpus")

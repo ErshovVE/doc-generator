@@ -85,6 +85,8 @@ made by actually looking at both images.
    every fix: a real fix raises it; if it drops, undo the change. It compares where blocks sit
    (left/top, and the right edge of right-aligned blocks), so the images still show you WHAT
    is wrong.
+   To see which blocks are off: `python -m docgen.samples.layout_metric --source <pdf>
+   --generated <out>/filled.pdf --details`.
 3. Call the `view_image` tool on `side_by_side_view.png` (original on the left, generated on
    the right, scaled to the same width) and actually look at what it shows you -- don't assume
    from the code alone that a fix worked. **`read` cannot show you an image; it only returns
@@ -141,8 +143,13 @@ made by actually looking at both images.
 - **Fill-in-the-blank underlines** -- forms draw these as thin vector rects/lines, not text;
   `_collect_blank_bars` finds them and attaches each to the line above it. Rules inside a
   detected table are its own borders and are dropped (not turned into blank lines).
-- **Real inter-block vertical spacing** -- `_assign_space_before` measures the actual gap
-  between consecutive blocks instead of a fixed guess.
+- **Vertical layout** -- every text block gets an exact line height (`line_pitch_pt`) and an
+  exact gap (`space_before_pt`), computed from a measured model of where LibreOffice puts a
+  glyph inside a line box -- no dependence on font metrics, no snapping.
+- **Row fragments / wrapped paragraphs** -- a row's separate cells become one line with tab
+  stops at their x; a paragraph wrapped over several lines is re-joined so fake values re-wrap.
+- **Pictures and rules** -- a picture with no stored bytes becomes a same-size placeholder;
+  a standalone rule is a 1pt bordered paragraph, not a line of `_` glyphs.
 - **Page geometry** -- `compute_page_geometry` sets real orientation, page size, and margins.
 - **Column-gap garbling** -- `_split_line_by_column_gap` splits two unrelated columns landing
   in the same y-band, except where a blank-bar already accounts for the gap.

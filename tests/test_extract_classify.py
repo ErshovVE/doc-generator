@@ -191,3 +191,13 @@ def test_no_match_returns_empty_list_not_an_exception():
 
 def test_empty_text_returns_empty_list():
     assert classify_text("") == []
+
+
+def test_tab_is_a_hard_boundary_between_slots():
+    from docgen.extract.classify import classify_text
+
+    text = "Хлеб пшеничный 2\t1625.93 ₽ .\t762.74 ₽ ."
+    slots = classify_text(text)
+    assert [(s.kind, s.raw_text) for s in slots] == [("amount", "1625.93 ₽"), ("amount", "762.74 ₽")]
+    assert all(text[s.start:s.end] == s.raw_text for s in slots)
+    assert all("\t" not in s.raw_text for s in slots)
