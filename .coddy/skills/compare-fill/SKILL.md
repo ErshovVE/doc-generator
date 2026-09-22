@@ -70,12 +70,15 @@ made by actually looking at both images.
    thumb: blur with no visible shape = fine; a shape you can still make out through the blur =
    a real bug.
 
-   **Multi-page source**: `original.png` is only page `--page-index` (default 0) of the source
-   PDF, but `filled.docx`/`generated.png` contain ALL of the source's extracted pages flattened
-   into one flow. For a multi-page document, `generated.png` being much taller than
-   `original.png` is this comparison tool being unfair, not the document being wrong -- crop
-   `generated.png` to roughly `original.png`'s own height (scaled) before judging, or compare
-   `template.yaml`'s per-page block counts instead of eyeballing full-length images.
+   **Multi-page source -- the comparison is page by page**: every source page N is compared
+   against generated page N (`filled.docx` starts a new page wherever the source did), with
+   per-page files in `pages/` (`original_page_NNN.png`, `generated_page_NNN.png`,
+   `side_by_side_page_NNN.png`, `diff_page_NNN.png`). `original.png`/`side_by_side*.png`/
+   `diff*.png` at the top level are the `--page-index` pair. If the command prints
+   `WARNING: page count differs`, that is the first gap to fix (content spilling onto an extra
+   page, or a page missing): a page that exists on only one side is diffed against a blank page
+   and shows up fully red. To look at another page, re-run with a different `--page-index`
+   rather than opening full-resolution files from `pages/`.
 3. Call the `view_image` tool on `side_by_side_view.png` (original on the left, generated on
    the right, scaled to the same width) and actually look at what it shows you -- don't assume
    from the code alone that a fix worked. **`read` cannot show you an image; it only returns
@@ -138,6 +141,8 @@ made by actually looking at both images.
 - **Table cell paragraph spacing** -- real `space_before`/`space_after`/`line_spacing`.
 - **`docgen.fill`'s base style is low-variance, not `docgen.generate`'s wide-open
   randomization**.
+- **Source page breaks** -- the builder starts a new page wherever the source's `page_index`
+  changes, so page N of `filled.docx` corresponds to page N of the source.
 - **No decorative nested tables**.
 
 ## Known limitations (flag, don't silently re-fix from scratch)

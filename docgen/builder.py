@@ -19,7 +19,10 @@ from docx.document import Document as DocumentObject
 from docx.enum.section import WD_SECTION_START
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.image.exceptions import InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
+from docx.text.paragraph import Paragraph
 
 from .content.base import ContentBlock, TableCellContent, TableContent
 from .estimate import estimate_pages
@@ -598,6 +601,40 @@ def _add_toc(doc: DocumentObject, blocks: List[ContentBlock], sampler: StyleSamp
     doc.add_page_break()
 
 
+def _body_content_elements(doc: DocumentObject) -> list:
+    return [child for child in doc.element.body if child.tag != qn("w:sectPr")]
+
+
+def _start_new_page_at(doc: DocumentObject, element) -> None:
+    """Make `element` (a body-level w:p or w:tbl) start a new page. A
+    paragraph gets page_break_before, which -- unlike doc.add_page_break()
+    -- doesn't leave an empty line at the top of the new page. A table
+    can't carry that property, so it gets a hairline paragraph with it
+    right in front."""
+    if element.tag == qn("w:p"):
+        Paragraph(element, doc._body).paragraph_format.page_break_before = True
+        return
+    marker = OxmlElement("w:p")
+    element.addprevious(marker)
+    paragraph_format = Paragraph(marker, doc._body).paragraph_format
+    paragraph_format.page_break_before = True
+    paragraph_format.space_before = Pt(0)
+    paragraph_format.space_after = Pt(0)
+    paragraph_format.line_spacing = Pt(1)
+
+
+def _apply_pending_page_break(doc: DocumentObject, page_break_from: Optional[int]) -> Optional[int]:
+    """Put a pending source-page break (see build_docx) on the first body
+    element added since it was requested; stays pending if nothing was."""
+    if page_break_from is None:
+        return None
+    added = _body_content_elements(doc)[page_break_from:]
+    if not added:
+        return page_break_from
+    _start_new_page_at(doc, added[0])
+    return None
+
+
 def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObject:
     """Build an in-memory python-docx Document from content blocks, sampling
     every style decision through the given StyleSampler. Pass in your own
@@ -616,8 +653,22 @@ def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObj
     seen_first_heading1 = False
     n_blocks = len(blocks)
     block_index = 0
+    # Source-page boundaries (ContentBlock.page_index, set only for a
+    # template filled by docgen.fill): a block on a later source page than
+    # the last rendered one starts a new .docx page, so an N-page source
+    # reproduces as N pages that can be compared page by page, instead of
+    # every page's content flowing together onto as few pages as fit.
+    # Deferred until something is actually rendered (a skipped empty block
+    # or image adds nothing to put the break on).
+    last_page_index: Optional[int] = None
+    page_break_from: Optional[int] = None
     while block_index < n_blocks:
         block = blocks[block_index]
+
+        if block.page_index is not None:
+            if last_page_index is not None and block.page_index > last_page_index and page_break_from is None:
+                page_break_from = len(_body_content_elements(doc))
+            last_page_index = block.page_index
 
         if block.column is not None:
             # Consume the whole contiguous run of column-tagged blocks that
@@ -638,6 +689,7 @@ def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObj
             ):
                 group_end += 1
             _render_column_group(doc, blocks[block_index:group_end], sampler)
+            page_break_from = _apply_pending_page_break(doc, page_break_from)
             block_index = group_end
             continue
 
@@ -663,6 +715,7 @@ def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObj
         handler = _DISPATCH.get(block.type)
         if handler:
             handler(doc, block, sampler, doc)
+        page_break_from = _apply_pending_page_break(doc, page_break_from)
         block_index += 1
 
     return doc

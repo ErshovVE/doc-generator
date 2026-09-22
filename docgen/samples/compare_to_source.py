@@ -19,6 +19,16 @@ generator is a judgment call, not a pixel-diff threshold -- two different
 renderers (a PDF's own vector text vs. mammoth+Chromium's HTML/CSS) will
 never produce byte-identical pixels even from identical OOXML.
 
+With `--renderer libreoffice` the comparison is page by page: source
+page N vs generated page N (docgen.builder starts a new .docx page
+wherever the source's page_index changes), each pair written to
+pages/{original,generated,side_by_side,diff}_page_NNN.png; the top-level
+original/side_by_side/diff PNGs are the --page-index pair, and
+generated.png is every generated page stacked. A page only one side has
+is diffed against a blank page, and a page-count mismatch is printed.
+The mammoth renderer has no page boundaries, so there the source page is
+compared against the top of the whole generated flow.
+
 Also writes diff.png (docgen/samples/pixel_diff.py): a local, no-network
 pixel-difference heatmap between original.png and generated.png, red =
 differs. And side_by_side_view.png/diff_view.png: downscaled, 256-color
@@ -44,9 +54,10 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Dict
+from typing import Dict, List, Optional
 
 import pdfplumber
+from PIL import Image
 
 from ..builder import build_docx
 from ..extract.pipeline import extract_template, write_template
@@ -55,7 +66,11 @@ from ..style import StyleSampler, fill_style_config
 from .llm_judge import judge_render_fidelity
 from .pixel_diff import build_diff_png
 from .preview import render_preview_png
-from .render_via_libreoffice import render_docx_png_via_libreoffice
+from .render_via_libreoffice import (
+    rasterize_pdf_pages,
+    render_docx_page_images_via_libreoffice,
+    stack_pages_png,
+)
 
 _SOURCE_RENDER_RESOLUTION_DPI = 150
 
@@ -109,8 +124,6 @@ def build_agent_view_png(source_png_path: Path, out_png_path: Path, max_dimensio
     budget, so there is no need for lossy compression or a second image
     format/dependency at all.
     """
-    from PIL import Image
-
     with Image.open(source_png_path) as source:
         scale = min(1.0, max_dimension / max(source.size))
         resized = source if scale >= 1.0 else source.resize(
@@ -124,8 +137,6 @@ def build_side_by_side_png(left_png_path: Path, right_png_path: Path, out_png_pa
     width (not the reverse -- the source PDF render is the reference scale)
     so a difference in overall proportions is visible rather than hidden by
     each image just filling its own frame."""
-    from PIL import Image
-
     with Image.open(left_png_path) as left, Image.open(right_png_path) as right:
         scale = left.width / right.width
         right_scaled = right.resize((left.width, round(right.height * scale)))
@@ -136,6 +147,67 @@ def build_side_by_side_png(left_png_path: Path, right_png_path: Path, out_png_pa
         canvas.paste(left, (0, 0))
         canvas.paste(right_scaled, (left.width + gutter, 0))
     canvas.save(str(out_png_path))
+
+
+_PAGES_SUBDIR = "pages"
+
+
+def _copy_png(source: Path, dest: Path) -> None:
+    dest.write_bytes(source.read_bytes())
+
+
+def _blank_like(reference: "Image.Image") -> "Image.Image":
+    return Image.new("RGB", reference.size, "white")
+
+
+def _compare_page_by_page(
+    pdf_path: Path, docx_path: Path, out_dir: Path, page_index: int, generated_png: Path
+) -> Dict[str, List[Path]]:
+    """Render every page of the source PDF and every page of filled.docx
+    (as LibreOffice actually paginates it) and pair them up by index:
+    source page N vs generated page N, each with its own side-by-side and
+    diff under out_dir/pages/. A page present on only one side is compared
+    against a blank white page, so an extra or missing page shows up as a
+    fully highlighted diff instead of silently shifting every later
+    comparison by one. Page counts that differ are also printed -- a
+    one-page source spilling onto two pages is itself the most important
+    layout gap there is. Also writes `generated_png`: every real generated
+    page stacked, as an overview of the whole document."""
+    source_pages = rasterize_pdf_pages(pdf_path, _SOURCE_RENDER_RESOLUTION_DPI)
+    _check_page_index(pdf_path, page_index, len(source_pages))
+    generated_pages = render_docx_page_images_via_libreoffice(docx_path, resolution=_SOURCE_RENDER_RESOLUTION_DPI)
+    if len(generated_pages) != len(source_pages):
+        print(
+            f"WARNING: page count differs -- source has {len(source_pages)} page(s), "
+            f"generated has {len(generated_pages)}"
+        )
+    stack_pages_png(generated_pages, generated_png)
+
+    pages_dir = out_dir / _PAGES_SUBDIR
+    pages_dir.mkdir(parents=True, exist_ok=True)
+    paths: Dict[str, List[Path]] = {
+        "original_pages": [], "generated_pages": [], "side_by_side_pages": [], "diff_pages": [],
+    }
+    for i in range(max(len(source_pages), len(generated_pages))):
+        source: Optional[Image.Image] = source_pages[i] if i < len(source_pages) else None
+        generated: Optional[Image.Image] = generated_pages[i] if i < len(generated_pages) else None
+        source = source if source is not None else _blank_like(generated)
+        generated = generated if generated is not None else _blank_like(source)
+
+        original_path = pages_dir / f"original_page_{i:03d}.png"
+        generated_path = pages_dir / f"generated_page_{i:03d}.png"
+        side_by_side_path = pages_dir / f"side_by_side_page_{i:03d}.png"
+        diff_path = pages_dir / f"diff_page_{i:03d}.png"
+        source.save(str(original_path))
+        generated.save(str(generated_path))
+        build_side_by_side_png(original_path, generated_path, side_by_side_path)
+        build_diff_png(original_path, generated_path, diff_path)
+
+        paths["original_pages"].append(original_path)
+        paths["generated_pages"].append(generated_path)
+        paths["side_by_side_pages"].append(side_by_side_path)
+        paths["diff_pages"].append(diff_path)
+    return paths
 
 
 def compare_fill_to_source(
@@ -172,19 +244,29 @@ def compare_fill_to_source(
     docx.save(str(docx_path))
 
     original_png = out_dir / "original.png"
-    render_source_page_png(pdf_path, page_index, original_png)
-
     generated_png = out_dir / "generated.png"
-    if renderer == "libreoffice":
-        render_docx_png_via_libreoffice(docx_path, generated_png)
-    else:
-        render_preview_png(docx_path, generated_png)
-
     side_by_side_png = out_dir / "side_by_side.png"
-    build_side_by_side_png(original_png, generated_png, side_by_side_png)
-
     diff_png = out_dir / "diff.png"
-    build_diff_png(original_png, generated_png, diff_png)
+    page_paths: Dict[str, List[Path]] = {}
+
+    if renderer == "libreoffice":
+        # Real page boundaries on both sides: source page N is diffed against
+        # generated page N (see _compare_page_by_page), and the top-level
+        # original/side_by_side/diff PNGs are the --page-index pair of those.
+        page_paths = _compare_page_by_page(pdf_path, docx_path, out_dir, page_index, generated_png)
+        _copy_png(page_paths["original_pages"][page_index], original_png)
+        _copy_png(page_paths["side_by_side_pages"][page_index], side_by_side_png)
+        _copy_png(page_paths["diff_pages"][page_index], diff_png)
+        judge_generated_png = page_paths["generated_pages"][page_index]
+    else:
+        # mammoth+Chromium renders one continuous HTML page with no page
+        # boundaries, so there is nothing to pair page-by-page: the source
+        # page is compared against the top of the whole generated flow.
+        render_source_page_png(pdf_path, page_index, original_png)
+        render_preview_png(docx_path, generated_png)
+        build_side_by_side_png(original_png, generated_png, side_by_side_png)
+        build_diff_png(original_png, generated_png, diff_png)
+        judge_generated_png = generated_png
 
     side_by_side_view_png = out_dir / "side_by_side_view.png"
     build_agent_view_png(side_by_side_png, side_by_side_view_png)
@@ -200,10 +282,11 @@ def compare_fill_to_source(
         "diff_png": diff_png,
         "side_by_side_view_png": side_by_side_view_png,
         "diff_view_png": diff_view_png,
+        **page_paths,
     }
 
     if judge:
-        verdict = judge_render_fidelity(original_png, generated_png, diff_png)
+        verdict = judge_render_fidelity(original_png, judge_generated_png, diff_png)
         judge_verdict_path = out_dir / "judge_verdict.txt"
         judge_verdict_path.write_text(verdict, encoding="utf-8")
         result["judge_verdict"] = judge_verdict_path
@@ -241,7 +324,10 @@ def main() -> None:
         judge=args.judge,
     )
     for name, path in paths.items():
-        print(f"{name}: {path}")
+        if isinstance(path, list):
+            print(f"{name}: {len(path)} file(s) in {path[0].parent if path else '-'}")
+        else:
+            print(f"{name}: {path}")
 
 
 if __name__ == "__main__":

@@ -50,12 +50,21 @@ def _stack_pages_vertically(pages: List[Image.Image], gap: int = _PAGE_GAP_PX) -
     return canvas
 
 
-def render_docx_png_via_libreoffice(
+def rasterize_pdf_pages(pdf_path: Path, resolution: int = _RENDER_RESOLUTION_DPI) -> List[Image.Image]:
+    """Every page of `pdf_path` as its own RGB image, via pdfplumber -- the
+    one rasterizer both sides of compare_to_source.py's comparison share."""
+    with pdfplumber.open(str(pdf_path)) as pdf:
+        return [page.to_image(resolution=resolution).original.convert("RGB") for page in pdf.pages]
+
+
+def render_docx_page_images_via_libreoffice(
     docx_path: Path,
-    out_png_path: Path,
     soffice_path: Optional[str] = None,
     resolution: int = _RENDER_RESOLUTION_DPI,
-) -> None:
+) -> List[Image.Image]:
+    """The .docx as LibreOffice actually paginates it, one image per page --
+    what compare_to_source.py needs to diff page N against the source's
+    page N instead of against a stacked strip of the whole document."""
     soffice_path = soffice_path or find_soffice()
     if not soffice_path:
         raise RuntimeError(
@@ -65,12 +74,23 @@ def render_docx_png_via_libreoffice(
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         pdf_path = convert_docx_to_pdf(docx_path, Path(tmp_dir), soffice_path)
-        with pdfplumber.open(str(pdf_path)) as pdf:
-            page_images = [page.to_image(resolution=resolution).original for page in pdf.pages]
+        page_images = rasterize_pdf_pages(pdf_path, resolution)
 
     if not page_images:
         raise RuntimeError(f"LibreOffice produced a PDF with zero pages for: {docx_path}")
+    return page_images
 
+
+def stack_pages_png(page_images: List[Image.Image], out_png_path: Path) -> None:
     combined = page_images[0] if len(page_images) == 1 else _stack_pages_vertically(page_images)
     out_png_path.parent.mkdir(parents=True, exist_ok=True)
     combined.save(str(out_png_path))
+
+
+def render_docx_png_via_libreoffice(
+    docx_path: Path,
+    out_png_path: Path,
+    soffice_path: Optional[str] = None,
+    resolution: int = _RENDER_RESOLUTION_DPI,
+) -> None:
+    stack_pages_png(render_docx_page_images_via_libreoffice(docx_path, soffice_path, resolution), out_png_path)

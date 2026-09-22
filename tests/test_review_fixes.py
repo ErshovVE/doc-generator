@@ -93,3 +93,29 @@ def test_convert_leaves_no_profile_dir_in_out_dir(tmp_path: Path, soffice_path: 
     out_dir = tmp_path / "out"
     convert_docx_to_pdf(docx_path, out_dir, soffice_path)
     assert sorted(p.name for p in out_dir.iterdir()) == ["in.pdf"]
+
+
+def test_source_page_change_starts_a_new_docx_page():
+    from docx.oxml.ns import qn
+
+    blocks = [
+        ContentBlock(type="paragraph", text="page one", page_index=0),
+        ContentBlock(type="paragraph", text="", page_index=1),  # renders nothing
+        ContentBlock(type="paragraph", text="page two", page_index=1),
+        ContentBlock(type="table", page_index=2, table=TableContent(rows=[[TableCellContent(text="t")]])),
+        ContentBlock(type="paragraph", text="no page info"),  # generate.py-style block
+    ]
+    doc = build_docx(blocks, StyleSampler(RandomStyleConfig(), seed=3))
+    body = [c for c in doc.element.body if c.tag != qn("w:sectPr")]
+
+    def breaks_before(element) -> bool:
+        return element.find(f"{qn('w:pPr')}/{qn('w:pageBreakBefore')}") is not None
+
+    texts = [(el.tag.split("}")[1], "".join(t.text or "" for t in el.iter(qn("w:t"))), el) for el in body]
+    page_two = next(el for tag, text, el in texts if text == "page two")
+    assert breaks_before(page_two)
+    page_one = next(el for tag, text, el in texts if text == "page one")
+    assert not breaks_before(page_one)
+    # the table gets a marker paragraph with the break right before it
+    table_pos = next(i for i, (tag, _t, _el) in enumerate(texts) if tag == "tbl")
+    assert breaks_before(body[table_pos - 1])

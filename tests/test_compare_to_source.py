@@ -140,3 +140,49 @@ def test_compare_fill_to_source_writes_judge_verdict_when_judge_true(
 
     assert len(calls) == 1
     assert result["judge_verdict"].read_text(encoding="utf-8") == "verdict text"
+
+
+def test_libreoffice_renderer_diffs_page_by_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
+    # Source: 2 pages; generated: 3 pages (spilled). Page N must be diffed
+    # against page N -- not against a stacked strip of the whole document
+    # -- and the extra generated page against a blank page.
+    from PIL import ImageStat
+
+    _stub_out_the_extract_fill_build_pipeline(monkeypatch)
+
+    def _page(band_top: int) -> Image.Image:
+        page = Image.new("RGB", (100, 140), "white")
+        page.paste((0, 0, 0), (10, band_top, 90, band_top + 20))
+        return page
+
+    source_pages = [_page(10), _page(60)]
+    generated_pages = [_page(10), _page(60), _page(100)]
+    monkeypatch.setattr(compare_to_source, "rasterize_pdf_pages", lambda *a, **k: source_pages)
+    monkeypatch.setattr(compare_to_source, "render_docx_page_images_via_libreoffice", lambda *a, **k: generated_pages)
+
+    result = compare_fill_to_source(tmp_path / "irrelevant.pdf", tmp_path / "out", renderer="libreoffice", page_index=1)
+
+    assert len(result["diff_pages"]) == 3
+    assert "page count differs" in capsys.readouterr().out
+
+    def _red_excess(path: Path) -> float:
+        with Image.open(path) as image:
+            red, green, _ = ImageStat.Stat(image.convert("RGB")).mean
+        return red - green
+
+    # Matching pages are clean; the extra generated page lights up.
+    assert _red_excess(result["diff_pages"][0]) < 1.0
+    assert _red_excess(result["diff_pages"][1]) < 1.0
+    assert _red_excess(result["diff_pages"][2]) > 2.0
+    # The top-level diff/original are the --page-index pair.
+    assert result["diff_png"].read_bytes() == result["diff_pages"][1].read_bytes()
+    assert result["original_png"].read_bytes() == result["original_pages"][1].read_bytes()
+    with Image.open(result["generated_png"]) as stacked:
+        assert stacked.height > 3 * 140  # all three real generated pages
+
+
+def test_libreoffice_renderer_rejects_out_of_range_page_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _stub_out_the_extract_fill_build_pipeline(monkeypatch)
+    monkeypatch.setattr(compare_to_source, "rasterize_pdf_pages", lambda *a, **k: [Image.new("RGB", (10, 10), "white")])
+    with pytest.raises(ValueError, match="out of range"):
+        compare_fill_to_source(tmp_path / "irrelevant.pdf", tmp_path / "out", renderer="libreoffice", page_index=3)
