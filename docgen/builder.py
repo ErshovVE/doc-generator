@@ -457,6 +457,13 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler)
             set_table_borders(docx_table, top=spec, bottom=spec, insideH=spec, left=None, right=None, insideV=None)
         else:  # "none", or any unrecognized value -- fail safe to borderless
             set_table_borders(docx_table, top=None, bottom=None, left=None, right=None, insideH=None, insideV=None)
+        if has_real_row_heights and table_content.border_style in ("full", "horizontal_only"):
+            # The measured heights run from rule center to rule center, but
+            # LibreOffice lays each row out at trHeight PLUS the rule width
+            # (the rules are drawn inside the row), so every ruled row came
+            # out one rule too tall -- take it back off.
+            for docx_row, height_pt in zip(docx_table.rows, row_heights_pt):
+                docx_row.height = Pt(max(1.0, height_pt - border_width))
     elif sampler.table_should_use_named_style():
         # A named style (Word's Table Styles gallery) already bakes in its
         # own borders/banding -- setting manual w:tblBorders on top of it

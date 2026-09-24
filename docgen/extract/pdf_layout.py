@@ -337,6 +337,8 @@ _RULE_RENDERED_HEIGHT_PT = 1.5
 _RULE_LINE_OFFSET_PT = 1.21
 # docgen/builder.py follows an extracted table with a 1pt spacer paragraph.
 _TABLE_SPACER_PT = 1.0
+# Table border styles whose top and bottom rules the builder draws.
+_RULED_TABLE_BORDER_STYLES = ("full", "horizontal_only")
 
 
 def _is_text_block(block: TemplateBlock) -> bool:
@@ -369,13 +371,26 @@ _GLYPH_TOP_BASE_FACTOR = 0.03
 _GLYPH_TOP_EXTRA_SHARE = 0.8
 
 
+def _table_rule_half_pt(block: TemplateBlock) -> float:
+    """Half the thickness of a ruled table's top/bottom rule. pdfplumber puts
+    a table's bbox on its rules' centers, but LibreOffice draws the rules
+    inside the table's box, so the box starts half a rule above bbox top
+    and ends half a rule below bbox bottom."""
+    if block.table_border_style not in _RULED_TABLE_BORDER_STYLES:
+        return 0.0
+    return (block.table_border_width_pt or 0.0) / 2
+
+
 def _box_top_pt(block: TemplateBlock) -> float:
     """Top of the box the builder renders this block in -- for text, its
     first line box, which starts above the glyph top pdfplumber measures by
     the glyph's offset within an exact line of line_pitch_pt; for a rule,
-    its 1pt paragraph, whose bottom border is the rule itself."""
+    its 1pt paragraph, whose bottom border is the rule itself; for a ruled
+    table, half its top rule above the rule's center."""
     if _is_rule_block(block):
         return block.bbox[1] - _RULE_LINE_OFFSET_PT
+    if block.type == "table":
+        return block.bbox[1] - _table_rule_half_pt(block)
     if _is_text_block(block) and block.line_pitch_pt is not None:
         size = _font_size(block)
         offset = _GLYPH_TOP_BASE_FACTOR * size + _GLYPH_TOP_EXTRA_SHARE * (block.line_pitch_pt - size)
@@ -394,7 +409,7 @@ def _rendered_bottom_pt(block: TemplateBlock) -> float:
         return _box_top_pt(block) + _line_count(block) * pitch
     if block.type == "table":
         # plus the 1pt spacer paragraph the builder puts after every table
-        return block.bbox[3] + _TABLE_SPACER_PT
+        return block.bbox[3] + _table_rule_half_pt(block) + _TABLE_SPACER_PT
     return block.bbox[3]
 
 
