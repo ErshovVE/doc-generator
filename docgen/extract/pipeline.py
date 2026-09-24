@@ -34,7 +34,8 @@ def _classify_block_in_place(block: TemplateBlock) -> None:
 
 
 def _use_vision_for_garbled_page(plumber_page, page_index: int, vision_backend_name: str) -> bool:
-    """A text layer that exists but is garbage (broken font encoding, see
+    """A text layer that exists but is garbage (broken font encoding, or a
+    scan's OCR layer shredded into single letters -- see
     pdf_layout.text_layer_is_garbled) goes to the vision backend, like a
     scanned page. With no vision backend configured there's nothing better
     to fall back to, so the native (garbled) extraction is kept -- its
@@ -43,7 +44,7 @@ def _use_vision_for_garbled_page(plumber_page, page_index: int, vision_backend_n
         return False
     if vision_backend_name == "none":
         print(
-            f"WARNING: page {page_index}: the text layer looks garbled (broken font encoding); "
+            f"WARNING: page {page_index}: the text layer looks garbled (broken font encoding or shredded OCR); "
             "extracting it anyway -- pass --vision-backend llm_vision to read this page from its image instead"
         )
         return False

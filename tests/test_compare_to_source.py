@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, List
 
@@ -28,11 +29,13 @@ def _stub_out_the_extract_fill_build_pipeline(monkeypatch: pytest.MonkeyPatch) -
     LibreOffice, or mammoth/playwright."""
     monkeypatch.setattr(compare_to_source, "extract_template", lambda *a, **k: object())
     monkeypatch.setattr(compare_to_source, "write_template", lambda *a, **k: None)
+    monkeypatch.setattr(compare_to_source, "classify_source_pages", lambda *a, **k: [])
     monkeypatch.setattr(compare_to_source, "fill_template", lambda *a, **k: [])
     monkeypatch.setattr(compare_to_source, "dominant_font", lambda *a, **k: "Arial")
     monkeypatch.setattr(compare_to_source, "is_landscape_page", lambda *a, **k: False)
     monkeypatch.setattr(compare_to_source, "page_size_name", lambda *a, **k: "A4")
     monkeypatch.setattr(compare_to_source, "page_margins_cm", lambda *a, **k: (2.0, 2.0, 2.0, 2.0))
+    monkeypatch.setattr(compare_to_source, "page_geometries", lambda *a, **k: {})
     monkeypatch.setattr(compare_to_source, "fill_style_config", lambda **k: object())
     monkeypatch.setattr(compare_to_source, "StyleSampler", lambda *a, **k: object())
 
@@ -69,6 +72,63 @@ def test_compare_fill_to_source_writes_diff_png_and_skips_judge_by_default(
     assert result["side_by_side_view_png"].exists()
     assert result["diff_view_png"].exists()
     assert "judge_verdict" not in result
+
+
+def test_compare_fill_to_source_prints_and_saves_diagnosis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+):
+    from docgen.samples.page_diagnostics import SourcePage
+
+    _stub_out_the_extract_fill_build_pipeline(monkeypatch)
+    monkeypatch.setattr(
+        compare_to_source, "classify_source_pages", lambda *a, **k: [SourcePage(0, "unreadable_text_layer")]
+    )
+
+    result = compare_fill_to_source(tmp_path / "irrelevant.pdf", tmp_path / "out")
+
+    assert "DIAGNOSIS" in capsys.readouterr().out
+    hints = json.loads(result["diagnostics"].read_text(encoding="utf-8"))["hints"]
+    assert hints and hints[0].startswith("page 0:")
+
+
+def test_compare_fill_to_source_builds_from_an_edited_template_without_re_extracting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # The sandbox loop: the agent edits out/template.yaml and re-runs with
+    # --template pointing at it -- extraction must not run (it would
+    # discard the edit) and the edited file must not be overwritten.
+    _stub_out_the_extract_fill_build_pipeline(monkeypatch)
+
+    def _no_extraction(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("extract_template must not run when a template is given")
+
+    monkeypatch.setattr(compare_to_source, "extract_template", _no_extraction)
+    monkeypatch.setattr(compare_to_source, "write_template", _no_extraction)
+    loaded: List[Path] = []
+    monkeypatch.setattr(compare_to_source, "load_template", lambda path: loaded.append(path) or object())
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    edited = out_dir / "template.yaml"
+    edited.write_text("edited: true\n", encoding="utf-8")
+
+    result = compare_fill_to_source(tmp_path / "irrelevant.pdf", out_dir, template_path=edited)
+
+    assert loaded == [edited]
+    assert edited.read_text(encoding="utf-8") == "edited: true\n"
+    assert result["template_yaml"] == edited
+
+
+def test_compare_fill_to_source_copies_an_external_template_into_out_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _stub_out_the_extract_fill_build_pipeline(monkeypatch)
+    monkeypatch.setattr(compare_to_source, "load_template", lambda path: object())
+    external = tmp_path / "my_template.yaml"
+    external.write_text("mine: 1\n", encoding="utf-8")
+
+    result = compare_fill_to_source(tmp_path / "irrelevant.pdf", tmp_path / "out", template_path=external)
+
+    assert result["template_yaml"].read_text(encoding="utf-8") == "mine: 1\n"
 
 
 def test_build_agent_view_png_downscales_when_over_the_cap(tmp_path: Path):

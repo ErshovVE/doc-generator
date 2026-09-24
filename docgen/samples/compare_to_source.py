@@ -32,6 +32,12 @@ is diffed against a blank page, and a page-count mismatch is printed.
 The mammoth renderer has no page boundaries, so there the source page is
 compared against the top of the whole generated flow.
 
+Also prints a DIAGNOSIS list and writes it to diagnostics.json
+(docgen/samples/page_diagnostics.py): plain-text reasons behind a low
+score -- page count mismatch, a source page that is a scan or has an
+unreadable text layer, an empty or overfull generated page, a systematic
+offset -- so the run's output says WHY, not just how much.
+
 Also writes diff.png (docgen/samples/pixel_diff.py): a local, no-network
 pixel-difference heatmap between original.png and generated.png, red =
 differs. And side_by_side_view.png/diff_view.png: downscaled, 256-color
@@ -56,6 +62,7 @@ instead of mammoth's HTML/CSS approximation, at the cost of requiring
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -64,13 +71,23 @@ from PIL import Image
 
 from ..builder import build_docx
 from ..extract.pipeline import extract_template, write_template
-from ..fill.pipeline import dominant_font, fill_template, is_landscape_page, page_margins_cm, page_size_name
+from ..fill.pipeline import (
+    dominant_font,
+    fill_template,
+    is_landscape_page,
+    load_template,
+    page_geometries,
+    page_margins_cm,
+    page_size_name,
+)
 from ..style import StyleSampler, fill_style_config
 from .llm_judge import judge_render_fidelity
 from .pixel_diff import build_diff_png
 from .preview import render_preview_png
 from ..convert import convert_docx_to_pdf, find_soffice
-from .layout_metric import measure_layout_fidelity, write_report
+from .layout_metric import LayoutReport, measure_layout_fidelity, write_report
+from .page_diagnostics import FROM_TEMPLATE, classify_source_pages, diagnose
+from .template_runs import TemplateEditedError, check_can_extract, record_extraction, track_best
 from .render_via_libreoffice import rasterize_pdf_pages, stack_pages_png
 
 _SOURCE_RENDER_RESOLUTION_DPI = 150
@@ -153,7 +170,7 @@ def build_side_by_side_png(left_png_path: Path, right_png_path: Path, out_png_pa
 _PAGES_SUBDIR = "pages"
 
 
-def _copy_png(source: Path, dest: Path) -> None:
+def _copy_file(source: Path, dest: Path) -> None:
     dest.write_bytes(source.read_bytes())
 
 
@@ -222,6 +239,19 @@ def _compare_page_by_page(
     return paths
 
 
+def _write_diagnostics(hints: List[str], path: Path) -> None:
+    """Prints the page_diagnostics hints under a DIAGNOSIS header, right
+    after the layout score, and saves them to diagnostics.json -- the
+    plain-text "why" behind a low score, readable without the code."""
+    if hints:
+        print("DIAGNOSIS (most important first):")
+        for hint in hints:
+            print(f"  - {hint}")
+    else:
+        print("DIAGNOSIS: no page-level problems detected")
+    path.write_text(json.dumps({"hints": hints}, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def compare_fill_to_source(
     pdf_path: Path,
     out_dir: Path,
@@ -231,7 +261,20 @@ def compare_fill_to_source(
     vision_backend: str = "none",
     renderer: str = "mammoth",
     judge: bool = False,
+    template_path: Optional[Path] = None,
+    reextract: bool = False,
 ) -> Dict[str, Path]:
+    """With `template_path`, the document is built from that (possibly
+    hand-edited) template instead of re-extracting `pdf_path` -- the
+    iterate-on-the-YAML loop: extract once, then edit template.yaml and
+    re-run with it. The given file is never overwritten; one outside
+    `out_dir` is copied to out_dir/template.yaml. `pdf_path` is still the
+    source every comparison is made against, and `vision_backend` only
+    matters when extracting.
+
+    Extracting refuses (TemplateEditedError) to overwrite an out_dir
+    template.yaml that has edits unless `reextract` is set, and every
+    scored run records the best template so far -- see template_runs.py."""
     if renderer not in ("mammoth", "libreoffice"):
         # Fail fast, before extract/fill/build do any real work, rather
         # than only surfacing this once we reach the render step.
@@ -239,9 +282,18 @@ def compare_fill_to_source(
 
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    doc = extract_template(pdf_path, vision_backend_name=vision_backend)
     yaml_path = out_dir / "template.yaml"
-    write_template(doc, yaml_path)
+    if template_path is None:
+        check_can_extract(out_dir, reextract)
+        doc = extract_template(pdf_path, vision_backend_name=vision_backend)
+        write_template(doc, yaml_path)
+        record_extraction(yaml_path)
+    else:
+        doc = load_template(template_path)
+        if template_path.resolve() != yaml_path.resolve():
+            _copy_file(template_path, yaml_path)
+        else:
+            yaml_path = template_path
 
     blocks = fill_template(doc, seed=seed, locale=locale)
     config = fill_style_config(
@@ -251,7 +303,7 @@ def compare_fill_to_source(
         margins_cm=page_margins_cm(doc),
     )
     sampler = StyleSampler(config, seed=seed)
-    docx = build_docx(blocks, sampler)
+    docx = build_docx(blocks, sampler, page_geometries=page_geometries(doc))
     docx_path = out_dir / "filled.docx"
     docx.save(str(docx_path))
 
@@ -261,6 +313,7 @@ def compare_fill_to_source(
     diff_png = out_dir / "diff.png"
     page_paths: Dict[str, List[Path]] = {}
     extra_paths: Dict[str, Path] = {}
+    layout_report: Optional[LayoutReport] = None
 
     if renderer == "libreoffice":
         # Real page boundaries on both sides: source page N is diffed against
@@ -272,11 +325,12 @@ def compare_fill_to_source(
         layout_metrics_path = out_dir / "layout_metrics.json"
         write_report(layout_report, layout_metrics_path)
         print(layout_report.summary())
+        print(track_best(out_dir, yaml_path, layout_report.score, fresh=template_path is None))
         extra_paths["filled_pdf"] = generated_pdf
         extra_paths["layout_metrics"] = layout_metrics_path
-        _copy_png(page_paths["original_pages"][page_index], original_png)
-        _copy_png(page_paths["side_by_side_pages"][page_index], side_by_side_png)
-        _copy_png(page_paths["diff_pages"][page_index], diff_png)
+        _copy_file(page_paths["original_pages"][page_index], original_png)
+        _copy_file(page_paths["side_by_side_pages"][page_index], side_by_side_png)
+        _copy_file(page_paths["diff_pages"][page_index], diff_png)
         judge_generated_png = page_paths["generated_pages"][page_index]
     else:
         # mammoth+Chromium renders one continuous HTML page with no page
@@ -287,6 +341,11 @@ def compare_fill_to_source(
         build_side_by_side_png(original_png, generated_png, side_by_side_png)
         build_diff_png(original_png, generated_png, diff_png)
         judge_generated_png = generated_png
+
+    diagnostics_path = out_dir / "diagnostics.json"
+    extracted_with = vision_backend if template_path is None else FROM_TEMPLATE
+    _write_diagnostics(diagnose(classify_source_pages(pdf_path), layout_report, extracted_with), diagnostics_path)
+    extra_paths["diagnostics"] = diagnostics_path
 
     side_by_side_view_png = out_dir / "side_by_side_view.png"
     build_agent_view_png(side_by_side_png, side_by_side_view_png)
@@ -327,6 +386,17 @@ def main() -> None:
     )
     parser.add_argument("--renderer", type=str, default="mammoth", choices=["mammoth", "libreoffice"])
     parser.add_argument(
+        "--template",
+        type=Path,
+        default=None,
+        help="build from this (edited) template YAML instead of re-extracting --pdf; --pdf stays the comparison source",
+    )
+    parser.add_argument(
+        "--reextract",
+        action="store_true",
+        help="extract again even though --out's template.yaml has edits (they are discarded)",
+    )
+    parser.add_argument(
         "--judge",
         action="store_true",
         help="also send original/generated/diff to the configured vision LLM for a written fidelity verdict "
@@ -334,16 +404,21 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    paths = compare_fill_to_source(
-        args.pdf,
-        args.out,
-        seed=args.seed,
-        locale=args.locale,
-        page_index=args.page_index,
-        vision_backend=args.vision_backend,
-        renderer=args.renderer,
-        judge=args.judge,
-    )
+    try:
+        paths = compare_fill_to_source(
+            args.pdf,
+            args.out,
+            seed=args.seed,
+            locale=args.locale,
+            page_index=args.page_index,
+            vision_backend=args.vision_backend,
+            renderer=args.renderer,
+            judge=args.judge,
+            template_path=args.template,
+            reextract=args.reextract,
+        )
+    except TemplateEditedError as exc:
+        raise SystemExit(f"ERROR: {exc}") from exc
     for name, path in paths.items():
         if isinstance(path, list):
             print(f"{name}: {len(path)} file(s) in {path[0].parent if path else '-'}")

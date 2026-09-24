@@ -35,6 +35,14 @@ Document score = mean page score over source pages, times
 source pages / max(source pages, generated pages) -- spilling onto an
 extra page is penalized, and a missing page scores 0.
 
+A source page whose text layer is unusable (a scan with none, or a junk
+OCR layer -- pdf_layout.text_layer_is_garbled) has no real blocks to
+match, so it is scored from the two page IMAGES instead
+(image_layout.py: where the ink is, on a coarse grid, with a sideways
+scan turned upright first); its PageReport says method="image" and the
+rotation used. Before this such a page's junk blocks were matched and
+even a faithful reproduction of it scored 0.
+
 The --corpus mode runs compare_to_source's full extract -> fill -> build
 -> render pipeline on every PDF in a folder (e.g. the gitignored data/ of
 real forms) and prints a score table; with --baseline, it compares against
@@ -48,17 +56,23 @@ import argparse
 import json
 import math
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import pdfplumber
 
-from ..extract.pdf_layout import extract_page_blocks
+from PIL import Image
+
+from ..extract.pdf_layout import extract_page_blocks, has_text_layer, text_layer_is_garbled
 from ..extract.schema import TemplateBlock
+from .image_layout import image_layout_score
 
 # Beyond this top-left offset (points) two blocks aren't the same block.
 _MATCH_RADIUS_PT = 36.0
+# Render resolution for pages scored from images -- the image metric works
+# on ~12pt cells, so this is plenty.
+_IMAGE_METRIC_DPI = 100
 
 
 @dataclass
@@ -70,6 +84,12 @@ class PageReport:
     score: float
     mean_dx_pt: Optional[float]  # signed: generated minus source, over matched pairs
     mean_dy_pt: Optional[float]
+    # "blocks" (text blocks matched) or "image" (unusable source text
+    # layer: scored from page images, see image_layout.py).
+    method: str = "blocks"
+    # Counter-clockwise turn applied to a sideways source page image to
+    # compare it upright (image method only).
+    source_rotation_deg: int = 0
 
 
 @dataclass
@@ -85,6 +105,16 @@ class LayoutReport:
     def summary(self) -> str:
         line = f"layout score {self.score:.3f} (pages: source {self.source_pages}, generated {self.generated_pages})"
         for page in self.pages:
+            if page.method == "image":
+                turned = (
+                    f", source turned {page.source_rotation_deg} deg to compare upright"
+                    if page.source_rotation_deg else ""
+                )
+                line += (
+                    f"\n  page {page.page_index}: {page.score:.3f} -- from page images "
+                    f"(source text layer unusable){turned}"
+                )
+                continue
             offsets = (
                 f", mean offset dx={page.mean_dx_pt:+.1f}pt dy={page.mean_dy_pt:+.1f}pt"
                 if page.mean_dx_pt is not None else ""
@@ -183,11 +213,56 @@ def compare_page_blocks(
             )
         )
     n_source, n_generated = len(source_pages), len(generated_pages)
+    return LayoutReport(
+        source_pages=n_source, generated_pages=n_generated,
+        score=_document_score(pages, n_source, n_generated), pages=pages,
+    )
+
+
+def _document_score(pages: List[PageReport], n_source: int, n_generated: int) -> float:
     mean_page = sum(p.score for p in pages) / len(pages) if pages else 0.0
     page_factor = n_source / max(n_source, n_generated) if max(n_source, n_generated) else 1.0
-    return LayoutReport(
-        source_pages=n_source, generated_pages=n_generated, score=round(mean_page * page_factor, 4), pages=pages,
-    )
+    return round(mean_page * page_factor, 4)
+
+
+def apply_image_scores(report: LayoutReport, image_scores: Dict[int, Tuple[float, int]]) -> LayoutReport:
+    """A copy of `report` with the pages in `image_scores` ({page index:
+    (score, source rotation)}) re-scored from images, and the document
+    score recomputed."""
+    pages = [
+        replace(
+            page, score=image_scores[page.page_index][0], method="image",
+            source_rotation_deg=image_scores[page.page_index][1],
+            matched=0, mean_dx_pt=None, mean_dy_pt=None,
+        )
+        if page.page_index in image_scores else page
+        for page in report.pages
+    ]
+    return replace(report, pages=pages, score=_document_score(pages, report.source_pages, report.generated_pages))
+
+
+def _source_pages_without_usable_text(pdf_path: Path) -> List[int]:
+    with pdfplumber.open(str(pdf_path)) as pdf:
+        return [
+            index for index, page in enumerate(pdf.pages)
+            if not has_text_layer(page) or text_layer_is_garbled(page)
+        ]
+
+
+def _page_image(pdf_path: Path, index: int) -> Optional[Image.Image]:
+    with pdfplumber.open(str(pdf_path)) as pdf:
+        if index >= len(pdf.pages):
+            return None
+        return pdf.pages[index].to_image(resolution=_IMAGE_METRIC_DPI).original.convert("RGB")
+
+
+def _image_scores(source_pdf: Path, generated_pdf: Path, page_indexes: List[int]) -> Dict[int, Tuple[float, int]]:
+    scores: Dict[int, Tuple[float, int]] = {}
+    for index in page_indexes:
+        generated = _page_image(generated_pdf, index)
+        # A generated page that doesn't exist reproduces nothing.
+        scores[index] = image_layout_score(_page_image(source_pdf, index), generated) if generated else (0.0, 0)
+    return scores
 
 
 def block_table(source_pdf: Path, generated_pdf: Path) -> str:
@@ -214,7 +289,11 @@ def block_table(source_pdf: Path, generated_pdf: Path) -> str:
 
 
 def measure_layout_fidelity(source_pdf: Path, generated_pdf: Path) -> LayoutReport:
-    return compare_page_blocks(_extract_pages(source_pdf), _extract_pages(generated_pdf))
+    report = compare_page_blocks(_extract_pages(source_pdf), _extract_pages(generated_pdf))
+    image_pages = _source_pages_without_usable_text(source_pdf)
+    if not image_pages:
+        return report
+    return apply_image_scores(report, _image_scores(source_pdf, generated_pdf, image_pages))
 
 
 def write_report(report: LayoutReport, path: Path) -> None:

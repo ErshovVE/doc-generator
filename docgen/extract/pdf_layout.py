@@ -921,13 +921,36 @@ def garbled_text_ratio(text: str) -> float:
     return (broken + cid_chars) / total
 
 
+# A scan's own OCR layer can be valid Unicode yet shredded into lone
+# letters ("о т э Ф т Ф Ф ..."). Share of letter-bearing words that are a
+# single character above which the layer is distrusted: measured 0.92 on
+# such a page vs at most 0.20 on real documents (Russian's one-letter
+# prepositions/conjunctions), so 0.5 leaves wide margin on both sides.
+_OCR_FRAGMENT_RATIO = 0.5
+# Below this many letter-bearing words there is too little text to judge.
+_OCR_FRAGMENT_MIN_WORDS = 20
+
+
+def ocr_fragment_ratio(text: str) -> float:
+    """Share of `text`'s letter-bearing words that are a single character;
+    0.0 when there are fewer than _OCR_FRAGMENT_MIN_WORDS such words.
+    Digits/punctuation-only tokens (table numbering) never count."""
+    words = [token for token in text.split() if any(c.isalpha() for c in token)]
+    if len(words) < _OCR_FRAGMENT_MIN_WORDS:
+        return 0.0
+    return sum(1 for word in words if len(word) == 1) / len(words)
+
+
 def text_layer_is_garbled(page: Any) -> bool:
-    """True when the page HAS a text layer (see has_text_layer) but its
-    characters are mostly not real text -- a font with no or a corrupt
-    ToUnicode CMap. has_text_layer alone only counts characters, so such a
-    page used to be extracted as confident garbage instead of falling back
-    to a vision backend (see docgen/extract/pipeline.py)."""
-    return garbled_text_ratio(page.extract_text() or "") > _GARBLED_TEXT_RATIO
+    """True when the page HAS a text layer (see has_text_layer) but it is
+    not usable text: mostly broken-encoding characters (a font with no or a
+    corrupt ToUnicode CMap, see garbled_text_ratio), or a scan's OCR layer
+    shredded into lone letters (see ocr_fragment_ratio). has_text_layer
+    alone only counts characters, so such a page used to be extracted as
+    confident garbage instead of falling back to a vision backend (see
+    docgen/extract/pipeline.py)."""
+    text = page.extract_text() or ""
+    return garbled_text_ratio(text) > _GARBLED_TEXT_RATIO or ocr_fragment_ratio(text) > _OCR_FRAGMENT_RATIO
 
 
 def _point_in_bbox(x: float, y: float, bbox: tuple) -> bool:

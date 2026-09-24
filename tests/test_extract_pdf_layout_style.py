@@ -634,6 +634,37 @@ def test_garbled_text_ratio_flags_broken_encodings_but_not_real_text():
     assert garbled_text_ratio("") == 0.0
 
 
+# A scan's broken OCR layer (АПП МСК_391 page 0 in data/): real Unicode
+# letters, but shredded into lone characters -- no broken-encoding
+# signature for garbled_text_ratio to catch.
+_OCR_FRAGMENT_TEXT = "о т э Ф т Ф Ф Ф Ф о ь х Ё о хз о х т Ё х ь д с Ф Ф Ф о б з Б Б с Е о х о о " * 3
+
+
+def test_ocr_fragment_ratio_flags_shredded_ocr_but_not_real_text():
+    from docgen.extract.pdf_layout import ocr_fragment_ratio
+
+    assert ocr_fragment_ratio(_OCR_FRAGMENT_TEXT) > 0.8
+    # Even unusually preposition-dense Russian prose (6 of 16 words here;
+    # the real-document maximum measured was 0.20) stays below the 0.5
+    # threshold.
+    prose = "Первичные документы сдал на проверку в отдел и с ними к бухгалтеру о сроках у нас " * 3
+    assert ocr_fragment_ratio(prose) < 0.5
+    # Table digits/punctuation are not letters and never count.
+    assert ocr_fragment_ratio("1 2 3 4 5 6 7 8 9 № | - 1 2 3 4 5 6 7 8 9 " * 3) == 0.0
+    # Too few words to judge -> no verdict.
+    assert ocr_fragment_ratio("а б в") == 0.0
+
+
+def test_text_layer_is_garbled_catches_shredded_ocr_layer():
+    from types import SimpleNamespace
+
+    from docgen.extract.pdf_layout import text_layer_is_garbled
+
+    assert text_layer_is_garbled(SimpleNamespace(extract_text=lambda: _OCR_FRAGMENT_TEXT)) is True
+    real = "Акт приема-передачи первичных документов по договору поставки от 06 августа " * 3
+    assert text_layer_is_garbled(SimpleNamespace(extract_text=lambda: real)) is False
+
+
 def test_garbled_page_goes_to_vision_backend_only_when_one_is_configured(capsys):
     from types import SimpleNamespace
 

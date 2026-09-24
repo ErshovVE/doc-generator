@@ -25,7 +25,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 from docx.text.paragraph import Paragraph
 
-from .content.base import ContentBlock, TableCellContent, TableContent
+from .content.base import ContentBlock, PageGeometry, TableCellContent, TableContent
 from .estimate import estimate_pages
 from .oxml_extras import (
     add_page_number_field,
@@ -804,16 +804,51 @@ def _apply_pending_page_break(doc: DocumentObject, page_break_from: Optional[int
     return None
 
 
-def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObject:
+def _apply_page_geometry(section, geometry: PageGeometry) -> None:
+    configure_page(section, geometry.size_name, geometry.orientation)
+    top, bottom, left, right = geometry.margins_cm
+    section.top_margin, section.bottom_margin = Cm(top), Cm(bottom)
+    section.left_margin, section.right_margin = Cm(left), Cm(right)
+
+
+def _start_page_section(doc: DocumentObject, geometry: PageGeometry) -> None:
+    """A new section (starting on a new page) with a source page's own
+    paper. python-docx closes the previous section with an extra empty
+    paragraph at its end; that paragraph is squeezed to a hairline so it
+    can't push a full source page's content onto an extra page."""
+    section = doc.add_section(WD_SECTION_START.NEW_PAGE)
+    closing = doc.paragraphs[-1].paragraph_format
+    closing.space_before = Pt(0)
+    closing.space_after = Pt(0)
+    closing.line_spacing = Pt(1)
+    _apply_page_geometry(section, geometry)
+
+
+def build_docx(
+    blocks: List[ContentBlock],
+    sampler: StyleSampler,
+    page_geometries: Optional[Dict[int, PageGeometry]] = None,
+) -> DocumentObject:
     """Build an in-memory python-docx Document from content blocks, sampling
     every style decision through the given StyleSampler. Pass in your own
     StyleSampler (rather than a bare config+seed) so you can call
-    `sampler.summarize()` afterwards to see exactly what was sampled."""
+    `sampler.summarize()` afterwards to see exactly what was sampled.
+
+    `page_geometries` ({source page index: PageGeometry}, from
+    docgen.fill.pipeline.page_geometries) gives each source page its own
+    paper: the first page's geometry sets the first section, and a later
+    source page whose orientation or size differs starts a new section
+    with its own geometry instead of a plain page break."""
     doc = Document()
     section = doc.sections[0]
     doc_title = next((b.text for b in blocks if b.type == "heading" and b.text), "Document")
+    geometries = page_geometries or {}
 
     _configure_section_page(section, sampler)
+    first_page_index = next((b.page_index for b in blocks if b.page_index is not None), 0)
+    current_geometry = geometries.get(first_page_index)
+    if current_geometry is not None:
+        _apply_page_geometry(section, current_geometry)
     _configure_header_footer(doc, section, doc_title, sampler)
 
     if sampler.should_have_toc():
@@ -836,7 +871,12 @@ def build_docx(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentObj
 
         if block.page_index is not None:
             if last_page_index is not None and block.page_index > last_page_index and page_break_from is None:
-                page_break_from = len(_body_content_elements(doc))
+                geometry = geometries.get(block.page_index)
+                if geometry is not None and current_geometry is not None and not geometry.same_paper(current_geometry):
+                    _start_page_section(doc, geometry)
+                    current_geometry = geometry
+                else:
+                    page_break_from = len(_body_content_elements(doc))
             last_page_index = block.page_index
 
         if block.column is not None:

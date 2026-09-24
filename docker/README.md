@@ -51,7 +51,18 @@ OPENAI_API_KEY=gsk_...
 OPENAI_BASE_URL=https://api.groq.com/openai/v1
 OPENAI_MODEL=qwen/qwen3.8-27b
 LLM_REASONING_EFFORT=none   # disable extended thinking on reasoning-capable models
+
+# OR gpt4free (needs `pip install g4f`; no API key for its free providers)
+LLM_PROVIDER=g4f
+G4F_MODEL=gpt-4o             # must be vision-capable on the chosen provider
+G4F_PROVIDER=PollinationsAI  # optional: unset = g4f picks/rotates a provider
+G4F_BASE_URL=http://localhost:1337/v1   # optional: local `g4f api` server
 ```
+
+The `g4f` adapter does not rely on native tool calling (most free g4f
+providers ignore it): it puts the tool's JSON schema into the prompt and
+parses the JSON reply. Requests go to whatever third-party site g4f
+routes to, so don't use it for confidential documents.
 
 `LLM_MODEL` also works as a provider-agnostic override (checked before
 falling back to the per-provider default) if you don't want to set
@@ -119,8 +130,16 @@ docker compose run --rm sandbox run_compare_fill.sh /app/data/scan.pdf /app/out/
 This runs the actual iterating agent loop, not just the pipeline command:
 
 ```bash
-docker compose run --rm sandbox run_compare_fill_coddy.sh /app/data/form.pdf
+docker compose run --rm agent run_compare_fill_coddy.sh /app/data/form.pdf
 ```
+
+The agent treats docgen as a finished tool: it extracts the PDF into `out/.../template.yaml`
+once, renders a filled document from it, compares (layout score, the `DIAGNOSIS` list,
+per-page diff images) and then improves **only that YAML**, re-rendering with
+`compare_to_source --template` after each edit. The `agent` service enforces this: it is the
+`sandbox` service with the repo mounted read-only and only `out/` writable, so a code edit
+fails at the filesystem. (Fixing docgen's own code from a comparison is the developer loop in
+`.claude/commands/compare-fill.md`, run outside this sandbox.)
 
 Extra positional args: `run_compare_fill_coddy.sh <pdf> [out-dir] [seed] [locale]`. Under the
 hood this is `coddy cli -cwd /app -permission-mode bypass -p "/compare-fill <pdf> --out ... --seed ... --locale ..."` --

@@ -20,7 +20,7 @@ from docx import Document
 
 from docgen.convert import convert_docx_to_pdf
 from docgen.extract.schema import TemplateBlock
-from docgen.samples.layout_metric import compare_page_blocks, compare_to_baseline
+from docgen.samples.layout_metric import apply_image_scores, compare_page_blocks, compare_to_baseline
 
 
 def _block(x0: float, top: float, text: str = "text", type_: str = "paragraph") -> TemplateBlock:
@@ -54,6 +54,25 @@ def test_extra_generated_page_is_penalized_and_missing_page_scores_zero():
     page = [_block(90, 70)]
     assert compare_page_blocks([page], [page, page]).score == pytest.approx(0.5)
     assert compare_page_blocks([page, page], [page]).score == pytest.approx(0.5)
+
+
+def test_image_scores_replace_unmeasurable_pages_and_rescore_the_document():
+    # Page 0's source blocks are OCR junk (127 blocks nothing matches);
+    # page 1 is a normal text page that matched perfectly.
+    junk = [_block(10 + i, 10 + i) for i in range(127)]
+    good = [_block(90, 70)]
+    report = compare_page_blocks([junk, good], [[_block(300, 500)], list(good)])
+    assert report.pages[0].score == pytest.approx(0.0)
+
+    rescored = apply_image_scores(report, {0: (0.8, 90)})
+
+    page0 = rescored.pages[0]
+    assert (page0.score, page0.method, page0.source_rotation_deg) == (0.8, "image", 90)
+    assert rescored.pages[1].method == "blocks"
+    assert rescored.score == pytest.approx((0.8 + 1.0) / 2)
+    assert "page images" in rescored.summary() and "90" in rescored.summary()
+    # The input report is left as it was.
+    assert report.pages[0].method == "blocks"
 
 
 def test_compare_to_baseline_reports_only_drops_beyond_tolerance():
