@@ -36,3 +36,29 @@ services:
       - .:/app
     stdin_open: true
     tty: true
+
+  # The compare-fill agent's sandbox (docker/run_compare_fill_coddy.sh):
+  # same image and env as `sandbox`, but the repo is mounted READ-ONLY and
+  # only out/ is writable -- docgen is a finished tool here, and the agent
+  # may only edit the template YAML it extracts into out/. Any attempt to
+  # edit code fails at the filesystem instead of relying on the prompt.
+  agent:
+    extends: sandbox
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - .:/app:ro
+      - ./out:/app/out
+
+  # Optional gpt4free OpenAI-compatible server, reachable from the sandbox
+  # as http://g4f:1337/v1 (start with `docker compose up -d g4f`). Point
+  # OPENAI_BASE_URL/OPENAI_MODEL at it to drive Coddy with a g4f model.
+  # G4F_PROVIDER pins the upstream provider; Pollinations by default since
+  # it supports native tool calling, which Coddy's agent loop needs.
+  g4f:
+    build:
+      context: docker/g4f
+    command: ["--provider", "${G4F_PROVIDER:-Pollinations}", "--debug"]
+    ports:
+      - "127.0.0.1:1337:1337"
+    profiles: ["g4f"]

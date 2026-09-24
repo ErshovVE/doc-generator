@@ -64,6 +64,23 @@ class TableContent:
     border_width_pt: Optional[float] = None
 
 
+@dataclass(frozen=True)
+class PageGeometry:
+    """One source page's paper: what a .docx section needs to reproduce it.
+    docgen.builder starts a new section at a source page whose orientation
+    or size differs from the page before (a landscape table page inside a
+    portrait letter), since Word keeps page geometry per section."""
+
+    orientation: str  # "portrait" | "landscape"
+    size_name: str  # a docgen.oxml_extras page size: A4, A3, A5, Letter, Legal
+    margins_cm: Tuple[float, float, float, float]  # top, bottom, left, right
+
+    def same_paper(self, other: "PageGeometry") -> bool:
+        """Whether both fit one section without a break -- margins alone
+        don't force a new section (the first page's margins apply)."""
+        return self.orientation == other.orientation and self.size_name == other.size_name
+
+
 @dataclass
 class ImageContent:
     source_url: str

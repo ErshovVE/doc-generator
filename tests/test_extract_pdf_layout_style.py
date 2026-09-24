@@ -253,6 +253,26 @@ def test_assign_space_before_real_gap_for_a_field_separator():
     assert blocks[1].space_before_pt == pytest.approx(31.3 - 13.2, abs=0.1)
 
 
+def test_assign_space_before_counts_half_a_table_rule_on_each_side():
+    # A table's bbox sits on its rules' centers, but the rendered table box
+    # extends half a rule past them: 1pt rules -> 0.5pt above and below.
+    from docgen.extract.pdf_layout import _TABLE_SPACER_PT, _assign_space_before
+
+    text_above = TemplateBlock(type="paragraph", page_index=0, text="a", bbox=(56.8, 103.3, 409.5, 114.3))
+    table = TemplateBlock(type="table", page_index=0, bbox=(51.3, 120.7, 533.2, 255.7),
+                          table_border_style="full", table_border_width_pt=1.0)
+    text_below = TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(56.8, 262.8, 228.0, 273.8))
+    _assign_space_before([text_above, table, text_below])
+    unruled_above = TemplateBlock(type="paragraph", page_index=0, text="a", bbox=(56.8, 103.3, 409.5, 114.3))
+    unruled = TemplateBlock(type="table", page_index=0, bbox=(51.3, 120.7, 533.2, 255.7), table_border_style="none")
+    unruled_below = TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(56.8, 262.8, 228.0, 273.8))
+    _assign_space_before([unruled_above, unruled, unruled_below])
+
+    assert table.space_before_pt == pytest.approx(unruled.space_before_pt - 0.5, abs=0.1)
+    assert text_below.space_before_pt == pytest.approx(unruled_below.space_before_pt - 0.5, abs=0.1)
+    assert unruled_below.space_before_pt > _TABLE_SPACER_PT
+
+
 def test_extract_page_blocks_merges_multiple_same_row_blanks_into_one():
     # A compound line like "«___» ________ 20__ г.    ______" has several
     # short blank bars on the same row (day/month/year/signature) --
@@ -632,6 +652,37 @@ def test_garbled_text_ratio_flags_broken_encodings_but_not_real_text():
     assert garbled_text_ratio("Ïðèâåò, ìèð! Äîãîâîð àðåíäû") > 0.5  # cp1251 read as Latin-1
     assert garbled_text_ratio(" ") > 0.9  # private-use glyphs
     assert garbled_text_ratio("") == 0.0
+
+
+# A scan's broken OCR layer (АПП МСК_391 page 0 in data/): real Unicode
+# letters, but shredded into lone characters -- no broken-encoding
+# signature for garbled_text_ratio to catch.
+_OCR_FRAGMENT_TEXT = "о т э Ф т Ф Ф Ф Ф о ь х Ё о хз о х т Ё х ь д с Ф Ф Ф о б з Б Б с Е о х о о " * 3
+
+
+def test_ocr_fragment_ratio_flags_shredded_ocr_but_not_real_text():
+    from docgen.extract.pdf_layout import ocr_fragment_ratio
+
+    assert ocr_fragment_ratio(_OCR_FRAGMENT_TEXT) > 0.8
+    # Even unusually preposition-dense Russian prose (6 of 16 words here;
+    # the real-document maximum measured was 0.20) stays below the 0.5
+    # threshold.
+    prose = "Первичные документы сдал на проверку в отдел и с ними к бухгалтеру о сроках у нас " * 3
+    assert ocr_fragment_ratio(prose) < 0.5
+    # Table digits/punctuation are not letters and never count.
+    assert ocr_fragment_ratio("1 2 3 4 5 6 7 8 9 № | - 1 2 3 4 5 6 7 8 9 " * 3) == 0.0
+    # Too few words to judge -> no verdict.
+    assert ocr_fragment_ratio("а б в") == 0.0
+
+
+def test_text_layer_is_garbled_catches_shredded_ocr_layer():
+    from types import SimpleNamespace
+
+    from docgen.extract.pdf_layout import text_layer_is_garbled
+
+    assert text_layer_is_garbled(SimpleNamespace(extract_text=lambda: _OCR_FRAGMENT_TEXT)) is True
+    real = "Акт приема-передачи первичных документов по договору поставки от 06 августа " * 3
+    assert text_layer_is_garbled(SimpleNamespace(extract_text=lambda: real)) is False
 
 
 def test_garbled_page_goes_to_vision_backend_only_when_one_is_configured(capsys):

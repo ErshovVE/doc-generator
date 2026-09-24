@@ -10,7 +10,15 @@ from typing import List, Optional
 
 from ..builder import build_docx
 from ..style import StyleSampler, fill_style_config
-from .pipeline import dominant_font, fill_template, is_landscape_page, load_template, page_margins_cm, page_size_name
+from .pipeline import (
+    dominant_font,
+    fill_template,
+    is_landscape_page,
+    load_template,
+    page_geometries,
+    page_margins_cm,
+    page_size_name,
+)
 
 
 def _fill_one_document(
@@ -39,7 +47,7 @@ def _fill_one_document(
         margins_cm=page_margins_cm(doc),
     )
     sampler = StyleSampler(config, seed=doc_seed)
-    docx = build_docx(blocks, sampler)
+    docx = build_docx(blocks, sampler, page_geometries=page_geometries(doc))
     out_path = out_dir / f"{index:04d}_{template_path.stem}_seed{doc_seed}.docx"
     docx.save(str(out_path))
     return f"{out_path.name}: {len(blocks)} blocks"

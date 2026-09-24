@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Run it in the `agent` compose service (repo read-only, only out/ writable):
+#   docker compose run --rm agent run_compare_fill_coddy.sh <pdf-path>
+# The agent may only edit the extracted template YAML, never docgen's code.
+#
 # Runs the ported compare-fill skill (.coddy/skills/compare-fill/SKILL.md,
 # discovered project-locally via Coddy's ${CWD}/.coddy/skills) through
 # Coddy Agent (github.com/coddy-project/coddy-agent) in headless one-shot

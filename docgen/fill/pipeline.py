@@ -41,7 +41,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
-from ..content.base import ContentBlock, ImageContent, ListContent, TableCellContent, TableContent
+from ..content.base import ContentBlock, ImageContent, ListContent, PageGeometry, TableCellContent, TableContent
 from ..content.kinds import Providers, column_kinds, slot_only_kinds
 from ..content.local_images import list_local_images, pick_local_image
 from ..extract.schema import BBox, FieldSlot, TemplateBlock, TemplateDocument, TemplatePage, TemplateTableCell
@@ -255,12 +255,34 @@ def page_margins_cm(doc: TemplateDocument, default_cm: float = 2.0) -> Tuple[flo
     all, e.g. blank)."""
     if not doc.pages:
         return (default_cm, default_cm, default_cm, default_cm)
-    page = doc.pages[0]
-    _PT_PER_CM = 28.3465
+    return _margins_cm(doc.pages[0], default_cm)
+
+
+_PT_PER_CM = 28.3465
+
+
+def _margins_cm(page: TemplatePage, default_cm: float) -> Tuple[float, float, float, float]:
     return tuple(  # type: ignore[return-value]
         (pt / _PT_PER_CM) if pt is not None else default_cm
         for pt in (page.margin_top_pt, page.margin_bottom_pt, page.margin_left_pt, page.margin_right_pt)
     )
+
+
+def page_geometries(
+    doc: TemplateDocument, default_size: str = "A4", default_margin_cm: float = 2.0
+) -> Dict[int, PageGeometry]:
+    """Each template page's paper, by page index, for build_docx's
+    `page_geometries` -- so a page whose orientation or size differs from
+    the one before it (TemplatePage.orientation, editable in the YAML)
+    gets its own .docx section instead of inheriting the first page's."""
+    return {
+        page.index: PageGeometry(
+            orientation=page.orientation,
+            size_name=page.page_size_name or default_size,
+            margins_cm=_margins_cm(page, default_margin_cm),
+        )
+        for page in doc.pages
+    }
 
 
 def _bbox_from_list(raw: Optional[List[float]]) -> Optional[BBox]:

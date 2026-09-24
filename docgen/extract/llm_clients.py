@@ -1,7 +1,7 @@
 """
 Pluggable LLM client construction for the `llm_vision` backend: builds
-either a real `anthropic.Anthropic` client or a thin adapter around an
-OpenAI-compatible client that speaks the same `.messages.create(...)`
+a real `anthropic.Anthropic` client, or a thin adapter around an
+OpenAI-compatible or g4f client that speaks the same `.messages.create(...)`
 shape `llm_vision_backend.py` already expects -- selected via the
 LLM_PROVIDER environment variable, so that module needs zero changes to
 support a second provider.
@@ -36,7 +36,22 @@ endpoint will fail at request time, not at client construction:
                           provider ignores this -- it has no equivalent
                           switch here.)
 
-    LLM_MAX_TOKENS (optional, either provider -- output-token budget per
+    LLM_PROVIDER=g4f   (gpt4free -- `pip install g4f`; no API key needed
+                        for its free providers)
+        G4F_MODEL or LLM_MODEL (optional, default "gpt-4o"; must be a
+                          vision-capable model on the chosen provider)
+        G4F_PROVIDER (optional -- a g4f provider name, e.g. "PollinationsAI";
+                      unset lets g4f's AnyProvider pick/rotate one)
+        G4F_API_KEY  (optional -- for g4f providers that need auth)
+        G4F_BASE_URL (optional -- OpenAI-compatible endpoint, e.g. a local
+                      `g4f api` server at http://localhost:1337/v1)
+        G4F_PROXY    (optional -- proxy URL for g4f's outgoing requests)
+      Free g4f providers mostly ignore native tool calling, so the adapter
+      asks for the tool's arguments as a JSON reply instead (see
+      _G4FMessages). Reliability and data handling depend on whichever
+      third-party site g4f routes to -- don't send confidential pages.
+
+    LLM_MAX_TOKENS (optional, any provider -- output-token budget per
                     llm_vision call, default 4096; raise it when extraction
                     warns that a response was truncated at max_tokens)
 """
@@ -44,11 +59,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 _DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5"
 _DEFAULT_OPENAI_MODEL = "gpt-4o"
+_DEFAULT_G4F_MODEL = "gpt-4o"
 
 
 class VisionBackendConfigError(RuntimeError):
@@ -124,15 +141,7 @@ class _OpenAICompatibleMessages:
         tool_choice: Optional[Dict[str, Any]] = None,
         **_ignored: Any,
     ) -> SimpleNamespace:
-        openai_messages = [
-            {
-                "role": message["role"],
-                "content": [_anthropic_content_block_to_openai(block) for block in message["content"]],
-            }
-            for message in messages
-        ]
-
-        kwargs: Dict[str, Any] = {"model": model, "max_tokens": max_tokens, "messages": openai_messages}
+        kwargs: Dict[str, Any] = {"model": model, "max_tokens": max_tokens, "messages": _to_openai_messages(messages)}
         if self._reasoning_effort:
             kwargs["reasoning_effort"] = self._reasoning_effort
         if tools:
@@ -143,31 +152,140 @@ class _OpenAICompatibleMessages:
         response = self._raw_client.chat.completions.create(**kwargs)
         message = response.choices[0].message
 
-        content: List[SimpleNamespace] = []
-        for tool_call in getattr(message, "tool_calls", None) or []:
-            try:
-                tool_input = json.loads(tool_call.function.arguments or "{}")
-            except json.JSONDecodeError as exc:
-                # OpenAI-compatible endpoints (smaller hosted models in
-                # particular) do occasionally return malformed arguments --
-                # surface it as a clear error naming the tool, not a bare
-                # JSONDecodeError from deep inside the adapter.
-                raise ValueError(
-                    f"model returned invalid JSON arguments for tool {tool_call.function.name!r}: {exc}"
-                ) from exc
-            content.append(SimpleNamespace(type="tool_use", input=tool_input))
+        content = _tool_calls_to_content(message)
         if message.content:
             content.append(SimpleNamespace(type="text", text=message.content))
-        # Mapped to the anthropic-shaped stop_reason llm_vision_backend.py
-        # checks for truncation.
-        finish_reason = getattr(response.choices[0], "finish_reason", None)
-        stop_reason = "max_tokens" if finish_reason == "length" else finish_reason
-        return SimpleNamespace(content=content, stop_reason=stop_reason)
+        return SimpleNamespace(content=content, stop_reason=_stop_reason(response))
 
 
 class _OpenAICompatibleClient:
     def __init__(self, raw_client: Any, reasoning_effort: Optional[str] = None):
         self.messages = _OpenAICompatibleMessages(raw_client, reasoning_effort=reasoning_effort)
+
+
+def _to_openai_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [
+        {
+            "role": message["role"],
+            "content": [_anthropic_content_block_to_openai(block) for block in message["content"]],
+        }
+        for message in messages
+    ]
+
+
+def _tool_calls_to_content(message: Any) -> List[SimpleNamespace]:
+    content: List[SimpleNamespace] = []
+    for tool_call in getattr(message, "tool_calls", None) or []:
+        try:
+            tool_input = json.loads(tool_call.function.arguments or "{}")
+        except json.JSONDecodeError as exc:
+            # OpenAI-compatible endpoints (smaller hosted models in
+            # particular) do occasionally return malformed arguments --
+            # surface it as a clear error naming the tool, not a bare
+            # JSONDecodeError from deep inside the adapter.
+            raise ValueError(
+                f"model returned invalid JSON arguments for tool {tool_call.function.name!r}: {exc}"
+            ) from exc
+        content.append(SimpleNamespace(type="tool_use", input=tool_input))
+    return content
+
+
+def _stop_reason(response: Any) -> Optional[str]:
+    # Mapped to the anthropic-shaped stop_reason llm_vision_backend.py
+    # checks for truncation.
+    finish_reason = getattr(response.choices[0], "finish_reason", None)
+    return "max_tokens" if finish_reason == "length" else finish_reason
+
+
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
+
+
+def _forced_tool(
+    tools: Optional[List[Dict[str, Any]]], tool_choice: Optional[Dict[str, Any]]
+) -> Optional[Dict[str, Any]]:
+    if not tools:
+        return None
+    if tool_choice and tool_choice.get("type") == "tool":
+        for tool in tools:
+            if tool["name"] == tool_choice["name"]:
+                return tool
+    return tools[0]
+
+
+def _with_json_instruction(openai_messages: List[Dict[str, Any]], tool: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Returns a copy of `openai_messages` whose last message gets a text
+    part asking for the tool's arguments as a bare JSON object -- g4f's
+    stand-in for native tool calling."""
+    instruction = (
+        f"Respond with ONLY one JSON object -- no prose, no markdown -- holding the arguments "
+        f"for the `{tool['name']}` tool ({tool.get('description', '')}). It must validate against "
+        f"this JSON schema:\n{json.dumps(tool['input_schema'])}"
+    )
+    last = openai_messages[-1]
+    return [*openai_messages[:-1], {**last, "content": [*last["content"], {"type": "text", "text": instruction}]}]
+
+
+def _parse_json_object_reply(text: Optional[str], tool_name: str) -> Dict[str, Any]:
+    """Pulls one JSON object out of a free-form model reply: bare JSON, a
+    ```json fenced block, or the outermost {...} span amid chatter."""
+    raw = (text or "").strip()
+    candidates = [raw, *_JSON_FENCE_RE.findall(raw)]
+    start, end = raw.find("{"), raw.rfind("}")
+    if 0 <= start < end:
+        candidates.append(raw[start : end + 1])
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    raise ValueError(f"g4f model returned no parseable JSON object for tool {tool_name!r}: {raw[:200]!r}")
+
+
+class _G4FMessages:
+    """Same anthropic-shaped `.create(...)` contract as
+    `_OpenAICompatibleMessages`, over `g4f.client.Client`. g4f's chat
+    API is OpenAI-shaped (image_url data-URI parts included), but most of
+    its free providers silently ignore `tools` -- so a requested tool is
+    emulated: its schema goes into the prompt and the JSON reply is parsed
+    back into a `tool_use` block. A provider that does return native
+    tool_calls still wins."""
+
+    def __init__(self, raw_client: Any):
+        self._raw_client = raw_client
+
+    def create(
+        self,
+        *,
+        model: str,
+        max_tokens: int,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Optional[Dict[str, Any]] = None,
+        **_ignored: Any,
+    ) -> SimpleNamespace:
+        openai_messages = _to_openai_messages(messages)
+        tool = _forced_tool(tools, tool_choice)
+        if tool is not None and openai_messages:
+            openai_messages = _with_json_instruction(openai_messages, tool)
+
+        response = self._raw_client.chat.completions.create(
+            model=model, max_tokens=max_tokens, messages=openai_messages
+        )
+        message = response.choices[0].message
+
+        content = _tool_calls_to_content(message)
+        if tool is not None and not content:
+            content = [SimpleNamespace(type="tool_use", input=_parse_json_object_reply(message.content, tool["name"]))]
+        elif tool is None and message.content:
+            content.append(SimpleNamespace(type="text", text=message.content))
+        return SimpleNamespace(content=content, stop_reason=_stop_reason(response))
+
+
+class G4FClient:
+    def __init__(self, raw_client: Any):
+        self.messages = _G4FMessages(raw_client)
 
 
 def _build_openai_client() -> Any:
@@ -188,6 +306,27 @@ def _build_openai_client() -> Any:
     return _OpenAICompatibleClient(openai.OpenAI(), reasoning_effort=reasoning_effort)
 
 
+# env var -> g4f.client.Client kwarg; each is passed only when set.
+_G4F_CLIENT_ENV = {
+    "G4F_PROVIDER": "provider",
+    "G4F_API_KEY": "api_key",
+    "G4F_BASE_URL": "base_url",
+    "G4F_PROXY": "proxies",
+}
+
+
+def _build_g4f_client() -> G4FClient:
+    try:
+        from g4f.client import Client
+    except ImportError as exc:
+        raise VisionBackendConfigError(
+            "LLM_PROVIDER=g4f requires the 'g4f' package; install it with `pip install g4f`"
+        ) from exc
+
+    client_kwargs = {kwarg: os.environ[var] for var, kwarg in _G4F_CLIENT_ENV.items() if os.environ.get(var)}
+    return G4FClient(Client(**client_kwargs))
+
+
 def build_default_client_and_model() -> Tuple[Any, str]:
     """The `llm_vision` backend's default factory: reads LLM_PROVIDER
     (default "anthropic") and returns a (client, model) pair, where
@@ -198,4 +337,8 @@ def build_default_client_and_model() -> Tuple[Any, str]:
         return _build_anthropic_client(), _resolve_model("ANTHROPIC_MODEL", _DEFAULT_ANTHROPIC_MODEL)
     if provider == "openai":
         return _build_openai_client(), _resolve_model("OPENAI_MODEL", _DEFAULT_OPENAI_MODEL)
-    raise VisionBackendConfigError(f"unknown LLM_PROVIDER: {provider!r} (expected 'anthropic' or 'openai')")
+    if provider == "g4f":
+        return _build_g4f_client(), _resolve_model("G4F_MODEL", _DEFAULT_G4F_MODEL)
+    raise VisionBackendConfigError(
+        f"unknown LLM_PROVIDER: {provider!r} (expected 'anthropic', 'openai' or 'g4f')"
+    )
