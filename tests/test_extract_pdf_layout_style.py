@@ -253,6 +253,26 @@ def test_assign_space_before_real_gap_for_a_field_separator():
     assert blocks[1].space_before_pt == pytest.approx(31.3 - 13.2, abs=0.1)
 
 
+def test_assign_space_before_counts_half_a_table_rule_on_each_side():
+    # A table's bbox sits on its rules' centers, but the rendered table box
+    # extends half a rule past them: 1pt rules -> 0.5pt above and below.
+    from docgen.extract.pdf_layout import _TABLE_SPACER_PT, _assign_space_before
+
+    text_above = TemplateBlock(type="paragraph", page_index=0, text="a", bbox=(56.8, 103.3, 409.5, 114.3))
+    table = TemplateBlock(type="table", page_index=0, bbox=(51.3, 120.7, 533.2, 255.7),
+                          table_border_style="full", table_border_width_pt=1.0)
+    text_below = TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(56.8, 262.8, 228.0, 273.8))
+    _assign_space_before([text_above, table, text_below])
+    unruled_above = TemplateBlock(type="paragraph", page_index=0, text="a", bbox=(56.8, 103.3, 409.5, 114.3))
+    unruled = TemplateBlock(type="table", page_index=0, bbox=(51.3, 120.7, 533.2, 255.7), table_border_style="none")
+    unruled_below = TemplateBlock(type="paragraph", page_index=0, text="b", bbox=(56.8, 262.8, 228.0, 273.8))
+    _assign_space_before([unruled_above, unruled, unruled_below])
+
+    assert table.space_before_pt == pytest.approx(unruled.space_before_pt - 0.5, abs=0.1)
+    assert text_below.space_before_pt == pytest.approx(unruled_below.space_before_pt - 0.5, abs=0.1)
+    assert unruled_below.space_before_pt > _TABLE_SPACER_PT
+
+
 def test_extract_page_blocks_merges_multiple_same_row_blanks_into_one():
     # A compound line like "«___» ________ 20__ г.    ______" has several
     # short blank bars on the same row (day/month/year/signature) --

@@ -135,6 +135,21 @@ def test_extracted_table_row_heights_become_minimum_heights_without_vertical_pad
     assert top_margin.get(qn("w:w")) == "0"
 
 
+def test_ruled_extracted_table_rows_give_back_the_rule_width():
+    # The measured heights run rule center to rule center; LibreOffice adds
+    # the rule width on top of each row's trHeight, so it comes off here.
+    from docx.shared import Pt
+
+    rows = [[TableCellContent(text="a")], [TableCellContent(text="b")]]
+    ruled = TableContent(rows=rows, row_heights_pt=[21.2, 35.7], border_style="full", border_width_pt=1.0)
+    doc = build_docx([ContentBlock(type="table", table=ruled)], StyleSampler(RandomStyleConfig(), seed=1))
+    assert [row.height for row in doc.tables[0].rows] == [Pt(20.2), Pt(34.7)]
+
+    borderless = TableContent(rows=rows, row_heights_pt=[21.2, 35.7], border_style="none", border_width_pt=1.0)
+    doc = build_docx([ContentBlock(type="table", table=borderless)], StyleSampler(RandomStyleConfig(), seed=1))
+    assert [row.height for row in doc.tables[0].rows] == [Pt(21.2), Pt(35.7)]
+
+
 def test_column_group_uses_extracted_column_starts_for_widths():
     from docx.oxml.ns import qn
 
