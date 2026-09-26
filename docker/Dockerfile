@@ -1,13 +1,13 @@
 # Coddy Agent (github.com/coddy-project/coddy-agent), built from source with
-# a small local patch: adds a `view_image` tool. Upstream's `read` tool only
-# ever returns file bytes as text (confirmed by reading its own source,
-# internal/tools/fs/read.go/docs/reference/tools.md) -- there was no way for
+# a small local patch: adds a `view_image` tool. Upstream's `read` tool is
+# text-only (since 1.2 it refuses binary files outright; see its own source,
+# internal/tools/fs/read.go/docs/reference/tools.md) -- there is no way for
 # the model to actually SEE side_by_side.png/diff.png, which silently made
 # the compare-fill skill's core "look at the render" step a no-op no matter
 # how good the model was. See docker/coddy/patches/PATCH_NOTES.md for the
 # full rationale and exactly what internal/agent/react.go etc. change.
 FROM golang:1.25-bookworm AS coddy-builder
-ARG CODDY_VERSION=1.1.38
+ARG CODDY_VERSION=1.2.19
 RUN git clone --depth 1 --branch ${CODDY_VERSION} \
         https://github.com/coddy-project/coddy-agent.git /src
 WORKDIR /src
