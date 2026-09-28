@@ -61,3 +61,54 @@ def test_a_fresh_extraction_resets_the_best(tmp_path: Path):
     track_best(out_dir, yaml_path, 0.2, fresh=True)
 
     assert "0.200" in track_best(out_dir, yaml_path, 0.2, fresh=False)
+
+
+_EXTRACTED_YAML = """pages: []
+blocks:
+- type: paragraph
+  page_index: 0
+  text: 'от'
+- type: paragraph
+  page_index: 0
+  text: ''
+  trailing_blank_width_pt: 250.4
+- type: paragraph
+  page_index: 0
+  text: '(подпись)'
+"""
+
+
+def test_removed_block_hints_name_what_was_deleted(tmp_path: Path):
+    from docgen.samples.template_runs import removed_block_hints
+
+    out_dir = tmp_path / "out"
+    yaml_path = _extracted(out_dir, _EXTRACTED_YAML)
+    yaml_path.write_text(_EXTRACTED_YAML.replace("- type: paragraph\n  page_index: 0\n  text: ''\n  trailing_blank_width_pt: 250.4\n", ""), encoding="utf-8")
+
+    hints = removed_block_hints(out_dir, yaml_path)
+
+    assert len(hints) == 1
+    assert hints[0].startswith("page 0:") and "1 block" in hints[0]
+    assert "blank line" in hints[0]  # names the removed fill-in line
+    assert "template.extracted.yaml" in hints[0]
+
+
+def test_removed_block_hints_are_quiet_when_nothing_was_removed(tmp_path: Path):
+    from docgen.samples.template_runs import removed_block_hints
+
+    out_dir = tmp_path / "out"
+    yaml_path = _extracted(out_dir, _EXTRACTED_YAML)
+    yaml_path.write_text(_EXTRACTED_YAML.replace("'(подпись)'", "'(подпись) изменено'"), encoding="utf-8")
+
+    assert removed_block_hints(out_dir, yaml_path) == []
+    assert removed_block_hints(tmp_path / "no-extraction", yaml_path) == []
+
+
+def test_track_best_flags_a_best_reached_by_removing_blocks(tmp_path: Path):
+    out_dir = tmp_path / "out"
+    yaml_path = _extracted(out_dir, "v: 1\n")
+    track_best(out_dir, yaml_path, 0.4, fresh=True)
+
+    report = track_best(out_dir, yaml_path, 0.6, fresh=False, removed_blocks=2)
+
+    assert "new best" in report and "2 block(s) removed" in report
