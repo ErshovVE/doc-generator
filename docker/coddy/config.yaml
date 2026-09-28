@@ -34,6 +34,14 @@ models:
     # downside to headroom here, only a cost/latency one on responses that
     # would have been short anyway.
     max_tokens: 32768
+    # Lets the built-in `read` tool show a PNG/JPEG/GIF/WebP file to the
+    # model as a real picture (Coddy >= 1.2.34); without it `read`
+    # refuses an image as binary and compare-fill's "look at the
+    # *_view.png renders" step silently has nothing to look at. The flip
+    # side: a text-only OPENAI_MODEL fails any request that carries an
+    # image, so point OPENAI_MODEL at a vision-capable model -- the same
+    # requirement docgen's own llm_vision backend already has.
+    multimodal: true
 
 # Must repeat the exact same "custom/${OPENAI_MODEL}" string as
 # models[0].model above -- Coddy's schema requires the model to be

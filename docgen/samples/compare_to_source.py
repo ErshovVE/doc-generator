@@ -42,7 +42,7 @@ Also writes diff.png (docgen/samples/pixel_diff.py): a local, no-network
 pixel-difference heatmap between original.png and generated.png, red =
 differs. And side_by_side_view.png/diff_view.png: downscaled, 256-color
 copies of the same two images (max 1280px on the long side) for an
-agent's view_image-style tool call to consume instead of the
+agent's image-reading tool call (Coddy's `read`) to consume instead of the
 full-resolution originals -- see build_agent_view_png's docstring for
 why that matters for token cost. Pass `--judge` to additionally send
 original/generated/diff to
@@ -112,8 +112,8 @@ _AGENT_VIEW_MAX_DIMENSION_PX = 1280
 
 def build_agent_view_png(source_png_path: Path, out_png_path: Path, max_dimension: int = _AGENT_VIEW_MAX_DIMENSION_PX) -> None:
     """A downscaled copy of an already-built comparison image, specifically
-    for an agent's view_image-style tool call (docker/coddy/patches/
-    view_image.go) -- not for a human, who should keep reading the
+    for an agent's image-reading tool call (Coddy's `read` on a PNG) --
+    not for a human, who should keep reading the
     full-resolution side_by_side.png/diff.png directly.
 
     side_by_side.png in particular renders at ~2500x3500px (two 150 DPI
@@ -122,7 +122,7 @@ def build_agent_view_png(source_png_path: Path, out_png_path: Path, max_dimensio
     extra pixel is pure token cost that gets paid again on every later
     turn once the image is in conversation history (chat-completions
     resends the whole history verbatim, there is no image cache) -- see
-    docker/coddy/patches/PATCH_NOTES.md and this project's own findings
+    this project's own findings
     sandbox-testing a free-tier model that stalled under exactly this.
 
     Quantized to a 256-color palette (same as pixel_diff.py's own

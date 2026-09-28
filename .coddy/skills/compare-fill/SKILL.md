@@ -44,9 +44,9 @@ document look like the source by improving the extracted template YAML -- nothin
      (source and generated blocks page by page with kind/x0/top/x1/text).
    Write down, in one or two sentences, the score and the top diagnosis before moving on.
 
-3. **Then look at the images** with `view_image` -- only the `_view.png` files:
+3. **Then look at the images** with `read` -- only the `_view.png` files:
    `<OUT>/side_by_side_view.png` (source left, generated right) and `<OUT>/diff_view.png`.
-   Never `view_image` the full-resolution `side_by_side.png`/`diff.png` or files in `pages/`:
+   `read` on a PNG shows you the picture itself. Never `read` the full-resolution `side_by_side.png`/`diff.png` or files in `pages/`:
    each costs tokens again on every later turn. To look at another page, re-run step 4 with
    `--page-index <that page>`.
    **Read the diff by its blur, not by "is there red"**: the generated document is filled with

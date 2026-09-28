@@ -158,6 +158,12 @@ own `LLM_PROVIDER` to `anthropic` does NOT currently retarget Coddy's config too
 its own `type: anthropic` provider entry, not done here since nothing in this session exercised
 it).
 
+**`OPENAI_MODEL` must accept images.** The skill looks at the comparison renders by calling
+Coddy's built-in `read` on `side_by_side_view.png`/`diff_view.png` (since Coddy 1.2.34 `read`
+shows a PNG to the model as a picture). `docker/coddy/config.yaml` marks the model
+`multimodal: true` for that; a text-only model (e.g. `openai/gpt-oss-120b`) would fail
+every request that carries an image, so use a vision-capable one.
+
 **Reliability caveat, read before running this on a real document**: driving an actual coding
 agent (read code, judge a visual diff, edit Python, decide when to stop) is a much higher bar
 than the single OCR-style vision call `--vision-backend llm_vision` makes. Sandbox-testing free

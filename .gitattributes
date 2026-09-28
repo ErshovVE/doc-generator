@@ -1,10 +1,3 @@
-# docker/coddy/patches/view_image.patch is applied via `git apply` inside
-# the Linux-based Coddy builder stage (docker/Dockerfile) -- a CRLF
-# rewrite on checkout (Windows core.autocrlf) would make it fail to
-# apply there. Force LF for the patch and the Go file it touches,
-# regardless of the checking-out machine's line-ending settings.
-docker/coddy/patches/view_image.patch text eol=lf
-docker/coddy/patches/view_image.go text eol=lf
 # Shell scripts run inside the Linux sandbox (bash rejects CRLF: "set:
 # pipefail: invalid option name") -- keep them LF on every checkout.
 *.sh text eol=lf

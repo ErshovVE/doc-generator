@@ -1,26 +1,22 @@
-# Coddy Agent (github.com/coddy-project/coddy-agent), built from source with
-# a small local patch: adds a `view_image` tool. Upstream's `read` tool is
-# text-only (since 1.2 it refuses binary files outright; see its own source,
-# internal/tools/fs/read.go/docs/reference/tools.md) -- there is no way for
-# the model to actually SEE side_by_side.png/diff.png, which silently made
-# the compare-fill skill's core "look at the render" step a no-op no matter
-# how good the model was. See docker/coddy/patches/PATCH_NOTES.md for the
-# full rationale and exactly what internal/agent/react.go etc. change.
+# Coddy Agent (github.com/coddy-project/coddy-agent), built from an
+# upstream release tag. Since 1.2.34 its own `read` tool shows a PNG/JPEG/
+# GIF/WebP file to a model marked `multimodal: true` (docker/coddy/
+# config.yaml) as a real picture -- which is what the compare-fill skill's
+# core "look at the render" step (read the *_view.png files) relies on.
+# Before that we carried a local `view_image` source patch here; it was
+# upstreamed (coddy-project/coddy-agent#397) and folded into `read`.
 FROM golang:1.25-bookworm AS coddy-builder
-ARG CODDY_VERSION=1.2.19
+ARG CODDY_VERSION=1.2.37
 RUN git clone --depth 1 --branch ${CODDY_VERSION} \
         https://github.com/coddy-project/coddy-agent.git /src
 WORKDIR /src
-COPY docker/coddy/patches/view_image.patch /tmp/view_image.patch
-COPY docker/coddy/patches/view_image.go internal/tools/fs/view_image.go
-RUN git apply /tmp/view_image.patch
 # -tags=cli: the interactive/one-shot console mode this sandbox actually
 # uses (`coddy cli -p ...`). Omitting http/ui/scheduler/memory/gateway/swarm
 # skips an npm build step (the "ui" tag) and several subsystems this
 # sandbox never starts -- a slimmer, faster build, not a capability cut for
 # anything run_compare_fill_coddy.sh relies on.
 RUN go build -tags=cli \
-        -ldflags "-X github.com/EvilFreelancer/coddy-agent/internal/version.Version=${CODDY_VERSION}-view_image" \
+        -ldflags "-X github.com/EvilFreelancer/coddy-agent/internal/version.Version=${CODDY_VERSION}" \
         -o /out/coddy ./cmd/coddy/
 
 # Isolated sandbox for exercising docgen's own skills (extract -> fill ->
@@ -30,7 +26,7 @@ RUN go build -tags=cli \
 # rasterization ("open the PDF with whatever and screenshot it"), a
 # vision-capable LLM reached through docgen/extract/llm_clients.py
 # (Anthropic or an OpenAI-compatible endpoint, chosen at `docker run`
-# time via env vars -- see docker/README.md), and the patched Coddy Agent
+# time via env vars -- see docker/README.md), and the Coddy Agent
 # above to run the compare-fill *skill* itself as a real agentic loop
 # against that same endpoint, not just the underlying docgen pipeline
 # commands.
