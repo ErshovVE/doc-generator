@@ -104,7 +104,7 @@ def build_diff_png(
     # be a handful of flat colors into a smooth gradient with many unique
     # RGB values, which made this file balloon from ~100KB to ~470KB in
     # practice. That matters beyond disk space: an agent that calls
-    # view_image on this (docker/coddy/patches/view_image.go) re-sends it
+    # `read` on this (Coddy's built-in image-reading tool) re-sends it
     # as base64 on every subsequent turn for the rest of the conversation
     # (plain chat-completions history, no image caching) -- a run against
     # a free-tier model measurably stalled under the compounding token
