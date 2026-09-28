@@ -63,6 +63,10 @@ document look like the source by improving the extracted template YAML -- nothin
 
    Priority: page count first, then missing/extra/misordered blocks, then position
    (margins, indents, spacing), then font/size/weight, then fine layout.
+   When the DIAGNOSIS gives a concrete recipe (e.g. "lower pages[0].margin_bottom_pt from 73.8
+   to about 43.8pt"), apply exactly that first. **Never delete a block that is in the source**
+   to make things fit -- it loses content and shifts everything below, even if the score goes
+   up because a page was saved. If the DIAGNOSIS says blocks were removed, restore them.
 
 5. **Keep or revert**: every scored run prints a `BEST:` line and keeps the best template so
    far in `<OUT>/template.best.yaml`. If the line says this run is worse, restore the best one

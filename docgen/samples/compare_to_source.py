@@ -87,7 +87,15 @@ from .preview import render_preview_png
 from ..convert import convert_docx_to_pdf, find_soffice
 from .layout_metric import LayoutReport, measure_layout_fidelity, write_report
 from .page_diagnostics import FROM_TEMPLATE, classify_source_pages, diagnose
-from .template_runs import TemplateEditedError, check_can_extract, record_extraction, track_best
+from .overflow import overflow_hints_for_pdfs
+from .template_runs import (
+    TemplateEditedError,
+    check_can_extract,
+    record_extraction,
+    removed_block_count,
+    removed_block_hints,
+    track_best,
+)
 from .render_via_libreoffice import rasterize_pdf_pages, stack_pages_png
 
 _SOURCE_RENDER_RESOLUTION_DPI = 150
@@ -314,6 +322,8 @@ def compare_fill_to_source(
     page_paths: Dict[str, List[Path]] = {}
     extra_paths: Dict[str, Path] = {}
     layout_report: Optional[LayoutReport] = None
+    overflow: List[str] = []
+    removed = removed_block_hints(out_dir, yaml_path) if template_path is not None else []
 
     if renderer == "libreoffice":
         # Real page boundaries on both sides: source page N is diffed against
@@ -325,7 +335,13 @@ def compare_fill_to_source(
         layout_metrics_path = out_dir / "layout_metrics.json"
         write_report(layout_report, layout_metrics_path)
         print(layout_report.summary())
-        print(track_best(out_dir, yaml_path, layout_report.score, fresh=template_path is None))
+        print(track_best(
+            out_dir, yaml_path, layout_report.score, fresh=template_path is None,
+            removed_blocks=removed_block_count(removed),
+        ))
+        if layout_report.generated_pages > layout_report.source_pages:
+            bottom_margins = {page.index: page.margin_bottom_pt for page in doc.pages if page.margin_bottom_pt is not None}
+            overflow = overflow_hints_for_pdfs(pdf_path, generated_pdf, bottom_margins)
         extra_paths["filled_pdf"] = generated_pdf
         extra_paths["layout_metrics"] = layout_metrics_path
         _copy_file(page_paths["original_pages"][page_index], original_png)
@@ -344,7 +360,11 @@ def compare_fill_to_source(
 
     diagnostics_path = out_dir / "diagnostics.json"
     extracted_with = vision_backend if template_path is None else FROM_TEMPLATE
-    _write_diagnostics(diagnose(classify_source_pages(pdf_path), layout_report, extracted_with), diagnostics_path)
+    hints = diagnose(classify_source_pages(pdf_path), layout_report, extracted_with)
+    # Right after the page-count line: what to do about it, and what an
+    # earlier edit may have cost.
+    split = sum(1 for hint in hints if hint.startswith("document:"))
+    _write_diagnostics(hints[:split] + overflow + removed + hints[split:], diagnostics_path)
     extra_paths["diagnostics"] = diagnostics_path
 
     side_by_side_view_png = out_dir / "side_by_side_view.png"

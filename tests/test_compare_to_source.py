@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, List
 
 import pytest
@@ -27,7 +28,8 @@ def _stub_out_the_extract_fill_build_pipeline(monkeypatch: pytest.MonkeyPatch) -
     so this test exercises only compare_fill_to_source's own
     orchestration (diff.png, --judge) without needing a real PDF,
     LibreOffice, or mammoth/playwright."""
-    monkeypatch.setattr(compare_to_source, "extract_template", lambda *a, **k: object())
+    monkeypatch.setattr(compare_to_source, "extract_template", lambda *a, **k: SimpleNamespace(pages=[]))
+    monkeypatch.setattr(compare_to_source, "overflow_hints_for_pdfs", lambda *a, **k: [])
     monkeypatch.setattr(compare_to_source, "write_template", lambda *a, **k: None)
     monkeypatch.setattr(compare_to_source, "classify_source_pages", lambda *a, **k: [])
     monkeypatch.setattr(compare_to_source, "fill_template", lambda *a, **k: [])
