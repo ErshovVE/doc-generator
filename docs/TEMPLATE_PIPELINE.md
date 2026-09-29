@@ -513,7 +513,7 @@ python -m docgen.fill --template out/compare-fill/template.best.yaml --out out/c
 
 Отдельно от этого конвейера существует **генерация с нуля** (`python -m docgen.generate --config config.yaml`):
 контент из Википедии или Faker, намеренно широкая рандомизация стилей, таблиц, секций — для
-разнообразного корпуса, без исходного документа. И **встроенные образцы**
+разнообразного корпуса, без исходного документа (подробно: [RANDOM_GENERATION.md](RANDOM_GENERATION.md)). И **встроенные образцы**
 (`python -m docgen.samples --kind letter|bank_statement|receipt|delivery_note|contract|service_act|rental_agreement`) —
 шаблоны, собранные в коде (`docgen/samples/templates.py`).
 

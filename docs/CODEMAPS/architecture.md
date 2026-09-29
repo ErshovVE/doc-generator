@@ -2,7 +2,7 @@
 # Architecture
 
 Single Python package `docgen/` (no web service). Python 3.12, python-docx, pdfplumber, LibreOffice.
-Detailed flow: `docs/TEMPLATE_PIPELINE.md`.
+Detailed flow: `docs/TEMPLATE_PIPELINE.md` (real doc), `docs/RANDOM_GENERATION.md` (scratch).
 
 ## Three entry modes
 ```

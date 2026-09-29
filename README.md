@@ -12,9 +12,12 @@ docgen делает синтетические `.docx`, которые выгл�
 | **Встроенные образцы** | название образца | `.docx` письма, выписки, чека, накладной, договора, акта, договора аренды |
 | **С нуля** | `config.yaml` | корпус со случайным контентом (Википедия / Faker) и случайными стилями |
 
-Как документ превращается в шаблон, как шаблон итеративно доводится агентом до совпадения
-с источником и как из него генерируется корпус, подробно описано в
-**[docs/TEMPLATE_PIPELINE.md](docs/TEMPLATE_PIPELINE.md)**.
+Подробные схемы:
+
+* **[docs/TEMPLATE_PIPELINE.md](docs/TEMPLATE_PIPELINE.md)** — как документ превращается в шаблон,
+  как агент итеративно доводит шаблон до совпадения с источником и как по шаблону генерируется корпус.
+* **[docs/RANDOM_GENERATION.md](docs/RANDOM_GENERATION.md)** — генерация случайных документов с нуля:
+  сборка контента, таблицы и картинки, случайное оформление, отчёт по корпусу, справочник `config.yaml`.
 
 ```
 источник.pdf ──extract──▶ template.yaml ──fill──▶ ContentBlock[] ──build──▶ filled.docx
@@ -50,6 +53,16 @@ docker compose run --rm sandbox run_compare_fill.sh /app/data/form.pdf
 Результаты лежат в `./out/` на хосте. Подробности про сервисы, модели и лимиты бесплатных
 тарифов описаны в [docker/README.md](docker/README.md).
 
+**Случайные документы с нуля** (без исходного документа, API-ключи не нужны):
+
+```bash
+docker compose run --rm sandbox python -m docgen.generate --config config.yaml --source fake --n-documents 20 --seed 1
+```
+
+С `--source wikipedia` (значение по умолчанию в `config.yaml`) нужен доступ в интернет. Документы
+и `stats_report.yaml` с разбивкой корпуса по шрифтам, языкам и оформлению сохраняются в `./out/`.
+Настройки описаны в [docs/RANDOM_GENERATION.md](docs/RANDOM_GENERATION.md#9-справочник-configyaml).
+
 ## Локальная установка
 
 Нужны Python 3.12 и LibreOffice (для `--renderer libreoffice` и `docgen.convert`; путь можно
@@ -77,7 +90,7 @@ mammoth + playwright (они нужны только для HTML-превью `-
 | `python -m docgen.samples.layout_metric --source form.pdf --generated out/compare/filled.pdf --details` | Блоки обеих сторон постранично (kind/x0/top/x1/text) |
 | `python -m docgen.samples.layout_metric --corpus data/ --out out/layout --baseline data/baseline.json` | Проверка регрессии по папке реальных PDF (падает, если балл снизился больше чем на `--tolerance`, по умолчанию 0.02) |
 | `python -m docgen.samples --kind letter --out out --n-documents 3 --seed 1` | Встроенные образцы: `letter`, `bank_statement`, `receipt`, `delivery_note`, `contract`, `service_act`, `rental_agreement`. `--preview` рисует PNG |
-| `python -m docgen.generate --config config.yaml` | Генерация с нуля. Переопределения: `--seed`, `--n-documents`, `--source wikipedia\|fake`, `--out`, `--parallel N`, `--stats-report` |
+| `python -m docgen.generate --config config.yaml` | Генерация с нуля ([подробно](docs/RANDOM_GENERATION.md)). Переопределения: `--seed`, `--n-documents`, `--source wikipedia\|fake`, `--out`, `--parallel N`, `--stats-report` |
 | `python -m docgen.convert --input out --output out_pdf` | Конвертирует `.docx` → PDF через LibreOffice |
 | `python -m pytest -q` | Тесты |
 | `docker compose run --rm agent run_compare_fill_coddy.sh <pdf> [out] [seed] [locale]` | Агентный цикл Coddy `/compare-fill` (репозиторий смонтирован только для чтения, запись разрешена только в `out/`) |
@@ -123,7 +136,7 @@ docgen/
 docker/       образ песочницы, скрипты запуска, конфиг Coddy
 .coddy/skills/compare-fill/SKILL.md   инструкция агента (правит только YAML)
 .claude/commands/compare-fill.md      разработческий цикл (правит код docgen)
-docs/         TEMPLATE_PIPELINE.md, CODEMAPS/, исследование
+docs/         TEMPLATE_PIPELINE.md, RANDOM_GENERATION.md, CODEMAPS/, исследование
 tests/        pytest
 ```
 
@@ -152,6 +165,8 @@ tests/        pytest
 
 | Симптом | Причина и решение |
 |---|---|
+| `ValueError: unknown config key …` / `invalid config` | В `config.yaml` есть ключ, которого нет в коде, или недопустимое значение. Сверьтесь со [справочником](docs/RANDOM_GENERATION.md#9-справочник-configyaml) |
+| `WARNING: only reached X of Y targeted pages` | У источника кончился контент, упёрлись в лимит батчей. Уменьшите `pages_range` или переключитесь на `--source fake` |
 | `WARNING: page count differs` | Содержимое не поместилось на страницу. Первым делом выполните рецепт overflow из DIAGNOSIS (`margin_bottom_pt` или `space_before_pt`) |
 | `ERROR: … template.yaml has edits` | Шаблон уже редактировали. Пересоберите его с `--template <out>/template.yaml` или сбросьте правки через `--reextract` |
 | `page N: the source text layer is unreadable` / `is a scan` | Повторите извлечение с `--vision-backend llm_vision` |
