@@ -4,7 +4,7 @@ next to the score itself -- so whoever reads the run (a person, or an agent
 running the compare-fill skill without reading the code) gets told WHY a
 page scored low, not just that it did.
 
-The layout score (layout_metric.py) says how far generated blocks sit from
+The layout score (layout_metric.py) says how far generated words sit from
 the source's, but a near-zero page looks the same whether the source page
 was a scan with an unusable text layer, the generated page came out empty,
 or everything is shifted by one margin. This module names which of those
@@ -27,19 +27,19 @@ from typing import Any, List, Optional
 import pdfplumber
 
 from ..extract.pdf_layout import has_text_layer, text_layer_is_garbled
-from .layout_metric import LayoutReport, PageReport
+from .layout_metric import LayoutReport, LineBreakMismatch, PageReport
 
 # An image covering at least this share of the page makes it a scan.
 _FULL_PAGE_IMAGE_AREA_RATIO = 0.8
-# A generated page with at most this many blocks, against a source page with
-# at least _EMPTY_PAGE_MIN_SOURCE_BLOCKS, counts as (nearly) empty.
-_EMPTY_PAGE_MAX_BLOCKS = 1
-_EMPTY_PAGE_MIN_SOURCE_BLOCKS = 5
-# Generated blocks beyond this multiple of the source's (and at least
+# A generated page with at most this many words, against a source page with
+# at least _EMPTY_PAGE_MIN_SOURCE_WORDS, counts as (nearly) empty.
+_EMPTY_PAGE_MAX_WORDS = 1
+_EMPTY_PAGE_MIN_SOURCE_WORDS = 5
+# Generated words beyond this multiple of the source's (and at least
 # _OVERFULL_MIN_EXTRA more) mean content landed on the wrong page or split.
 _OVERFULL_RATIO = 2.0
 _OVERFULL_MIN_EXTRA = 10
-# Mean offset of matched blocks (pt) worth calling systematic, and the
+# Mean offset of matched words (pt) worth calling systematic, and the
 # minimum matched pairs for that mean to mean anything.
 _SYSTEMATIC_OFFSET_PT = 6.0
 _SYSTEMATIC_OFFSET_MIN_MATCHED = 3
@@ -121,7 +121,7 @@ def _source_page_hint(page: SourcePage, vision_backend: str) -> Optional[str]:
 
 def _image_page_hints(page: PageReport) -> List[str]:
     """Hints for a page scored from images (layout_metric method="image"):
-    its source "blocks" are junk or absent, so block counts say nothing."""
+    its source words are junk or absent, so word counts say nothing."""
     n = page.page_index
     hints: List[str] = []
     if page.source_rotation_deg:
@@ -129,7 +129,9 @@ def _image_page_hints(page: PageReport) -> List[str]:
             f"page {n}: the source is a landscape page scanned sideways (its text runs vertically) -- it was "
             f"turned upright for scoring; if the generated page is portrait, set orientation: landscape on "
             f"pages[{n}] in the template (each page's orientation is honored: a page that differs from the "
-            "one before it gets its own section)"
+            "one before it gets its own section); if the upright page is a "
+            "spread with two halves side by side, put each half's blocks in column 0 and column 1 (with "
+            "column_x0_pt) instead of one long column"
         )
     if page.score < _LOW_PAGE_SCORE:
         hints.append(
@@ -144,17 +146,17 @@ def _layout_page_hints(page: PageReport) -> List[str]:
     if page.method == "image":
         return _image_page_hints(page)
     hints: List[str] = []
-    if page.generated_blocks <= _EMPTY_PAGE_MAX_BLOCKS and page.source_blocks >= _EMPTY_PAGE_MIN_SOURCE_BLOCKS:
+    if page.generated_words <= _EMPTY_PAGE_MAX_WORDS and page.source_words >= _EMPTY_PAGE_MIN_SOURCE_WORDS:
         hints.append(
-            f"page {n}: the generated page is (nearly) empty -- {page.generated_blocks} block(s) vs "
-            f"{page.source_blocks} in the source; its content was dropped or pushed onto later pages"
+            f"page {n}: the generated page is (nearly) empty -- {page.generated_words} word(s) vs "
+            f"{page.source_words} in the source; its content was dropped or pushed onto later pages"
         )
     elif (
-        page.generated_blocks > _OVERFULL_RATIO * page.source_blocks
-        and page.generated_blocks - page.source_blocks >= _OVERFULL_MIN_EXTRA
+        page.generated_words > _OVERFULL_RATIO * page.source_words
+        and page.generated_words - page.source_words >= _OVERFULL_MIN_EXTRA
     ):
         hints.append(
-            f"page {n}: the generated page has {page.generated_blocks} blocks vs {page.source_blocks} in the "
+            f"page {n}: the generated page has {page.generated_words} words vs {page.source_words} in the "
             "source -- content from another page landed here, or lines were split/wrapped"
         )
     if page.matched >= _SYSTEMATIC_OFFSET_MIN_MATCHED and page.mean_dx_pt is not None:
@@ -165,14 +167,39 @@ def _layout_page_hints(page: PageReport) -> List[str]:
             shifts.append(f"{abs(page.mean_dy_pt):.0f}pt {'down' if page.mean_dy_pt > 0 else 'up'}")
         if shifts:
             hints.append(
-                f"page {n}: matched blocks are shifted {' and '.join(shifts)} on average -- a systematic "
-                "margin/indent offset rather than individual misplaced blocks"
+                f"page {n}: matched words are shifted {' and '.join(shifts)} on average -- a systematic "
+                "margin/indent offset rather than individual misplaced words"
             )
     if page.score < _LOW_PAGE_SCORE and not hints:
         hints.append(
-            f"page {n}: low layout score {page.score:.2f} ({page.matched} of {page.source_blocks} source blocks "
+            f"page {n}: low layout score {page.score:.2f} ({page.matched} of {page.source_words} source words "
             f"matched) -- compare pages/side_by_side_page_{n:03d}.png and diff_page_{n:03d}.png"
         )
+    return hints
+
+
+_LINE_BREAK_HINTS_SHOWN = 6
+
+
+def line_break_hints(mismatches: List[LineBreakMismatch]) -> List[str]:
+    """One hint per source line that breaks differently in the generated
+    document -- the start of a wrong layout, named by the line itself."""
+    hints = []
+    for m in mismatches[:_LINE_BREAK_HINTS_SHOWN]:
+        line = m.line_text if len(m.line_text) <= 70 else m.line_text[:67] + "..."
+        if m.kind == "wrapped":
+            hints.append(
+                f"page {m.page_index}: the source line {line!r} wraps in the generated document before "
+                f"{m.word!r} -- it must stay ONE line: that block is too wide (reduce its trailing_blank_width_pt, "
+                "left_indent_pt, tab_stops_pt or font_size_pt), or it should be split exactly where the source line ends"
+            )
+        else:
+            hints.append(
+                f"page {m.page_index}: {m.word!r} starts a new line in the source but runs on after {line!r} in the "
+                "generated document -- make it its own block (one block per source line), or break the line there"
+            )
+    if len(mismatches) > _LINE_BREAK_HINTS_SHOWN:
+        hints.append(f"... and {len(mismatches) - _LINE_BREAK_HINTS_SHOWN} more line(s) broken differently")
     return hints
 
 

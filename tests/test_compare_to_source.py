@@ -33,6 +33,8 @@ def _stub_out_the_extract_fill_build_pipeline(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(compare_to_source, "write_template", lambda *a, **k: None)
     monkeypatch.setattr(compare_to_source, "classify_source_pages", lambda *a, **k: [])
     monkeypatch.setattr(compare_to_source, "fill_template", lambda *a, **k: [])
+    monkeypatch.setattr(compare_to_source, "_without_slots", lambda doc: doc)
+    monkeypatch.setattr(compare_to_source, "missing_source_text_hints", lambda *a, **k: [])
     monkeypatch.setattr(compare_to_source, "dominant_font", lambda *a, **k: "Arial")
     monkeypatch.setattr(compare_to_source, "is_landscape_page", lambda *a, **k: False)
     monkeypatch.setattr(compare_to_source, "page_size_name", lambda *a, **k: "A4")
@@ -215,6 +217,7 @@ def _stub_libreoffice_side(monkeypatch: pytest.MonkeyPatch, source_pages, genera
         return pdf
 
     monkeypatch.setattr(compare_to_source, "_render_filled_pdf", _fake_render_filled_pdf)
+    monkeypatch.setattr(compare_to_source, "line_break_mismatches", lambda *a, **k: [])
     monkeypatch.setattr(
         compare_to_source, "rasterize_pdf_pages",
         lambda pdf_path, *a, **k: generated_pages if Path(pdf_path).name == "filled.pdf" else source_pages,
@@ -262,6 +265,50 @@ def test_libreoffice_renderer_diffs_page_by_page(tmp_path: Path, monkeypatch: py
     with Image.open(result["generated_png"]) as stacked:
         assert stacked.height > 3 * 140  # all three real generated pages
     assert '"score": 0.5' in result["layout_metrics"].read_text(encoding="utf-8")
+
+
+def test_image_source_is_extracted_by_vision_and_diffed_against_the_image_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    # A .jpg source has no PDF: it is extracted as a screenshot through the
+    # vision backend, the image itself is the source page, and the score
+    # comes from page images.
+    from docgen.samples.layout_metric import LayoutReport
+
+    _stub_out_the_extract_fill_build_pipeline(monkeypatch)
+    extract_calls: List[Any] = []
+    monkeypatch.setattr(
+        compare_to_source, "extract_template",
+        lambda *a, **k: extract_calls.append((a, k)) or SimpleNamespace(pages=[]),
+    )
+    source_jpg = tmp_path / "scan.jpg"
+    source_image = Image.new("RGB", (100, 140), "white")
+    source_image.paste((0, 0, 0), (10, 10, 90, 30))
+    source_image.save(source_jpg)
+    _stub_libreoffice_side(monkeypatch, [], [source_image.copy()])
+    image_scored: List[Any] = []
+    monkeypatch.setattr(
+        compare_to_source, "measure_image_layout_fidelity",
+        lambda sources, generated_pdf: image_scored.append(sources) or LayoutReport(1, 1, 0.9),
+    )
+
+    result = compare_fill_to_source(source_jpg, tmp_path / "out", renderer="libreoffice", vision_backend="llm_vision")
+
+    (args, kwargs), = extract_calls
+    assert args[0] is None and kwargs["screenshots"] == [source_jpg]
+    assert kwargs["vision_backend_name"] == "llm_vision"
+    assert len(image_scored) == 1 and image_scored[0][0].size == (100, 140)
+    assert result["original_png"].exists() and result["diff_png"].exists()
+    assert '"score": 0.9' in result["layout_metrics"].read_text(encoding="utf-8")
+    assert "scan with no text layer" in capsys.readouterr().out
+
+
+def test_image_source_without_a_vision_backend_fails_fast(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _stub_out_the_extract_fill_build_pipeline(monkeypatch)
+    source_jpg = tmp_path / "scan.jpg"
+    Image.new("RGB", (10, 10), "white").save(source_jpg)
+    with pytest.raises(ValueError, match="--vision-backend llm_vision"):
+        compare_fill_to_source(source_jpg, tmp_path / "out", renderer="libreoffice")
 
 
 def test_libreoffice_renderer_rejects_out_of_range_page_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

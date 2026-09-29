@@ -3,16 +3,18 @@ A number for "how close is the generated document's layout to its
 source" -- what compare_to_source.py's side_by_side/diff PNGs otherwise
 leave to eyeballing.
 
-Both PDFs (the source, and filled.docx rendered to PDF by LibreOffice) go
-through the SAME native extractor (docgen/extract/pdf_layout.py::
-extract_page_blocks), and each source page's blocks are matched against
-the same page's generated blocks. What is compared is where each block
-STARTS (its left edge and top), not its width or text -- plus the right
-edge of a right-anchored block (right-aligned, or a label with a
-right-flush value) and the x of every tab-separated part of a row: docgen.fill
-replaces every field with fake data on purpose, so a line's width and
-characters are expected to differ even at perfect layout fidelity, while
-its position shouldn't.
+Compared directly, word by word: the text layer of both PDFs (the source,
+and filled.docx rendered to PDF by LibreOffice) is read with pdfplumber's
+plain extract_words -- no grouping of words into lines, blocks or tables.
+The document is reproduced 1:1 (same text), so the two word sequences are
+aligned by text in reading order, like a diff.
+
+Horizontally each aligned word is judged by its ABSOLUTE x: every line of
+a .docx starts from the margin again, so a wrong x never carries over and
+a line placed wrong costs all its words. Vertically it is judged RELATIVE
+TO THE WORD BEFORE IT: a line that wrapped differently, or one gap that is
+too big, pushes everything below down -- only the words where that starts
+pay for it, not every word below them.
 
     from docgen.samples.layout_metric import measure_layout_fidelity
     report = measure_layout_fidelity(Path("form.pdf"), Path("out/filled.pdf"))
@@ -22,33 +24,28 @@ its position shouldn't.
     python -m docgen.samples.layout_metric --source form.pdf --generated out/compare/filled.pdf --details
 
 Scoring, per source page:
-  - blocks are grouped by kind (text / blank line / table / image) and
-    matched greedily, closest first, within _MATCH_RADIUS_PT;
-  - a matched pair scores 1 - distance / _MATCH_RADIUS_PT, where distance
-    is the Euclidean offset between the two blocks' top-left corners
-    (for a right-anchored source block, the larger of its left/right edge
-    offsets stands in for the horizontal part);
-  - page score = sum of pair scores / max(source blocks, generated blocks)
-    -- a missing block and an extra one (e.g. a line that wrapped in the
-    .docx but not in the source) both cost the same.
+  - word error = hypot(dx, dy): dx = its x minus the source word's x;
+    dy = its offset from the previous aligned word minus the same offset
+    in the source (the page's first word: its absolute top);
+  - a word scores 1 - error / _ERROR_SCALE_PT (0 at or beyond it);
+  - page score = sum of word scores / max(source words, generated words)
+    -- a missing word and an extra one both cost the same.
 Document score = mean page score over source pages, times
 source pages / max(source pages, generated pages) -- spilling onto an
-extra page is penalized, and a missing page scores 0.
+extra page is penalized, and a missing page scores 0. The mean ABSOLUTE
+dx/dy of the aligned words is reported too, for a page-wide shift.
 
 A source page whose text layer is unusable (a scan with none, or a junk
-OCR layer -- pdf_layout.text_layer_is_garbled) has no real blocks to
-match, so it is scored from the two page IMAGES instead
-(image_layout.py: where the ink is, on a coarse grid, with a sideways
-scan turned upright first); its PageReport says method="image" and the
-rotation used. Before this such a page's junk blocks were matched and
-even a faithful reproduction of it scored 0.
+OCR layer -- pdf_layout.text_layer_is_garbled) has no words to match, so
+it is scored from the two page IMAGES instead (image_layout.py: where the
+ink is, on a coarse grid, with a sideways scan turned upright first); its
+PageReport says method="image" and the rotation used.
 
-The --corpus mode runs compare_to_source's full extract -> fill -> build
--> render pipeline on every PDF in a folder (e.g. the gitignored data/ of
-real forms) and prints a score table; with --baseline, it compares against
-a previous run's scores and exits non-zero if any document dropped by more
-than --tolerance -- a regression check for extraction/builder changes on
-the real documents they were tuned on.
+The --corpus mode runs compare_to_source's full extract -> build -> render
+pipeline on every PDF in a folder (e.g. the gitignored data/ of real
+forms) and prints a score table; with --baseline, it compares against a
+previous run's scores and exits non-zero if any document dropped by more
+than --tolerance.
 """
 from __future__ import annotations
 
@@ -57,6 +54,7 @@ import json
 import math
 import sys
 from dataclasses import asdict, dataclass, field, replace
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -64,29 +62,34 @@ import pdfplumber
 
 from PIL import Image
 
-from ..extract.pdf_layout import extract_page_blocks, has_text_layer, text_layer_is_garbled
-from ..extract.schema import TemplateBlock
+from ..extract.pdf_layout import has_text_layer, text_layer_is_garbled
 from .image_layout import image_layout_score
 
-# Beyond this top-left offset (points) two blocks aren't the same block.
-_MATCH_RADIUS_PT = 36.0
+# A word off by this much (pt) from where it should be relative to the word
+# before it scores 0; half of it scores 0.5.
+_ERROR_SCALE_PT = 36.0
 # Render resolution for pages scored from images -- the image metric works
 # on ~12pt cells, so this is plenty.
 _IMAGE_METRIC_DPI = 100
+# Words whose tops differ by less than this (pt) are on the same line.
+_SAME_LINE_PT = 3.0
+# --details lists layout breaks of at least this much (pt).
+_MOVED_PT = 3.0
+_DETAILS_MAX_ROWS = 40
 
 
 @dataclass
 class PageReport:
     page_index: int
-    source_blocks: int
-    generated_blocks: int
+    source_words: int
+    generated_words: int
     matched: int
     score: float
     mean_dx_pt: Optional[float]  # signed: generated minus source, over matched pairs
     mean_dy_pt: Optional[float]
-    # "blocks" (text blocks matched) or "image" (unusable source text
+    # "words" (text-layer words matched) or "image" (unusable source text
     # layer: scored from page images, see image_layout.py).
-    method: str = "blocks"
+    method: str = "words"
     # Counter-clockwise turn applied to a sideways source page image to
     # compare it upright (image method only).
     source_rotation_deg: int = 0
@@ -121,95 +124,121 @@ class LayoutReport:
             )
             line += (
                 f"\n  page {page.page_index}: {page.score:.3f} -- {page.matched} matched of "
-                f"{page.source_blocks} source / {page.generated_blocks} generated blocks{offsets}"
+                f"{page.source_words} source / {page.generated_words} generated words{offsets}"
             )
         return line
 
 
-def _kind(block: TemplateBlock) -> str:
-    if block.type in ("paragraph", "heading", "list"):
-        # A fill-in line is a vector rule in a source PDF but a run of "_"
-        # in the .docx docgen builds -- both are the same "blank" line.
-        return "text" if (block.text or "").replace("_", "").strip() else "blank"
-    return block.type
+Word = Dict  # pdfplumber word: text, x0, top, x1, bottom
 
 
-def _extract_pages(pdf_path: Path) -> List[List[TemplateBlock]]:
+def _is_rule(word: Word) -> bool:
+    """A run of underscores: a fill-in line the .docx types as text, where
+    the source usually DRAWS it (no word at all) -- left out on both sides,
+    or every line would count as an extra word."""
+    return not word["text"].replace("_", "")
+
+
+def _extract_words(pdf_path: Path, keep_rules: bool = False) -> List[List[Word]]:
+    with pdfplumber.open(str(pdf_path)) as pdf:
+        return [[w for w in page.extract_words() if keep_rules or not _is_rule(w)] for page in pdf.pages]
+
+
+def _drawn_rules(pdf_path: Path) -> List[List[Dict]]:
+    """Thin horizontal lines/rects per page: the fill-in underlines a
+    source form draws instead of typing."""
     with pdfplumber.open(str(pdf_path)) as pdf:
         return [
-            [b for b in extract_page_blocks(page, index) if b.bbox is not None]
-            for index, page in enumerate(pdf.pages)
+            [r for r in list(page.lines) + list(page.rects) if r["bottom"] - r["top"] <= 2 and r["x1"] - r["x0"] > 10]
+            for page in pdf.pages
         ]
 
 
-def _right_anchored(block: TemplateBlock) -> bool:
-    """A block whose right edge is part of the layout: right-aligned, or a
-    label + right-flush value merged with a right tab stop."""
-    return block.alignment == "right" or block.right_tab_stop_pt is not None
+def _wrapped_blanks(
+    index: int, source: List[Word], rules: List[Dict], generated_all: List[Word], pairs: List[Tuple[int, int]],
+    generated: List[Word],
+) -> List[LineBreakMismatch]:
+    """A source line ending in a drawn underline on the same row, whose
+    generated underline (a run of "_") landed on a later line instead."""
+    found = []
+    by_generated_word = {id(w): k for k, w in enumerate(generated_all)}
+    for i, j in pairs:
+        word = source[i]
+        line = [w for w in source if abs(w["top"] - word["top"]) < _SAME_LINE_PT]
+        if word is not max(line, key=lambda w: w["x1"]):
+            continue  # only the last word of its source line
+        has_blank = any(
+            r["x0"] >= word["x1"] - 2 and word["top"] - 2 <= r["top"] <= word["bottom"] + 6 for r in rules
+        )
+        k = by_generated_word[id(generated[j])]
+        following = generated_all[k + 1] if k + 1 < len(generated_all) else None
+        if has_blank and following is not None and _is_rule(following) \
+                and abs(following["top"] - generated[j]["top"]) >= _SAME_LINE_PT:
+            found.append(LineBreakMismatch(index, "wrapped", _line_text(source, word) + " ____", "____"))
+    return found
 
 
-def _horizontal_offset(source: TemplateBlock, generated: TemplateBlock) -> float:
-    """The largest horizontal misplacement of any part of the block: its
-    left edge; for a right-anchored source block, its right edge (a
-    right-flush value in the wrong place leaves the left edge untouched);
-    and for a row joined with tab stops, each tab-separated part's own x
-    -- a row whose second column is glued on with a space instead of
-    sitting at its x gets no match at all."""
-    offsets = [generated.bbox[0] - source.bbox[0]]
-    if _right_anchored(source):
-        offsets.append(generated.bbox[2] - source.bbox[2])
-    source_stops = source.tab_stops_pt or []
-    generated_stops = generated.tab_stops_pt or []
-    if len(source_stops) != len(generated_stops):
-        return _MATCH_RADIUS_PT
-    offsets.extend(g - s for s, g in zip(source_stops, generated_stops))
-    return max(offsets, key=abs)
+def _align_words(source: List[Word], generated: List[Word]) -> List[Tuple[int, int]]:
+    """Source word i <-> generated word j, aligned by the sequence of word
+    texts in reading order (like a diff): an extra or missing line only
+    breaks the alignment where it is, not for every word after it."""
+    matcher = SequenceMatcher(
+        a=[w["text"] for w in source], b=[w["text"] for w in generated], autojunk=False
+    )
+    return [
+        (block.a + k, block.b + k)
+        for block in matcher.get_matching_blocks()
+        for k in range(block.size)
+    ]
 
 
-def _match_page(source: List[TemplateBlock], generated: List[TemplateBlock]) -> Tuple[float, List[Tuple[float, float]]]:
-    """Greedy closest-first matching of same-kind blocks by top-left
-    corner. Returns (sum of pair scores, (dx, dy) per matched pair)."""
-    candidates = []
-    for i, s in enumerate(source):
-        for j, g in enumerate(generated):
-            if _kind(s) != _kind(g):
-                continue
-            dx = _horizontal_offset(s, g)
-            dy = g.bbox[1] - s.bbox[1]
-            distance = math.hypot(dx, dy)
-            if distance < _MATCH_RADIUS_PT:
-                candidates.append((distance, i, j, dx, dy))
-    candidates.sort()
-    used_source, used_generated = set(), set()
-    total = 0.0
-    offsets: List[Tuple[float, float]] = []
-    for distance, i, j, dx, dy in candidates:
-        if i in used_source or j in used_generated:
-            continue
-        used_source.add(i)
-        used_generated.add(j)
-        total += 1.0 - distance / _MATCH_RADIUS_PT
-        offsets.append((dx, dy))
-    return total, offsets
+def _relative_errors(
+    source: List[Word], generated: List[Word], pairs: List[Tuple[int, int]]
+) -> List[Tuple[int, int, float, float]]:
+    """(i, j, dx, dy) per aligned pair. dx is ABSOLUTE: every line of a
+    .docx starts from the margin again, so a horizontal error never carries
+    over -- a line placed at the wrong x costs every word of it. dy is
+    RELATIVE TO THE PREVIOUS aligned word: a vertical error does carry over
+    to everything below, so only the word where it starts pays for it. The
+    page's first pair is measured absolutely in both (it carries the top
+    margin)."""
+    errors = []
+    previous: Optional[Tuple[int, int]] = None
+    for i, j in pairs:
+        dx = generated[j]["x0"] - source[i]["x0"]
+        if previous is None:
+            dy = generated[j]["top"] - source[i]["top"]
+        else:
+            pi, pj = previous
+            dy = (generated[j]["top"] - generated[pj]["top"]) - (source[i]["top"] - source[pi]["top"])
+        errors.append((i, j, dx, dy))
+        previous = (i, j)
+    return errors
 
 
-def compare_page_blocks(
-    source_pages: List[List[TemplateBlock]], generated_pages: List[List[TemplateBlock]]
-) -> LayoutReport:
+def _pair_score(dx: float, dy: float) -> float:
+    return max(0.0, 1.0 - math.hypot(dx, dy) / _ERROR_SCALE_PT)
+
+
+def compare_page_words(source_pages: List[List[Word]], generated_pages: List[List[Word]]) -> LayoutReport:
     pages: List[PageReport] = []
     for index, source in enumerate(source_pages):
         generated = generated_pages[index] if index < len(generated_pages) else []
-        total, offsets = _match_page(source, generated)
+        pairs = _align_words(source, generated)
+        errors = _relative_errors(source, generated, pairs)
         denominator = max(len(source), len(generated))
+        # Absolute drift, for the DIAGNOSIS's "everything is shifted" hint.
+        absolute = [(generated[j]["x0"] - source[i]["x0"], generated[j]["top"] - source[i]["top"]) for i, j in pairs]
+        total = sum(_pair_score(dx, dy) for _, _, dx, dy in errors)
         pages.append(
             PageReport(
                 page_index=index,
-                source_blocks=len(source),
-                generated_blocks=len(generated),
-                matched=len(offsets),
+                source_words=len(source),
+                generated_words=len(generated),
+                matched=len(pairs),
                 score=round(total / denominator, 4) if denominator else 1.0,
-                mean_dx_pt=round(sum(dx for dx, _ in offsets) / len(offsets), 1) if offsets else None,
-                mean_dy_pt=round(sum(dy for _, dy in offsets) / len(offsets), 1) if offsets else None,
+                mean_dx_pt=round(sum(a[0] for a in absolute) / len(absolute), 1) if absolute else None,
+                mean_dy_pt=round(sum(a[1] for a in absolute) / len(absolute), 1) if absolute else None,
             )
         )
     n_source, n_generated = len(source_pages), len(generated_pages)
@@ -223,6 +252,79 @@ def _document_score(pages: List[PageReport], n_source: int, n_generated: int) ->
     mean_page = sum(p.score for p in pages) / len(pages) if pages else 0.0
     page_factor = n_source / max(n_source, n_generated) if max(n_source, n_generated) else 1.0
     return round(mean_page * page_factor, 4)
+
+
+@dataclass(frozen=True)
+class LineBreakMismatch:
+    page_index: int
+    kind: str  # "wrapped": one source line became two; "joined": two source lines became one
+    line_text: str  # the source line (for "joined": the line the next one was pulled onto)
+    word: str  # the word where the line breaks (or where the next line should have started)
+
+
+def _line_text(words: List[Word], anchor: Word) -> str:
+    same_line = sorted(
+        (w for w in words if abs(w["top"] - anchor["top"]) < _SAME_LINE_PT), key=lambda w: w["x0"]
+    )
+    return " ".join(w["text"] for w in same_line)
+
+
+def line_break_mismatches(source_pdf: Path, generated_pdf: Path) -> List[LineBreakMismatch]:
+    """Where the generated document breaks lines differently from the
+    source: two consecutive aligned words on ONE source line that ended up
+    on different generated lines (the line wrapped -- too wide), or on two
+    source lines that ended up on one (lines run together). Each is where a
+    wrong layout starts, so it is worth naming the line itself."""
+    found: List[LineBreakMismatch] = []
+    source_pages, source_rules = _extract_words(source_pdf), _drawn_rules(source_pdf)
+    # Generated words WITH their "____" runs: the words proper are filtered
+    # out of this same list, so a word can be looked up among the runs.
+    generated_all_pages = _extract_words(generated_pdf, keep_rules=True)
+    for index, source in enumerate(source_pages):
+        generated_all = generated_all_pages[index] if index < len(generated_all_pages) else []
+        generated = [w for w in generated_all if not _is_rule(w)]
+        pairs = _align_words(source, generated)
+        found += _wrapped_blanks(index, source, source_rules[index], generated_all, pairs, generated)
+        for (pi, pj), (i, j) in zip(pairs, pairs[1:]):
+            source_same = abs(source[i]["top"] - source[pi]["top"]) < _SAME_LINE_PT
+            generated_same = abs(generated[j]["top"] - generated[pj]["top"]) < _SAME_LINE_PT
+            if source_same and not generated_same:
+                found.append(LineBreakMismatch(index, "wrapped", _line_text(source, source[i]), source[i]["text"]))
+            elif generated_same and not source_same:
+                found.append(LineBreakMismatch(index, "joined", _line_text(source, source[pi]), source[i]["text"]))
+    return found
+
+
+def word_table(source_pdf: Path, generated_pdf: Path) -> str:
+    """Per page: source words missing from the generated page, extra
+    generated words, and the words where the layout BREAKS -- placed wrong
+    relative to the word before them (a line that wrapped, a gap that is too
+    big), worst first. Fix those and everything after them follows."""
+    def fmt(word: Word) -> str:
+        return f"{word['text']!r} at x={word['x0']:.1f} top={word['top']:.1f}"
+
+    rows: List[str] = []
+    source_pages, generated_pages = _extract_words(source_pdf), _extract_words(generated_pdf)
+    for index in range(max(len(source_pages), len(generated_pages))):
+        source = source_pages[index] if index < len(source_pages) else []
+        generated = generated_pages[index] if index < len(generated_pages) else []
+        pairs = _align_words(source, generated)
+        matched_source = {i for i, _ in pairs}
+        matched_generated = {j for _, j in pairs}
+        missing = [source[i] for i in range(len(source)) if i not in matched_source]
+        extra = [generated[j] for j in range(len(generated)) if j not in matched_generated]
+        breaks = sorted(
+            (e for e in _relative_errors(source, generated, pairs) if math.hypot(e[2], e[3]) >= _MOVED_PT),
+            key=lambda e: -math.hypot(e[2], e[3]),
+        )
+        rows.append(f"--- page {index}: {len(pairs)} matched, {len(missing)} missing, {len(extra)} extra")
+        rows += [f"  missing {fmt(w)}" for w in missing[:_DETAILS_MAX_ROWS]]
+        rows += [f"  extra   {fmt(w)}" for w in extra[:_DETAILS_MAX_ROWS]]
+        rows += [
+            f"  break   {fmt(source[i])}: off by dx={dx:+.1f} dy={dy:+.1f} relative to the word before it"
+            for i, _, dx, dy in breaks[:_DETAILS_MAX_ROWS]
+        ]
+    return "\n".join(rows)
 
 
 def apply_image_scores(report: LayoutReport, image_scores: Dict[int, Tuple[float, int]]) -> LayoutReport:
@@ -265,35 +367,33 @@ def _image_scores(source_pdf: Path, generated_pdf: Path, page_indexes: List[int]
     return scores
 
 
-def block_table(source_pdf: Path, generated_pdf: Path) -> str:
-    """Source and generated blocks side by side, page by page, in document
-    order (kind, x0, top, x1, text) -- to see WHICH block drifted or went
-    missing when a page's score is low."""
-    def cell(block: Optional[TemplateBlock]) -> str:
-        if block is None:
-            return " " * 58
-        x0, top, x1, _ = block.bbox
-        return f"{_kind(block):5} {x0:6.1f} {top:6.1f} {x1:6.1f} {(block.text or '')[:22]!r:26}"
-
-    rows: List[str] = []
-    source_pages, generated_pages = _extract_pages(source_pdf), _extract_pages(generated_pdf)
-    for index in range(max(len(source_pages), len(generated_pages))):
-        source = source_pages[index] if index < len(source_pages) else []
-        generated = generated_pages[index] if index < len(generated_pages) else []
-        rows.append(f"--- page {index}: source | generated")
-        for i in range(max(len(source), len(generated))):
-            rows.append(
-                f"{cell(source[i] if i < len(source) else None)} | {cell(generated[i] if i < len(generated) else None)}"
-            )
-    return "\n".join(rows)
-
-
 def measure_layout_fidelity(source_pdf: Path, generated_pdf: Path) -> LayoutReport:
-    report = compare_page_blocks(_extract_pages(source_pdf), _extract_pages(generated_pdf))
+    report = compare_page_words(_extract_words(source_pdf), _extract_words(generated_pdf))
     image_pages = _source_pages_without_usable_text(source_pdf)
     if not image_pages:
         return report
     return apply_image_scores(report, _image_scores(source_pdf, generated_pdf, image_pages))
+
+
+def measure_image_layout_fidelity(source_images: List[Image.Image], generated_pdf: Path) -> LayoutReport:
+    """For a source that is only page images (a photo or scan file, no
+    PDF): there are no source text layer to read, so every page is scored
+    from images, the same way as a PDF page without a usable text layer."""
+    with pdfplumber.open(str(generated_pdf)) as pdf:
+        n_generated = len(pdf.pages)
+    pages: List[PageReport] = []
+    for index, source in enumerate(source_images):
+        generated = _page_image(generated_pdf, index)
+        score, rotation = image_layout_score(source, generated) if generated else (0.0, 0)
+        pages.append(PageReport(
+            page_index=index, source_words=0, generated_words=0, matched=0, score=score,
+            mean_dx_pt=None, mean_dy_pt=None, method="image", source_rotation_deg=rotation,
+        ))
+    n_source = len(source_images)
+    return LayoutReport(
+        source_pages=n_source, generated_pages=n_generated,
+        score=_document_score(pages, n_source, n_generated), pages=pages,
+    )
 
 
 def write_report(report: LayoutReport, path: Path) -> None:
@@ -331,7 +431,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", type=Path, help="source PDF (with --generated: score one pair)")
     parser.add_argument("--generated", type=Path, help="generated PDF to compare against --source")
-    parser.add_argument("--details", action="store_true", help="with --source/--generated: print both sides' blocks")
+    parser.add_argument("--details", action="store_true", help="with --source/--generated: list missing, extra and moved words")
     parser.add_argument("--corpus", type=Path, help="folder of source PDFs to run the whole pipeline on")
     parser.add_argument("--out", type=Path, default=Path("out/layout"))
     parser.add_argument("--seed", type=int, default=42)
@@ -345,7 +445,7 @@ def main() -> None:
         report = measure_layout_fidelity(args.source, args.generated)
         print(report.summary())
         if args.details:
-            print(block_table(args.source, args.generated))
+            print(word_table(args.source, args.generated))
         return
     if not args.corpus:
         parser.error("pass --source and --generated, or --corpus")

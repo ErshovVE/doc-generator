@@ -11,14 +11,21 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import pdfplumber
 import yaml
 from PIL import Image
 
 from .classify import classify_text
-from .pdf_layout import compute_page_geometry, extract_page_blocks, has_text_layer, text_layer_is_garbled
+from .pdf_layout import (
+    KNOWN_PAGE_SIZES_PT,
+    compute_page_geometry,
+    extract_page_blocks,
+    has_text_layer,
+    text_layer_is_garbled,
+)
+from .llm_text_backend import LLMTextBackend
 from .render import render_pages
 from .schema import TemplateBlock, TemplateDocument, TemplatePage
 from .vision_backends import get_vision_backend
@@ -31,6 +38,14 @@ def _classify_block_in_place(block: TemplateBlock) -> None:
         for row in block.table_rows:
             for cell in row:
                 cell.slots = classify_text(cell.text)
+
+
+def _on_page(page_blocks: List[TemplateBlock], page_index: int) -> List[TemplateBlock]:
+    """A vision backend reports every block on page 0 (it only sees one
+    image); the caller knows which page that image was."""
+    for block in page_blocks:
+        block.page_index = page_index
+    return page_blocks
 
 
 def _use_vision_for_garbled_page(plumber_page, page_index: int, vision_backend_name: str) -> bool:
@@ -52,6 +67,32 @@ def _use_vision_for_garbled_page(plumber_page, page_index: int, vision_backend_n
     return True
 
 
+# A photo/scan whose aspect ratio is within this of a known paper size is
+# taken to be that paper (a phone photo or a trimmed scan is never exact).
+_PAPER_ASPECT_TOLERANCE = 0.03
+# ISO A3/A4/A5 share one aspect ratio, so an image alone can't tell them
+# apart: the most common paper that fits wins.
+_PAPER_PREFERENCE = ("A4", "Letter", "Legal", "A3")
+
+
+def screenshot_dpi(image: Image.Image, default_dpi: int) -> int:
+    """The resolution a page image was captured at, so its page comes out
+    the real paper size: the file's own DPI when it records one, else the
+    DPI that makes it the first paper in _PAPER_PREFERENCE whose aspect
+    ratio it matches -- a 3437x2409px scan with no DPI is A4 landscape at
+    ~294 dpi, not a 1237x867pt page at the default 200. An image that
+    matches no paper keeps `default_dpi`."""
+    recorded = image.info.get("dpi")
+    if recorded and recorded[0] and recorded[0] > 1:
+        return round(float(recorded[0]))
+    long_px, short_px = max(image.size), min(image.size)
+    for name in _PAPER_PREFERENCE:
+        short_pt, long_pt = sorted(KNOWN_PAGE_SIZES_PT[name])
+        if abs((long_px / short_px) / (long_pt / short_pt) - 1.0) <= _PAPER_ASPECT_TOLERANCE:
+            return round(long_px * 72 / long_pt)
+    return default_dpi
+
+
 def extract_template(
     pdf_path: Optional[Path] = None,
     screenshots: Optional[List[Path]] = None,
@@ -66,6 +107,11 @@ def extract_template(
     backend = get_vision_backend(vision_backend_name)
     if hasattr(backend, "configure_refine"):
         backend.configure_refine(max_refine_iterations)
+    # With the LLM selected the model builds every page's template: from the
+    # text layer (words + boxes) when the page has a usable one, from the
+    # page image otherwise. pdf_layout's own heuristics only run without a
+    # model (vision backend "none").
+    text_backend = LLMTextBackend() if vision_backend_name == "llm_vision" else None
 
     blocks: List[TemplateBlock] = []
 
@@ -75,15 +121,21 @@ def extract_template(
 
         with pdfplumber.open(str(pdf_path)) as pdf:
             for page_index, (plumber_page, image) in enumerate(zip(pdf.pages, page_images)):
-                if has_text_layer(plumber_page) and not _use_vision_for_garbled_page(
+                usable_text = has_text_layer(plumber_page) and not _use_vision_for_garbled_page(
                     plumber_page, page_index, vision_backend_name
-                ):
+                )
+                model_margins: Dict[str, float] = {}
+                if usable_text and text_backend is not None:
+                    page_blocks, model_margins = text_backend.analyze_text_layer(plumber_page, page_index)
+                elif usable_text:
                     page_blocks = extract_page_blocks(plumber_page, page_index)
                 else:
-                    page_blocks = backend.analyze(image)
+                    page_blocks = _on_page(backend.analyze(image), page_index)
                 blocks.extend(page_blocks)
                 if page_index < len(pages):
                     compute_page_geometry(pages[page_index], page_blocks)
+                    for key, value in model_margins.items():
+                        setattr(pages[page_index], key, value)
 
         all_pages = list(pages)
     else:
@@ -94,11 +146,12 @@ def extract_template(
     for shot_path in screenshots:
         image = Image.open(shot_path)
         page_index = len(all_pages)
-        width_pt = image.width * 72 / dpi
-        height_pt = image.height * 72 / dpi
-        new_page = TemplatePage(index=page_index, width_pt=width_pt, height_pt=height_pt, dpi=dpi, render_path=str(shot_path))
+        shot_dpi = screenshot_dpi(image, dpi)
+        width_pt = image.width * 72 / shot_dpi
+        height_pt = image.height * 72 / shot_dpi
+        new_page = TemplatePage(index=page_index, width_pt=width_pt, height_pt=height_pt, dpi=shot_dpi, render_path=str(shot_path))
         all_pages.append(new_page)
-        page_blocks = backend.analyze(image)
+        page_blocks = _on_page(backend.analyze(image), page_index)
         blocks.extend(page_blocks)
         compute_page_geometry(new_page, page_blocks)
 
@@ -112,8 +165,9 @@ def extract_template(
 
     if refine_log_path is not None and hasattr(backend, "refine_log"):
         refine_log_path.parent.mkdir(parents=True, exist_ok=True)
+        text_log = text_backend.refine_log if text_backend is not None else []
         with open(refine_log_path, "w", encoding="utf-8") as f:
-            json.dump(backend.refine_log, f, indent=2)
+            json.dump(backend.refine_log + text_log, f, indent=2)
 
     return TemplateDocument(
         source_pdf=source,

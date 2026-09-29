@@ -19,60 +19,80 @@ import pytest
 from docx import Document
 
 from docgen.convert import convert_docx_to_pdf
-from docgen.extract.schema import TemplateBlock
-from docgen.samples.layout_metric import apply_image_scores, compare_page_blocks, compare_to_baseline
+from docgen.samples.layout_metric import (
+    apply_image_scores,
+    compare_page_words,
+    compare_to_baseline,
+    measure_image_layout_fidelity,
+)
 
 
-def _block(x0: float, top: float, text: str = "text", type_: str = "paragraph") -> TemplateBlock:
-    return TemplateBlock(type=type_, page_index=0, text=text, bbox=(x0, top, x0 + 100.0, top + 11.0))
+def _text_band_page(band_top: int):
+    from PIL import Image
+
+    page = Image.new("RGB", (595, 842), "white")
+    page.paste((0, 0, 0), (60, band_top, 530, band_top + 14))
+    return page
 
 
-def test_identical_layout_scores_one():
-    page = [_block(90, 70), _block(90, 100), _block(90, 150, type_="table", text=None)]
-    report = compare_page_blocks([page], [list(page)])
+def test_image_source_is_scored_from_page_images(tmp_path: Path):
+    # A photo/scan file has no PDF to re-extract blocks from: every page is
+    # compared by where the ink is, and a missing generated page scores 0.
+    generated_pdf = tmp_path / "filled.pdf"
+    _text_band_page(100).save(str(generated_pdf), "PDF", resolution=72)
+
+    report = measure_image_layout_fidelity([_text_band_page(100), _text_band_page(400)], generated_pdf)
+
+    assert (report.source_pages, report.generated_pages) == (2, 1)
+    assert [page.method for page in report.pages] == ["image", "image"]
+    assert report.pages[0].score == pytest.approx(1.0)
+    assert report.pages[1].score == 0.0
+    assert report.score == pytest.approx(0.5)
+
+
+def _word(text: str, x0: float, top: float) -> dict:
+    return {"text": text, "x0": x0, "top": top, "x1": x0 + 30.0, "bottom": top + 11.0}
+
+
+def test_identical_words_score_one():
+    page = [_word("Заявление", 90, 70), _word("от", 90, 100), _word("телефон", 200, 100)]
+    report = compare_page_words([page], [list(page)])
     assert report.score == pytest.approx(1.0)
     assert report.pages[0].mean_dx_pt == 0.0
 
 
-def test_offset_lowers_the_score_proportionally_and_width_is_ignored():
-    source = [_block(90, 70)]
-    shifted = [TemplateBlock(type="paragraph", page_index=0, text="much longer fake text", bbox=(90, 88, 400, 99))]
-    report = compare_page_blocks([source], [shifted])
-    assert report.score == pytest.approx(0.5)  # 18pt of a 36pt radius; the different width doesn't count
+def test_moved_word_scores_by_distance_and_other_text_never_matches():
+    report = compare_page_words([[_word("от", 90, 70)]], [[_word("от", 90, 88)]])
+    assert report.score == pytest.approx(0.5)  # 18pt of a 36pt radius
     assert report.pages[0].mean_dy_pt == pytest.approx(18.0)
+    assert compare_page_words([[_word("от", 90, 70)]], [[_word("до", 90, 70)]]).score == 0.0
 
 
-def test_missing_extra_and_wrong_kind_blocks_cost_score():
-    source = [_block(90, 70), _block(90, 100)]
-    assert compare_page_blocks([source], [[_block(90, 70)]]).score == pytest.approx(0.5)
-    assert compare_page_blocks([source], [source + [_block(90, 130)]]).score == pytest.approx(2 / 3, abs=1e-3)
-    as_table = [_block(90, 70), _block(90, 100, type_="table", text=None)]
-    assert compare_page_blocks([source], [as_table]).score == pytest.approx(0.5)
+def test_a_wrapped_line_costs_only_where_the_layout_breaks():
+    # Everything from "б" down sits 15pt lower (one extra line above it):
+    # only "б" is off relative to the word before it, "в" follows it fine.
+    source = [_word("а", 90, 70), _word("б", 90, 100), _word("в", 90, 130)]
+    generated = [_word("а", 90, 70), _word("б", 90, 115), _word("в", 90, 145)]
+    report = compare_page_words([source], [generated])
+    assert report.score == pytest.approx((1 + (1 - 15 / 36) + 1) / 3, abs=1e-3)
+    assert report.pages[0].mean_dy_pt == pytest.approx(10.0)  # absolute drift still reported
 
 
-def test_extra_generated_page_is_penalized_and_missing_page_scores_zero():
-    page = [_block(90, 70)]
-    assert compare_page_blocks([page], [page, page]).score == pytest.approx(0.5)
-    assert compare_page_blocks([page, page], [page]).score == pytest.approx(0.5)
+def test_missing_extra_words_and_pages_cost_score():
+    source = [_word("а", 90, 70), _word("б", 90, 100)]
+    assert compare_page_words([source], [source[:1]]).score == pytest.approx(0.5)
+    assert compare_page_words([source], [source + [_word("в", 90, 130)]]).score == pytest.approx(2 / 3, abs=1e-3)
+    assert compare_page_words([source], [source, source]).score == pytest.approx(0.5)
 
 
 def test_image_scores_replace_unmeasurable_pages_and_rescore_the_document():
-    # Page 0's source blocks are OCR junk (127 blocks nothing matches);
-    # page 1 is a normal text page that matched perfectly.
-    junk = [_block(10 + i, 10 + i) for i in range(127)]
-    good = [_block(90, 70)]
-    report = compare_page_blocks([junk, good], [[_block(300, 500)], list(good)])
-    assert report.pages[0].score == pytest.approx(0.0)
-
+    good = [_word("а", 90, 70)]
+    report = compare_page_words([[_word("junk", 10, 10)], good], [[], list(good)])
     rescored = apply_image_scores(report, {0: (0.8, 90)})
-
-    page0 = rescored.pages[0]
-    assert (page0.score, page0.method, page0.source_rotation_deg) == (0.8, "image", 90)
-    assert rescored.pages[1].method == "blocks"
+    assert (rescored.pages[0].score, rescored.pages[0].method, rescored.pages[0].source_rotation_deg) == (0.8, "image", 90)
+    assert rescored.pages[1].method == "words"
     assert rescored.score == pytest.approx((0.8 + 1.0) / 2)
-    assert "page images" in rescored.summary() and "90" in rescored.summary()
-    # The input report is left as it was.
-    assert report.pages[0].method == "blocks"
+    assert report.pages[0].method == "words"
 
 
 def test_compare_to_baseline_reports_only_drops_beyond_tolerance():
@@ -163,15 +183,3 @@ def test_layout_fidelity_regression(name: str, tmp_path: Path, soffice_path: str
 
     assert report["generated_pages"] == report["source_pages"], report
     assert report["score"] >= min_score, json.dumps(report, indent=2, ensure_ascii=False)
-
-
-def test_right_flush_value_in_the_wrong_place_is_caught():
-    # Same left edge, but the right-flush part ends 70pt too far right --
-    # the old tab-stop bug; a left-edge-only comparison scored this 1.0.
-    source = TemplateBlock(type="paragraph", page_index=0, text="JSC\tMoscow", bbox=(70, 100, 525, 111),
-                           right_tab_stop_pt=525.0)
-    generated = TemplateBlock(type="paragraph", page_index=0, text="JSC\tMoscow", bbox=(70, 100, 595, 111),
-                              right_tab_stop_pt=595.0)
-    assert compare_page_blocks([[source]], [[generated]]).score == 0.0
-    ok = TemplateBlock(type="paragraph", page_index=0, text="JSC\tKazan", bbox=(70, 100, 524, 111))
-    assert compare_page_blocks([[source]], [[ok]]).score > 0.95

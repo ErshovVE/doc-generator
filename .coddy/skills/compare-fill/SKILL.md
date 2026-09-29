@@ -23,25 +23,31 @@ document look like the source by improving the extracted template YAML -- nothin
 1. **Extract once** (writes `<OUT>/template.yaml` and renders the first comparison):
 
    ```
-   python -m docgen.samples.compare_to_source --pdf "<PDF>" --out "<OUT>" --seed <S> --locale <L> --page-index <N> --renderer libreoffice
+   python -m docgen.samples.compare_to_source --pdf "<PDF>" --out "<OUT>" --seed <S> --locale <L> --page-index <N> --renderer libreoffice --vision-backend llm_vision
    ```
 
-   If the `DIAGNOSIS` says a page's text layer is unreadable or it is a scan with no text
-   layer, redo this step once with `--vision-backend llm_vision` added (it reads those pages
-   from the page image). This is the ONLY time to extract again: once template.yaml has an
-   edit, extraction refuses to overwrite it (the `--reextract` flag that would discard your
-   edits is not for you -- keep improving the YAML instead).
+   Always with `--vision-backend llm_vision`, for a PDF and for an image (`.jpg`/`.jpeg`/`.png`)
+   alike: the model builds the template of every page -- from the page's text layer (words with
+   their boxes, fonts and drawn rules) when the PDF has one, from the page image when it doesn't
+   (a scan, a photo, an image file). Extract once: after template.yaml
+   has an edit, extraction refuses to overwrite it (the `--reextract` flag that would discard
+   your edits is not for you -- keep improving the YAML instead).
 
 2. **Read the numbers first**, from the command's output:
-   - `layout score` (0..1, overall and per page) with the mean `dx`/`dy` drift of matched blocks.
-     A page marked "from page images" is a scan whose text layer is unusable: it is scored by
-     where the ink is on the two page images (a sideways scan is turned upright first), so
-     `--details` block lists say nothing about it -- use the images;
+   - `layout score` (0..1, overall and per page) with the mean `dx`/`dy` drift of matched words.
+     The document is rebuilt 1:1 with its own text, and the score compares the two PDFs' text
+     layers word by word: the word sequences are aligned by text; each word's x is compared
+     directly (a line at the wrong x or alignment costs all its words), its y relative to the
+     word before it -- so one wrong line break costs only the words where it happens, and
+     fixing it raises the score right away. A page marked "from page images" is a scan whose text layer is unusable: it
+     is scored by where the ink is on the two page images (a sideways scan is turned upright
+     first), so `--details` says nothing about it -- use the images;
    - the `DIAGNOSIS` list -- plain-text reasons for a low score, most important first
      (also saved in `<OUT>/diagnostics.json`);
-   - for exactly which blocks are off:
+   - for exactly which words are off:
      `python -m docgen.samples.layout_metric --source "<PDF>" --generated "<OUT>/filled.pdf" --details`
-     (source and generated blocks page by page with kind/x0/top/x1/text).
+     (per page: missing words, extra words, and `break` lines -- the words placed wrong relative
+     to the word before them, worst first. Fix the first break and what follows it moves along).
    Write down, in one or two sentences, the score and the top diagnosis before moving on.
 
 3. **Then look at the images** with `read` -- only the `_view.png` files:
@@ -49,10 +55,9 @@ document look like the source by improving the extracted template YAML -- nothin
    `read` on a PNG shows you the picture itself. Never `read` the full-resolution `side_by_side.png`/`diff.png` or files in `pages/`:
    each costs tokens again on every later turn. To look at another page, re-run step 4 with
    `--page-index <that page>`.
-   **Read the diff by its blur, not by "is there red"**: the generated document is filled with
-   random fake data, so different words in the same place show as a soft, shapeless red haze --
-   that is expected and fine. A sharp red region that still has a shape (a block, a table
-   outline, a text line) is a real gap: missing, extra or misplaced content, wrong margin.
+   The generated document has the source's own text, so red in the diff is a real difference:
+   a sharp red shape (a block, a table outline, a text line) is missing, extra or misplaced
+   content or a wrong margin; a thin red fringe along text is a small offset or a different font.
    Write down what you see in one or two sentences.
 
 4. **Fix ONE gap in `<OUT>/template.yaml`, then rebuild from it** (no re-extraction):
@@ -89,18 +94,17 @@ section (a landscape table page inside a portrait letter works). `dpi` must stay
 
 `blocks[]` -- in reading order; each block is rendered on page `page_index`:
 - `type`: `heading`, `paragraph`, `list`, `table`, `image`; `text`; `level` (heading level).
-- `bbox` [x0, top, x1, bottom] in points: where the block was in the SOURCE. It does not move
-  anything when edited (only an image block's size is taken from it) -- position is set by the
-  fields below. Use it to compare against `--details` output.
+- The document is a .docx: a flow of blocks top to bottom with NO coordinates. A block's place is
+  set only by the position fields below, relative to the page margins and the block above.
+  `bbox` exists only on image blocks, for the picture's size.
 - position: `left_indent_pt`; `space_before_pt` (gap above the block -- blocks flow top to
   bottom, so this is how a block moves down/up); `line_pitch_pt` (exact line height); `alignment`
   (`left`/`center`/`right`); `tab_stops_pt`, `right_tab_stop_pt` (a `\t` in `text` jumps to
   the next stop); `column` 0/1 + `column_x0_pt` for side-by-side columns.
 - font: `font_name`, `font_size_pt`, `bold`, `italic`, `color_rgb` [r, g, b].
 - fill-in blanks: `trailing_blank_width_pt` (width of the `_____` line after the text).
-- `slots` -- spans of `text` that get replaced with fake data (`start`/`end` char offsets,
-  `kind`, `raw_text`). If you change `text`, fix or remove the slots whose offsets it breaks;
-  text outside slots is copied verbatim.
+- `slots` -- spans of `text` marked as fields (not used yet: the document is rebuilt 1:1 with
+  its own text). If you change `text`, fix or remove the slots whose offsets it breaks.
 - tables: `table_rows` (rows of cells: `text`, `row_span`, `col_span`, `is_header`, `slots`),
   `table_column_widths_pt`, `table_row_heights_pt`, `table_font_size_pt`, `table_header_bold`,
   `table_border_style` (`none`/`full`/`horizontal_only`), `table_border_width_pt`.
@@ -114,9 +118,8 @@ column widths.
 
 - A page whose text layer is junk and that was not re-extracted with `--vision-backend
   llm_vision` has junk blocks in the template -- delete or rewrite them, or re-extract first.
-- For a scanned page with a usable OCR layer the metric still compares OCR blocks, so expect
+- For a scanned page with a usable OCR layer the metric still compares OCR words, so expect
   some noise from OCR positions; the images are the ground truth there.
-- Text outside a slot is copied verbatim into the output, so an unflagged real value (e.g. a
-  person's name) from a real PDF survives -- add a slot for it or don't share the output.
+- The output has the source document's real text (1:1) -- don't share it if the source is private.
 - A free/lite model may go silent in long edit-then-verify chains; keep each step small and
   always end with the step 6 summary.

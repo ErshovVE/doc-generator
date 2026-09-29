@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -71,6 +72,7 @@ from PIL import Image
 
 from ..builder import build_docx
 from ..extract.pipeline import extract_template, write_template
+from ..extract.schema import TemplateDocument
 from ..fill.pipeline import (
     dominant_font,
     fill_template,
@@ -85,12 +87,20 @@ from .llm_judge import judge_render_fidelity
 from .pixel_diff import build_diff_png
 from .preview import render_preview_png
 from ..convert import convert_docx_to_pdf, find_soffice
-from .layout_metric import LayoutReport, measure_layout_fidelity, write_report
-from .page_diagnostics import FROM_TEMPLATE, classify_source_pages, diagnose
+from .layout_metric import (
+    LayoutReport,
+    line_break_mismatches,
+    measure_image_layout_fidelity,
+    measure_layout_fidelity,
+    write_report,
+)
+from .page_diagnostics import FROM_TEMPLATE, SourcePage, classify_source_pages, diagnose, line_break_hints
 from .overflow import overflow_hints_for_pdfs
 from .template_runs import (
     TemplateEditedError,
     check_can_extract,
+    lost_text_hints,
+    missing_source_text_hints,
     record_extraction,
     removed_block_count,
     removed_block_hints,
@@ -99,12 +109,35 @@ from .template_runs import (
 from .render_via_libreoffice import rasterize_pdf_pages, stack_pages_png
 
 _SOURCE_RENDER_RESOLUTION_DPI = 150
+# A source with one of these suffixes is a single page image (a photo or a
+# scan saved as a picture), not a PDF: extracted by the vision backend,
+# compared as the image itself, scored from page images.
+IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
+
+
+def is_image_source(source_path: Path) -> bool:
+    return source_path.suffix.lower() in IMAGE_SUFFIXES
+
+
+def _load_image_page(image_path: Path) -> Image.Image:
+    with Image.open(image_path) as image:
+        return image.convert("RGB")
+
+
+def _source_page_images(source_path: Path) -> List[Image.Image]:
+    if is_image_source(source_path):
+        return [_load_image_page(source_path)]
+    return rasterize_pdf_pages(source_path, _SOURCE_RENDER_RESOLUTION_DPI)
 
 
 def render_source_page_png(pdf_path: Path, page_index: int, out_png_path: Path, resolution: int = _SOURCE_RENDER_RESOLUTION_DPI) -> None:
     """The source PDF's own page, rendered straight from its vector content
     via pdfplumber -- the ground truth to compare docgen's reproduction
-    against."""
+    against. An image source is its own (only) page."""
+    if is_image_source(pdf_path):
+        _check_page_index(pdf_path, page_index, 1)
+        _load_image_page(pdf_path).save(str(out_png_path))
+        return
     with pdfplumber.open(str(pdf_path)) as pdf:
         _check_page_index(pdf_path, page_index, len(pdf.pages))
         pdf.pages[page_index].to_image(resolution=resolution).save(str(out_png_path))
@@ -208,7 +241,7 @@ def _compare_page_by_page(
     one-page source spilling onto two pages is itself the most important
     layout gap there is. Also writes `generated_png`: every real generated
     page stacked, as an overview of the whole document."""
-    source_pages = rasterize_pdf_pages(pdf_path, _SOURCE_RENDER_RESOLUTION_DPI)
+    source_pages = _source_page_images(pdf_path)
     _check_page_index(pdf_path, page_index, len(source_pages))
     generated_pages = rasterize_pdf_pages(generated_pdf, _SOURCE_RENDER_RESOLUTION_DPI)
     if not generated_pages:
@@ -245,6 +278,40 @@ def _compare_page_by_page(
         paths["side_by_side_pages"].append(side_by_side_path)
         paths["diff_pages"].append(diff_path)
     return paths
+
+
+def _without_slots(doc: TemplateDocument) -> TemplateDocument:
+    """A copy of `doc` with no FieldSlots, so docgen.fill copies every text
+    verbatim instead of substituting fake values."""
+    def cells(rows):
+        return [[replace(cell, slots=[]) for cell in row] for row in rows] if rows else rows
+
+    return replace(doc, blocks=[replace(b, slots=[], table_rows=cells(b.table_rows)) for b in doc.blocks])
+
+
+def _extract(source_path: Path, vision_backend: str):
+    """A PDF goes through extract_template's per-page text-layer-or-vision
+    routing; an image has no text layer at all, so it is a screenshot for
+    the vision backend -- and without one there is nothing to extract."""
+    if not is_image_source(source_path):
+        return extract_template(source_path, vision_backend_name=vision_backend)
+    if vision_backend == "none":
+        raise ValueError(
+            f"{source_path.name} is an image with no text layer -- pass --vision-backend llm_vision to extract it"
+        )
+    return extract_template(None, screenshots=[source_path], vision_backend_name=vision_backend)
+
+
+def _measure_layout(source_path: Path, generated_pdf: Path) -> LayoutReport:
+    if is_image_source(source_path):
+        return measure_image_layout_fidelity(_source_page_images(source_path), generated_pdf)
+    return measure_layout_fidelity(source_path, generated_pdf)
+
+
+def _classify_source(source_path: Path) -> List[SourcePage]:
+    if is_image_source(source_path):
+        return [SourcePage(0, "image_only")]
+    return classify_source_pages(source_path)
 
 
 def _write_diagnostics(hints: List[str], path: Path) -> None:
@@ -293,7 +360,7 @@ def compare_fill_to_source(
     yaml_path = out_dir / "template.yaml"
     if template_path is None:
         check_can_extract(out_dir, reextract)
-        doc = extract_template(pdf_path, vision_backend_name=vision_backend)
+        doc = _extract(pdf_path, vision_backend)
         write_template(doc, yaml_path)
         record_extraction(yaml_path)
     else:
@@ -303,7 +370,10 @@ def compare_fill_to_source(
         else:
             yaml_path = template_path
 
-    blocks = fill_template(doc, seed=seed, locale=locale)
+    # 1:1 reproduction: the document is rebuilt with its own text. Fake
+    # data (filling the slots) comes later, once the template reproduces
+    # the source exactly.
+    blocks = fill_template(_without_slots(doc), seed=seed, locale=locale)
     config = fill_style_config(
         base_font=dominant_font(blocks),
         landscape=is_landscape_page(doc),
@@ -324,6 +394,12 @@ def compare_fill_to_source(
     layout_report: Optional[LayoutReport] = None
     overflow: List[str] = []
     removed = removed_block_hints(out_dir, yaml_path) if template_path is not None else []
+    lost_text = lost_text_hints(out_dir, yaml_path) if template_path is not None else []
+    # Also against the source's own text layer: catches text the extraction
+    # itself dropped, which the comparison with the extraction can't see.
+    # A hint only, not a BEST blocker -- an extraction missing text would
+    # otherwise never let any edit count as an improvement.
+    missing_text = [] if is_image_source(pdf_path) else missing_source_text_hints(pdf_path, yaml_path)
 
     if renderer == "libreoffice":
         # Real page boundaries on both sides: source page N is diffed against
@@ -331,17 +407,23 @@ def compare_fill_to_source(
         # original/side_by_side/diff PNGs are the --page-index pair of those.
         generated_pdf = _render_filled_pdf(docx_path, out_dir)
         page_paths = _compare_page_by_page(pdf_path, generated_pdf, out_dir, page_index, generated_png)
-        layout_report = measure_layout_fidelity(pdf_path, generated_pdf)
+        layout_report = _measure_layout(pdf_path, generated_pdf)
         layout_metrics_path = out_dir / "layout_metrics.json"
         write_report(layout_report, layout_metrics_path)
         print(layout_report.summary())
         print(track_best(
             out_dir, yaml_path, layout_report.score, fresh=template_path is None,
-            removed_blocks=removed_block_count(removed),
+            removed_blocks=removed_block_count(removed), text_lost=bool(lost_text),
         ))
-        if layout_report.generated_pages > layout_report.source_pages:
+        # The overflow recipe reads the source PDF's own last lines; an
+        # image source has none.
+        if layout_report.generated_pages > layout_report.source_pages and not is_image_source(pdf_path):
             bottom_margins = {page.index: page.margin_bottom_pt for page in doc.pages if page.margin_bottom_pt is not None}
             overflow = overflow_hints_for_pdfs(pdf_path, generated_pdf, bottom_margins)
+        # Lines that break differently are where a wrong layout starts -- the
+        # most specific fix there is, so they come right after page count.
+        if not is_image_source(pdf_path):
+            overflow = line_break_hints(line_break_mismatches(pdf_path, generated_pdf)) + overflow
         extra_paths["filled_pdf"] = generated_pdf
         extra_paths["layout_metrics"] = layout_metrics_path
         _copy_file(page_paths["original_pages"][page_index], original_png)
@@ -360,11 +442,11 @@ def compare_fill_to_source(
 
     diagnostics_path = out_dir / "diagnostics.json"
     extracted_with = vision_backend if template_path is None else FROM_TEMPLATE
-    hints = diagnose(classify_source_pages(pdf_path), layout_report, extracted_with)
+    hints = diagnose(_classify_source(pdf_path), layout_report, extracted_with)
     # Right after the page-count line: what to do about it, and what an
     # earlier edit may have cost.
     split = sum(1 for hint in hints if hint.startswith("document:"))
-    _write_diagnostics(hints[:split] + overflow + removed + hints[split:], diagnostics_path)
+    _write_diagnostics(missing_text + lost_text + hints[:split] + overflow + removed + hints[split:], diagnostics_path)
     extra_paths["diagnostics"] = diagnostics_path
 
     side_by_side_view_png = out_dir / "side_by_side_view.png"
@@ -396,7 +478,10 @@ def compare_fill_to_source(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--pdf", type=Path, required=True)
+    parser.add_argument(
+        "--pdf", type=Path, required=True,
+        help="source document: a PDF, or a single page image (.jpg/.jpeg/.png -- needs --vision-backend llm_vision)",
+    )
     parser.add_argument("--out", type=Path, default=Path("out/compare"))
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--locale", type=str, default="ru_RU")

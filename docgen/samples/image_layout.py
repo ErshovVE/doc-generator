@@ -41,9 +41,11 @@ _INK_THRESHOLD = 150
 # A cell counts as ink when at least this share of its pixels are ink.
 _CELL_INK_SHARE = 0.03
 # Text is sideways when its column profile alternates this many times
-# more than its row profile: measured 3.3x on a sideways scan, and the
-# inverse (0.5-0.65x) on upright scans and generated pages.
-_SIDEWAYS_RATIO = 1.5
+# more than its row profile: measured 3.3x and 4.4x on sideways scans but
+# only 1.32x on a sideways diploma photo (a decorative border stripe adds
+# row alternation), against at most 0.58x on the upright pages of every
+# real document in data/ and on generated pages.
+_SIDEWAYS_RATIO = 1.0
 
 
 def _ink(image: Image.Image) -> Image.Image:
