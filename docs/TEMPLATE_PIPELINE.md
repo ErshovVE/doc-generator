@@ -29,13 +29,14 @@
 
 ```mermaid
 flowchart TD
-    SRC["Источник<br/>form.pdf / scan.jpg"] --> E1
+    SRC["Источник<br/>form.pdf / scan.jpg"] --> E2
 
     subgraph EX["A. docgen.extract — один раз"]
         direction TB
-        E1[рендер страниц в PNG] --> E2{есть нормальный<br/>текстовый слой?}
-        E2 -- да --> E3[pdf_layout: нативное<br/>извлечение блоков]
-        E2 -- "нет / мусор" --> E4[vision backend<br/>llm_vision]
+        E2{"у страницы PDF есть<br/>нормальный текстовый слой?"}
+        E2 -- "да" --> E3["pdfplumber читает сам PDF:<br/>слова + координаты + шрифты,<br/>линии, таблицы → pdf_layout"]
+        E2 -- "нет / мусор / это картинка" --> E1["растр страницы (PIL, 200 dpi)"]
+        E1 --> E4["vision backend llm_vision<br/>(модель смотрит на картинку)"]
         E3 --> E5[classify: FieldSlot-ы]
         E4 --> E5
         E5 --> E6[геометрия страниц]
@@ -80,13 +81,28 @@ flowchart TD
 
 ### 2.1 Маршрутизация страниц
 
+Откуда что берётся:
+
+* **Текстовые блоки** берутся не из картинки. `pdfplumber` читает содержимое самого PDF: слова
+  с координатами, шрифтом, кеглем и цветом (`extract_words`), векторные прямоугольники и линии
+  (`page.rects`/`page.lines`, из них получаются пропуски `____` и чекбоксы), таблицы (`find_tables`),
+  встроенные картинки (`page.images`). Это точные данные, никакого распознавания здесь нет.
+* **Растр страницы** (`render.render_pages`, pypdfium2) строится заранее для всех страниц, но нужен
+  только vision-бэкенду, если у страницы нет текстового слоя или он мусорный. Кроме того, из
+  рендера берутся размеры страницы для `TemplatePage`, а с `--save-renders` PNG сохраняются для
+  ручной проверки.
+* Для **картинки-источника** (`.jpg/.png`) текстового слоя нет в принципе, поэтому её всегда читает
+  только vision-бэкенд.
+
 ```mermaid
 flowchart TD
-    IN{вход} -- ".pdf" --> R["render.render_pages(dpi=200)<br/>TemplatePage + PIL-картинка на страницу"]
+    IN{вход} -- ".pdf" --> R["render.render_pages(dpi=200)<br/>размеры страниц → TemplatePage<br/>+ растр страницы (в запасе для vision)"]
+    IN -- ".pdf" --> PL["pdfplumber.open(pdf)<br/>объекты самого PDF постранично"]
     IN -- ".jpg/.png" --> SHOT["screenshot → TemplatePage<br/>(размер = пиксели × 72 / dpi)"]
     SHOT --> VB
 
-    R --> P{"для каждой страницы"}
+    PL --> P{"для каждой страницы"}
+    R -. "растр этой страницы" .-> VB
     P --> H{"has_text_layer?"}
     H -- нет --> VB["backend.analyze(image)"]
     H -- да --> G{"text_layer_is_garbled?<br/>(cid:N), U+FFFD, private-use,<br/>cp1251-как-Latin-1, OCR по буквам"}
