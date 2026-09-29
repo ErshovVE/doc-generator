@@ -105,6 +105,10 @@ def _validate_field(full_name: str, name: str, value: Any, errors: List[str]) ->
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not (0.0 <= value <= 1.0):
             errors.append(f"{full_name} must be a number between 0 and 1, got {value!r}")
     elif name.endswith("_range"):
+        if value is None:
+            # An Optional range left unset falls back to a shared one (e.g.
+            # PageStyleConfig.margin_top_cm_range -> margin_cm_range).
+            return
         if not (isinstance(value, (tuple, list)) and len(value) == 2):
             errors.append(f"{full_name} must be a [min, max] pair, got {value!r}")
         else:

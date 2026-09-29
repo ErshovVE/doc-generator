@@ -61,7 +61,6 @@ style:
     header_row_shading_probability: 0.0
     header_row_bold: true
     cell_padding_cm_range: [0.05, 0.2]
-    nested_table_probability: 0.05   # chance a non-header cell holds a tiny table instead of text
 
   page:
     landscape_probability: 0.25
