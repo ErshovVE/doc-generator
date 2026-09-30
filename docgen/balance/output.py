@@ -7,13 +7,19 @@ ocr_markup), кропы `crops/N/image_XXXXX.webp` (та же схема пут�
 Повторный запуск продолжает с того, что уже есть: счётчики принятых строк
 восстанавливаются по meta.jsonl, уже отобранные PDF повторно не читаются.
 Ничего из накопленного не удаляется.
+
+Кропы сжимаются в пуле потоков (сжатие WebP отпускает GIL): add() только
+ставит кроп в очередь, flush() дожидается записи файлов и лишь потом
+дописывает строки в dataset.tsv/meta.jsonl -- строки без кропа не бывает.
 """
 from __future__ import annotations
 
 import dataclasses
 import json
+import os
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Dict, Iterator, List, Set
+from typing import Dict, Iterator, List, Set, Tuple
 
 import numpy as np
 from PIL import Image
@@ -23,6 +29,15 @@ from .features import LineFeatures, text_features
 
 CROPS_PER_FOLDER = 10000  # как в ocr_markup/backend/config.py
 CROP_FILENAME_DIGITS = len(str(CROPS_PER_FOLDER))
+# WebP без потерь: пиксели одинаковы при любом quality, это лишь усилие
+# сжатия. 50 -- вдвое быстрее 100 (как в ocr_markup) при том же размере файла.
+WEBP_EFFORT = 50
+
+
+def save_crop(crop: np.ndarray, path: Path, effort: int = WEBP_EFFORT) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # lossy по умолчанию мылит мелкие буквы -- только lossless
+    Image.fromarray(np.ascontiguousarray(crop)).save(path, "WEBP", lossless=True, quality=effort)
 
 
 def crop_path(index: int) -> str:
@@ -57,8 +72,10 @@ def _text_only_record(path: str, text: str) -> Dict:
 class DatasetWriter:
     """Дописывает строки в датасет; повторное открытие продолжает нумерацию."""
 
-    def __init__(self, out_dir: Path):
+    def __init__(self, out_dir: Path, workers: int = 0):
         self.out_dir = out_dir
+        self._pool = ThreadPoolExecutor(max_workers=workers or os.cpu_count() or 4)
+        self._pending: List[Tuple[Future, str, str]] = []  # (сохранение кропа, строка tsv, строка meta)
         self.dataset_path = out_dir / "dataset.tsv"
         self.meta_path = out_dir / "meta.jsonl"
         self.harvested_path = out_dir / "harvested.txt"
@@ -87,16 +104,14 @@ class DatasetWriter:
 
     def meta_records(self) -> Iterator[Dict]:
         if not self._meta.closed:  # отчёт читает meta.jsonl и после close()
-            self._meta.flush()
+            self.flush()
         for line in _read_lines(self.meta_path):
             yield json.loads(line)
 
     def add(self, candidate: Candidate, phase: int, batch: int, source: str) -> str:
+        """Ставит кроп в очередь на сжатие; строка попадёт в датасет при flush()."""
         relative = crop_path(self.count)
-        absolute = self.out_dir / relative
-        absolute.parent.mkdir(parents=True, exist_ok=True)
-        # WebP без потерь, как ocr_markup: lossy по умолчанию мылит мелкие буквы.
-        Image.fromarray(np.ascontiguousarray(candidate.crop)).save(absolute, "WEBP", lossless=True, quality=100)
+        future = self._pool.submit(save_crop, candidate.crop, self.out_dir / relative)
         f = candidate.features
         record = {
             "path": relative, "text": candidate.text, "font": f.font, "pdf_font": candidate.pdf_font,
@@ -104,19 +119,31 @@ class DatasetWriter:
             "number_digits": list(f.number_digits), "phase": phase, "batch": batch,
             "source": source, "page": candidate.page,
         }
-        self._meta.write(json.dumps(record, ensure_ascii=False) + "\n")
-        self._dataset.write(f"{relative}\t{candidate.text}\n")
-        self._meta.flush()
-        self._dataset.flush()
+        self._pending.append((future, f"{relative}\t{candidate.text}\n", json.dumps(record, ensure_ascii=False) + "\n"))
         self.count += 1
         return relative
 
+    def flush(self) -> None:
+        """Дождаться сохранения поставленных кропов и дописать их строки (в порядке номеров)."""
+        pending, self._pending = self._pending, []
+        for future, dataset_line, meta_line in pending:
+            future.result()  # ошибка записи кропа -- исключение, а не строка без картинки
+            self._meta.write(meta_line)
+            self._dataset.write(dataset_line)
+        self._meta.flush()
+        self._dataset.flush()
+
     def mark_harvested(self, source: str) -> None:
+        self.flush()  # PDF «отобран» только когда все его строки уже на диске
         with open(self.harvested_path, "a", encoding="utf-8", newline="\n") as f:
             f.write(source + "\n")
         self.harvested.add(source)
 
     def close(self) -> None:
+        if self._dataset.closed:
+            return
+        self.flush()
+        self._pool.shutdown()
         self._dataset.close()
         self._meta.close()
 

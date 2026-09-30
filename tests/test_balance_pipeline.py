@@ -270,3 +270,28 @@ def test_html_report_renders_axes_phases_and_char_coverage(tmp_path: Path):
     assert "Подчёркивание" in html  # пустая ось -- только в сводке
     assert html.count("<svg") == 3  # шрифт, длина, покрытие; пустая ось без графика
     assert "не выровнено" in html
+
+
+def test_writer_lines_appear_only_after_crops_are_saved(tmp_path: Path):
+    writer = DatasetWriter(tmp_path, workers=2)
+    paths = [writer.add(_candidate(f"line {i}"), 1, 0, "x.pdf") for i in range(20)]
+
+    assert not (tmp_path / "dataset.tsv").read_text(encoding="utf-8")  # ещё в очереди
+    writer.flush()
+
+    lines = (tmp_path / "dataset.tsv").read_text(encoding="utf-8").splitlines()
+    assert [line.split("\t")[0] for line in lines] == paths  # порядок номеров сохранён
+    assert all((tmp_path / p).exists() for p in paths)
+    writer.close()
+    writer.close()  # повторное закрытие -- без ошибки
+
+
+def test_saved_crop_is_pixel_identical(tmp_path: Path):
+    from PIL import Image
+
+    from docgen.balance.output import save_crop
+
+    crop = np.random.default_rng(0).integers(0, 256, size=(24, 90, 3), dtype=np.uint8)
+    save_crop(crop, tmp_path / "c.webp")
+
+    assert np.array_equal(np.array(Image.open(tmp_path / "c.webp").convert("RGB")), crop)
