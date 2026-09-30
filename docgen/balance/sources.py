@@ -13,7 +13,7 @@ import math
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from ..config import AppConfig
 from ..convert import convert_docx_to_pdf
@@ -34,18 +34,27 @@ class SourceDoc:
 
 
 def discover(paths: Iterable[Path]) -> List[SourceDoc]:
-    """docx и PDF по указанным файлам/папкам (рекурсивно), парами по имени:
-    x.docx и x.pdf -- один документ."""
-    found = {}
+    """docx и PDF по указанным файлам/папкам (рекурсивно). Пара x.docx + x.pdf
+    ищется только внутри одного указанного пути: одноимённые документы из
+    разных источников (разведка и пакет 0000) -- разные документы."""
+    docs: List[SourceDoc] = []
     for path in paths:
         files = [path] if path.is_file() else sorted(path.rglob("*")) if path.is_dir() else []
+        found: Dict[str, Tuple[Optional[Path], Optional[Path]]] = {}
         for file in files:
             suffix = file.suffix.lower()
             if suffix not in (".docx", ".pdf") or file.name.startswith("~$"):
                 continue
             docx, pdf = found.get(file.stem, (None, None))
             found[file.stem] = (file, pdf) if suffix == ".docx" else (docx, file)
-    return [SourceDoc(stem, docx, pdf) for stem, (docx, pdf) in sorted(found.items())]
+        docs.extend(SourceDoc(stem, docx, pdf) for stem, (docx, pdf) in sorted(found.items()))
+    return docs
+
+
+def batch_sources(out_dir: Path) -> List[Path]:
+    """Папки пакетов по отдельности -- чтобы пары docx/PDF не смешивались между пакетами."""
+    root = out_dir / BATCHES_DIR
+    return sorted(p for p in root.iterdir() if p.is_dir()) if root.exists() else []
 
 
 def ensure_pdfs(docs: List[SourceDoc], pdf_dir: Path, soffice: Optional[str],

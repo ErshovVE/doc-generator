@@ -19,7 +19,7 @@ from typing import List, Optional
 from ..config import load_config
 from .config import load_balancer_config
 from .extract import load_pdf_extract
-from .run import check_plan, ingest_existing, load_start, log, make_run, phase1_loop, restore_generated, write_report, write_state
+from .run import check_plan, generate, ingest_existing, load_start, log, make_run, restore_generated, write_report, write_state
 from .targets import build_targets
 
 
@@ -56,7 +56,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         restore_generated(run)
         if not run.selector.done:
             ingest_existing(run)
-        phase1_loop(run)
+        generate(run)
     finally:
         total = write_state(run)
         run.writer.close()

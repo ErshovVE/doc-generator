@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+import json
+import random
+from collections import Counter
+from pathlib import Path
+
+import pytest
+from docx import Document
+
+from docgen.balance.config import BalancerConfig
+from docgen.balance.feasibility import feasibility_mask
+from docgen.balance.features import text_features
+from docgen.balance.line_pages import build_line_docs, estimate_width_pt, page_class
+from docgen.balance.line_plan import LineSpec, plan_specs
+from docgen.balance.line_text import TextSource, make_text
+from docgen.balance.planner import NUMBERS_PER_LINE
+from docgen.balance.selector import Selector
+from docgen.balance.state import BalanceState
+from docgen.balance.targets import build_targets
+
+
+def _selector(n_lines=2000):
+    targets = build_targets(BalancerConfig())
+    return targets, Selector(targets, BalanceState.empty(targets), n_lines, NUMBERS_PER_LINE)
+
+
+def _spec(**kw):
+    base = dict(font="Carlito", style="regular", size=10.0, length=(31, 40), lang="ru", digits=None,
+                underline=False)
+    base.update(kw)
+    return LineSpec(**base)
+
+
+# --- план --------------------------------------------------------------------
+
+def test_plan_specs_follow_remaining_marginals():
+    targets, selector = _selector()
+
+    specs = plan_specs(selector, targets, feasibility_mask(targets, "A3"), 2000, 0.02, random.Random(0))
+
+    assert len(specs) == 2000
+    fonts = Counter(s.font for s in specs)
+    assert set(fonts) == set(targets.axes["font"].bins)
+    assert all(count == pytest.approx(400, abs=2) for count in fonts.values())
+    langs = Counter(s.lang for s in specs)
+    assert langs["none"] == 100
+    assert langs["ru"] == pytest.approx(950, abs=1) and langs["en"] == pytest.approx(950, abs=1)
+
+
+def test_plan_specs_give_none_lang_to_the_shortest_lines():
+    targets, selector = _selector()
+
+    specs = plan_specs(selector, targets, feasibility_mask(targets, "A3"), 2000, 0.02, random.Random(0))
+
+    longest_none = max(s.length[1] for s in specs if s.lang == "none")
+    shortest_letters = sorted(s.length[1] for s in specs if s.lang != "none")
+    assert longest_none <= shortest_letters[len(shortest_letters) // 10]
+
+
+def test_plan_specs_only_use_feasible_cells():
+    targets, selector = _selector()
+    mask = feasibility_mask(targets, "A3")
+    axes = targets.axes
+
+    specs = plan_specs(selector, targets, mask, 2000, 0.02, random.Random(1))
+
+    for s in specs:
+        cell = (axes["font"].bins.index(s.font), axes["style"].bins.index(s.style),
+                axes["size"].bins.index(f"{s.size:.1f}"), axes["length"].bins.index(f"{s.length[0]}-{s.length[1]}"))
+        assert mask[cell]
+
+
+def test_numbered_lines_have_room_for_their_number():
+    targets, selector = _selector()
+
+    specs = plan_specs(selector, targets, feasibility_mask(targets, "A3"), 2000, 0.02, random.Random(2))
+
+    numbered = [s for s in specs if s.digits]
+    assert numbered
+    assert all(s.digits <= s.length[1] - 2 and s.lang != "none" for s in numbered)
+
+
+# --- текст -------------------------------------------------------------------
+
+@pytest.mark.parametrize("lang", ["ru", "en"])
+@pytest.mark.parametrize("length", [(1, 10), (41, 50), (121, 130), (241, 250)])
+def test_letter_lines_fit_bin_and_language(lang, length):
+    rng = random.Random(3)
+    source = TextSource(3)
+
+    for _ in range(20):
+        text = make_text(_spec(lang=lang, length=length), source, [1 / 25] * 25, rng)
+        features = text_features(text)
+        assert length[0] <= features.length <= length[1]
+        assert features.lang == lang
+        assert features.number_digits == ()
+
+
+def test_letter_line_carries_its_number_as_a_separate_word():
+    rng = random.Random(4)
+
+    text = make_text(_spec(digits=20, length=(51, 60)), TextSource(4), [1 / 25] * 25, rng)
+
+    assert 20 in text_features(text).number_digits
+    assert 51 <= len(text) <= 60
+
+
+@pytest.mark.parametrize("length", [(1, 10), (71, 80), (241, 250)])
+def test_numeric_lines_have_no_letters_and_fit_bin(length):
+    rng = random.Random(5)
+
+    for _ in range(20):
+        text = make_text(_spec(lang="none", length=length), TextSource(5), [1 / 25] * 25, rng)
+        features = text_features(text)
+        assert features.lang == "none"
+        assert features.has_number
+        assert length[0] <= features.length <= length[1]
+
+
+# --- страницы ----------------------------------------------------------------
+
+def test_page_class_picks_smallest_sheet_that_fits():
+    assert page_class(300, "A3") == ("A4", "portrait")
+    assert page_class(600, "A3") == ("A4", "landscape")
+    assert page_class(700, "A3") == ("A3", "landscape")  # A4 альбомная -- только с запасом 15 %
+    assert page_class(1000, "A3") == ("A3", "landscape")
+    assert page_class(1000, "A4") is None
+    assert page_class(5000, "A3") is None
+
+
+def test_build_line_docs_one_paragraph_per_line_with_exact_style(tmp_path: Path):
+    lines = [
+        (_spec(font="PT Serif", style="bold_italic", size=12.5, underline=True), "Короткая строка"),
+        (_spec(font="Carlito", size=8.0, length=(241, 250)), "w" * 60 + " " + "x" * 60 + " " + "y" * 60),
+    ]
+
+    paths, skipped = build_line_docs(lines, tmp_path, 7, "A3", [], random.Random(0))
+
+    assert skipped == 0
+    texts = {}
+    for path in paths:
+        doc = Document(str(path))
+        for p in doc.paragraphs:
+            run = p.runs[0]
+            assert len(p.runs) == 1
+            texts[p.text] = (run.font.name, run.font.size.pt, run.font.bold, run.font.italic, run.font.underline)
+    assert texts["Короткая строка"] == ("PT Serif", 12.5, True, True, True)
+    assert {p.name for p in paths} == {"0007_lines_A4_portrait.docx", "0007_lines_A3_landscape.docx"}
+
+
+def test_estimate_width_uses_measured_char_width():
+    spec = _spec(font="Liberation Mono", size=10.0)
+
+    assert estimate_width_pt("a" * 100, spec) == pytest.approx(100 * 0.608 * 10)
+
+
+# --- продолжение с нужной фазы ------------------------------------------------
+
+def test_starting_phase_follows_last_batch_summary(tmp_path: Path):
+    from types import SimpleNamespace
+
+    from docgen.balance.run import starting_phase
+
+    run = SimpleNamespace(out_dir=tmp_path, cfg=BalancerConfig())
+    assert starting_phase(run) == 1
+
+    (tmp_path / "batches" / "0000").mkdir(parents=True)
+    (tmp_path / "batches" / "0000" / "summary.json").write_text(json.dumps(
+        {"phase": 1, "extracted": 1000, "accepted": 500}))
+    assert starting_phase(run) == 1
+
+    (tmp_path / "batches" / "0001").mkdir()
+    (tmp_path / "batches" / "0001" / "summary.json").write_text(json.dumps(
+        {"phase": 1, "extracted": 1000, "accepted": 30}))
+    assert starting_phase(run) == 2

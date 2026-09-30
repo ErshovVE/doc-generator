@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+import json
+import math
 import random
 from collections import Counter
 from dataclasses import dataclass, field
@@ -23,15 +25,27 @@ from ..convert import find_soffice
 from .config import BalancerConfig
 from .extract import pdf_candidates
 from .feasibility import feasibility_mask
+from .line_pages import build_line_docs
+from .line_plan import plan_specs
+from .line_text import TextSource, make_text
 from .output import DatasetWriter, meta_features
 from .planner import NUMBERS_PER_LINE, generation_shares, plan_joint, required_lines
 from .reference import load_reference
 from .selector import Selector
-from .sources import batch_dir, discover, ensure_pdfs, generate_batch, next_batch, phase1_app_config
+from .sources import batch_dir, batch_sources, discover, ensure_pdfs, generate_batch, next_batch, phase1_app_config
 from .state import BalanceState, evaluate
 from .targets import Targets
 
 INGEST_BATCH = -1  # строки из уже готовых документов
+INGEST_PHASE = 0
+# Сдвиг сида пакетов: иначе пакет 0 с --seed 42 повторял бы тексты документов,
+# сгенерированных обычным docgen.generate с тем же сидом (например, разведки).
+BATCH_SEED_OFFSET = 1_000_000
+LINES_PER_PAGE = 40  # фаза 2: оценка строк на странице для размера пакета
+PHASE2_OVERSAMPLE = 1.15  # часть строк теряется (не собрался текст, подмена шрифта)
+# В самом конце квоты почти заполнены и выход падает сам по себе -- поэтому
+# стоп не по одному слабому пакету, а по нескольким подряд (или по пустому).
+PHASE2_LOW_YIELD_BATCHES = 3
 
 
 @dataclass
@@ -133,39 +147,108 @@ def write_report(run: Run, total: BalanceState) -> bool:
 
 def ingest_existing(run: Run) -> None:
     """Уже готовые документы: balancer.sources и прошлые пакеты."""
-    paths = [Path(p) for p in run.cfg.sources] + [run.out_dir / "batches"]
+    paths = [Path(p) for p in run.cfg.sources] + batch_sources(run.out_dir)
     docs = discover(paths)
     if not docs:
         return
     pdfs, errors = ensure_pdfs(docs, run.out_dir / "sources_pdf", run.soffice, run.parallel)
     for error in errors:
         log(f"WARNING: {error}")
-    extracted, accepted = harvest(run, pdfs, phase=1, batch=INGEST_BATCH)
+    extracted, accepted = harvest(run, pdfs, phase=INGEST_PHASE, batch=INGEST_BATCH)
     log(f"existing documents: {len(docs)} ({len(pdfs)} PDF), extracted {extracted} new lines, accepted {accepted}; "
         f"total accepted {run.selector.generated.n_lines}/{run.cfg.n_lines}")
 
 
-def phase1_loop(run: Run) -> None:
+def write_summary(folder: Path, phase: int, extracted: int, accepted: int) -> None:
+    data = {"phase": phase, "extracted": extracted, "accepted": accepted}
+    (folder / "summary.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def starting_phase(run: Run) -> int:
+    """Фаза по последнему завершённому пакету: после пакета фазы 2 или пакета
+    фазы 1 с выходом ниже порога -- сразу фаза 2, без лишнего пакета фазы 1."""
+    summaries = sorted((run.out_dir / "batches").glob("*/summary.json"))
+    if not summaries:
+        return 1
+    last = json.loads(summaries[-1].read_text(encoding="utf-8"))
+    rate = last["accepted"] / last["extracted"] if last["extracted"] else 0.0
+    return 2 if last["phase"] == 2 or rate < run.cfg.phase_switch_yield else 1
+
+
+def run_batch(run: Run, phase: int, batch: int, docx: List[Path], note: str) -> float:
+    folder = batch_dir(run.out_dir, batch)
+    pdfs, errors = ensure_pdfs(discover(docx), folder / "pdf", run.soffice, run.parallel)
+    for error in errors:
+        log(f"WARNING: {error}")
+    extracted, accepted = harvest(run, pdfs, phase=phase, batch=batch)
+    write_summary(folder, phase, extracted, accepted)
+    write_state(run)
+    rate = accepted / extracted if extracted else 0.0
+    log(f"phase {phase} batch {batch:04d}: {len(docx)} docs{note}, extracted {extracted}, accepted {accepted} "
+        f"(yield {rate:.1%}); total {run.selector.generated.n_lines}/{run.cfg.n_lines}")
+    return rate
+
+
+def phase1_loop(run: Run) -> bool:
+    """True -- пора в фазу 2."""
     while not run.selector.done:
-        if not run.soffice:
-            log("STOP - LibreOffice (soffice) not found: run inside the Docker image (docs/BALANCER_PLAN.md)")
-            return
         batch = next_batch(run.out_dir)
-        folder = batch_dir(run.out_dir, batch)
-        seed = None if run.seed is None else run.seed + batch * 1000
-        docx = generate_batch(phase1_app_config(run.app, run.cfg, seed), folder / "docx", batch, run.parallel)
-        pdfs, errors = ensure_pdfs(discover(docx), folder / "pdf", run.soffice, run.parallel)
-        for error in errors:
-            log(f"WARNING: {error}")
-        extracted, accepted = harvest(run, pdfs, phase=1, batch=batch)
-        write_state(run)
-        rate = accepted / extracted if extracted else 0.0
-        log(f"batch {batch:04d}: {len(docx)} docs, extracted {extracted}, accepted {accepted} "
-            f"(yield {rate:.1%}); total {run.selector.generated.n_lines}/{run.cfg.n_lines}")
-        if rate < run.cfg.phase_switch_yield and not run.selector.done:
-            log(f"yield below {run.cfg.phase_switch_yield:.0%} -> phase 2 (targeted line pages) is next; "
-                "it is not implemented yet -- stopping, a rerun continues from here")
+        seed = None if run.seed is None else run.seed + BATCH_SEED_OFFSET + batch * 1000
+        docx = generate_batch(phase1_app_config(run.app, run.cfg, seed),
+                              batch_dir(run.out_dir, batch) / "docx", batch, run.parallel)
+        if run_batch(run, 1, batch, docx, "") < run.cfg.phase_switch_yield:
+            log(f"yield below {run.cfg.phase_switch_yield:.0%} -> phase 2 (targeted line pages)")
+            return True
+    return False
+
+
+def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> List[tuple]:
+    specs = plan_specs(run.selector, run.targets, feasibility_mask(run.targets, run.cfg.max_page), n,
+                       run.cfg.underline, rng)
+    remaining = run.selector.remaining("number_digits")
+    digit_shares = [r / sum(remaining) if sum(remaining) else 1.0 for r in remaining]
+    lines = []
+    for spec in specs:
+        text = make_text(spec, source, digit_shares, rng)
+        if text is None:
+            run.rejected["no_text_for_spec"] += 1
+        else:
+            lines.append((spec, text))
+    return lines
+
+
+def phase2_loop(run: Run) -> None:
+    per_batch = run.cfg.pages_per_batch * LINES_PER_PAGE
+    low_in_a_row = 0
+    while not run.selector.done:
+        batch = next_batch(run.out_dir)
+        seed = None if run.seed is None else run.seed + BATCH_SEED_OFFSET + batch * 1000
+        rng = random.Random(seed)
+        n = math.ceil(min(sum(run.selector.remaining("length")), per_batch) * PHASE2_OVERSAMPLE)
+        lines = phase2_texts(run, n, rng, TextSource(seed))
+        docx, skipped = build_line_docs(lines, batch_dir(run.out_dir, batch) / "docx", batch, run.cfg.max_page,
+                                        run.app.style.paragraph.color_palette, rng)
+        run.rejected["does_not_fit_page"] += skipped
+        before = run.selector.generated.n_lines
+        rate = run_batch(run, 2, batch, docx, f", {len(lines)} planned lines")
+        low_in_a_row = low_in_a_row + 1 if rate < run.cfg.phase2_min_yield else 0
+        if run.selector.generated.n_lines == before or low_in_a_row >= PHASE2_LOW_YIELD_BATCHES:
+            blocked = ", ".join(f"{axis} {n}" for axis, n in run.selector.blocked_by.most_common(4))
+            log(f"STOP - phase 2 yield below {run.cfg.phase2_min_yield:.0%} {low_in_a_row} batch(es) in a row "
+                f"or nothing accepted; quota blocked by: {blocked or '-'}; "
+                f"rejections: {dict(run.selector.rejections + run.rejected)}")
             return
+
+
+def generate(run: Run) -> None:
+    if run.selector.done:
+        return
+    if not run.soffice:
+        log("STOP - LibreOffice (soffice) not found: run inside the Docker image (docs/BALANCER_PLAN.md)")
+        return
+    if starting_phase(run) == 1 and not phase1_loop(run):
+        return
+    phase2_loop(run)
 
 
 def restore_generated(run: Run) -> None:
@@ -187,6 +270,6 @@ def load_start(cfg: BalancerConfig, targets: Targets) -> BalanceState:
 def make_run(cfg: BalancerConfig, app: AppConfig, targets: Targets, reference: BalanceState,
              pdf_extract: ModuleType, parallel: int, seed: Optional[int]) -> Run:
     writer = DatasetWriter(Path(cfg.output_dir))
-    selector = Selector(targets, reference, cfg.n_lines, NUMBERS_PER_LINE)
+    selector = Selector(targets, reference, cfg.n_lines, NUMBERS_PER_LINE, cfg.tolerance_pp)
     return Run(cfg, app, targets, reference, selector, writer, pdf_extract, find_soffice(), parallel, seed,
                random.Random(seed))

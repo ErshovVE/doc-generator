@@ -54,6 +54,17 @@ def test_discover_pairs_docx_and_pdf_by_name(tmp_path: Path):
     assert docs["c"].docx is None
 
 
+def test_discover_keeps_same_named_docs_from_different_sources_apart(tmp_path: Path):
+    for source in ("recon", "batch"):
+        (tmp_path / source / "pdf").mkdir(parents=True)
+        (tmp_path / source / "pdf" / "0000_fake_seed42.pdf").write_text(source)
+
+    docs = discover([tmp_path / "recon", tmp_path / "batch"])
+
+    assert len(docs) == 2
+    assert {d.pdf.parent.parent.name for d in docs} == {"recon", "batch"}
+
+
 def test_discover_ignores_missing_paths(tmp_path: Path):
     assert discover([tmp_path / "nope"]) == []
 
@@ -185,3 +196,46 @@ def test_pdf_candidates_read_style_and_filter_junk(tmp_path: Path):
     assert (bold.font, bold.size, bold.style, bold.number_digits) == ("Carlito", 12.0, "bold", (4,))
     assert by_text["Symbol line"].features.font is None  # не из списка -> отбор откажет
     assert by_text["Bold line 2024"].crop.shape[0] > 0
+
+
+@pytest.mark.skipif(not (OCR_MARKUP / "backend" / "pdf_extract.py").exists(), reason="ocr_markup not checked out")
+def test_run_takes_existing_pdfs_first_and_does_not_count_them_twice(tmp_path: Path, monkeypatch):
+    from docgen.balance.extract import load_pdf_extract
+    from docgen.balance.run import generate, ingest_existing, make_run, restore_generated, write_report, write_state
+    from docgen.balance.state import BalanceState
+    from docgen.balance.targets import build_targets
+
+    sources = tmp_path / "ready" / "pdf"
+    sources.mkdir(parents=True)
+    (sources / "a.pdf").write_bytes(_styled_pdf([
+        ("Hello world", "Carlito-Regular", 10, 340),
+        ("Привет", "Carlito-Bold", 12, 280),
+        ("OpenSymbol line", "OpenSymbol", 10, 220),
+    ]))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("docgen.balance.run.find_soffice", lambda: None)
+    cfg = BalancerConfig(n_lines=50, sources=[str(tmp_path / "ready")], output_dir=str(tmp_path / "out"),
+                         fonts=["Carlito"])
+    targets = build_targets(cfg)
+    pdf_extract = load_pdf_extract(str(OCR_MARKUP))
+
+    def one_run():
+        run = make_run(cfg, AppConfig(), targets, BalanceState.empty(targets), pdf_extract, 1, 0)
+        restore_generated(run)
+        ingest_existing(run)
+        generate(run)  # без LibreOffice -- останавливается, ничего не ломая
+        total = write_state(run)
+        run.writer.close()
+        write_report(run, total)
+        return run
+
+    first = one_run()
+    second = one_run()
+
+    assert first.selector.generated.n_lines == 2  # строка шрифтом OpenSymbol -- не из списка, отказ
+    assert second.selector.generated.n_lines == first.selector.generated.n_lines
+    dataset = (tmp_path / "out" / "dataset.tsv").read_text(encoding="utf-8").splitlines()
+    assert len(dataset) == first.selector.generated.n_lines
+    assert (tmp_path / "out" / "harvested.txt").read_text(encoding="utf-8").strip() == "ready/pdf/a.pdf"
+    assert (tmp_path / "out" / "balance_report.yaml").exists()
+    assert json.loads((tmp_path / "out" / "balance_state.json").read_text(encoding="utf-8"))["n_lines"] == len(dataset)

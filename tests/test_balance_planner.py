@@ -209,3 +209,19 @@ def test_apportion_sums_exactly_to_total():
     assert apportion([0.1] * 10, 3) == [1, 1, 1, 0, 0, 0, 0, 0, 0, 0]
     assert sum(apportion([1 / 3] * 3, 100)) == 100
     assert apportion([0.475, 0.475, 0.05], 1000) == [475, 475, 50]
+
+
+def test_selector_number_digits_follow_share_not_a_fixed_count():
+    targets = _targets()
+    selector = Selector(targets, BalanceState.empty(targets), n_lines=10_000, numbers_per_line=1.0)
+    digits = targets.axes["number_digits"]
+
+    # три числа по 3 цифры в пустом датасете -- бин «3» сразу выше доли 1/25
+    # от всех чисел даже с запасом: отказ; по одному числу каждой длины -- ок
+    many_threes = _line(number_digits=(3, 3, 3), length=15)
+    assert not selector.offer(targets.locate(many_threes))
+    for d in range(1, 26):
+        assert selector.offer(targets.locate(_line(number_digits=(d,), length=15, size=8.0 + (d % 5))))
+    counts = selector.generated.counts["number_digits"][: len(digits.bins)]
+    assert counts == [1] * 25
+    assert sum(selector.remaining("number_digits")) >= 0
