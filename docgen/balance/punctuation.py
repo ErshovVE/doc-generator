@@ -95,12 +95,11 @@ def _place(words: List[str], mark: str, lang: str, rng: random.Random) -> bool:
         return _join(words, "-", rng)
     if mark == "/":
         return _join(words, "/", rng)
-    if mark in "№+" and numbers:
-        i = rng.choice(numbers)
-        words[i] = ("№ " if mark == "№" else "+") + words[i]
-        return True
-    if mark == "%" and numbers:
-        words[rng.choice(numbers)] += "%"
+    # у одного числа -- один знак: «№ 12», «+7», «15%», но не «№ 628%»
+    plain = [i for i in numbers if words[i].isdigit()]
+    if mark in "№+%" and plain:
+        i = rng.choice(plain)
+        words[i] = words[i] + "%" if mark == "%" else ("№ " if mark == "№" else "+") + words[i]
         return True
     return False
 

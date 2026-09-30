@@ -73,10 +73,12 @@ def test_number_marks_need_a_number():
     rng = random.Random(3)
 
     _, skipped = decorate(["alpha", "beta"], "en", ["№", "%"], None, False, rng)
-    text, ok = decorate(["alpha", "12", "beta"], "en", ["№", "%"], None, False, rng)
+    text, ok = decorate(["alpha", "12", "beta", "7"], "en", ["№", "%"], None, False, rng)
+    _, one_number = decorate(["alpha", "12"], "en", ["№", "%"], None, False, rng)
 
     assert skipped == ["№", "%"]
-    assert ok == [] and "№ 12" in text and "%" in text
+    assert ok == [] and "№ " in text and "%" in text
+    assert one_number == ["%"]  # у одного числа -- один знак, не «№ 12%»
 
 
 def test_combo_with_closing_quote_opens_it_first():

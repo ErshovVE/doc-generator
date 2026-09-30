@@ -61,7 +61,7 @@ class PunctuationTarget:
 @dataclass
 class AlphabetTarget:
     file: Optional[str] = None  # полный алфавит модели (все символы файла); None -- ru + en + цифры + знаки
-    char_floor: float = 0.1  # символ -- не реже этой доли от средней частоты символа своей группы
+    char_floor: float = 0.05  # символ -- не реже этой доли от средней частоты символа своей группы
     caps_line_share: float = 0.03  # строки КАПСОМ: иначе заглавных Ъ, Ы, Ь не бывает
 
 
