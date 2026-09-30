@@ -13,6 +13,8 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import sys
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
@@ -21,6 +23,7 @@ from .config import load_balancer_config
 from .extract import load_pdf_extract
 from .run import check_plan, generate, ingest_existing, load_start, log, make_run, restore_generated, write_report, write_state
 from .targets import build_targets
+from .timing import append_run, fmt_duration, timing_report
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -55,17 +58,26 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     pdf_extract = None if args.report_only else load_pdf_extract(cfg.ocr_markup_path)
     run = make_run(cfg, load_config(args.config), targets, reference, pdf_extract, args.parallel, args.seed)
+    started, clock = datetime.now(), time.monotonic()
+    lines_before = 0
     try:
         restore_generated(run)
+        lines_before = run.selector.generated.n_lines
         if not args.report_only and not run.selector.done:
             ingest_existing(run)
             generate(run)
     finally:
         total = write_state(run)
         run.writer.close()
-    log(f"done: {run.selector.generated.n_lines}/{cfg.n_lines} lines in {run.out_dir / 'dataset.tsv'}")
-    balanced = write_report(run, total)
-    log("BALANCED" if balanced else "not balanced yet -- see balance_report.yaml")
+    elapsed = time.monotonic() - clock
+    added = run.selector.generated.n_lines - lines_before
+    log(f"done: {run.selector.generated.n_lines}/{cfg.n_lines} lines in {run.out_dir / 'dataset.tsv'} "
+        f"(+{added} in {fmt_duration(elapsed)})")
+    timing = timing_report(run.out_dir, None if args.report_only else elapsed, 0 if args.report_only else added)
+    balanced = write_report(run, total, timing)
+    append_run(run.out_dir, started, elapsed, lines_before, run.selector.generated.n_lines,
+               "report-only" if args.report_only else "generate")
+    log("BALANCED" if balanced else "not balanced yet -- see balance_report.yaml / balance_report.html")
     return 0 if balanced else 1
 
 

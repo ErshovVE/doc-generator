@@ -26,6 +26,7 @@ from .config import BalancerConfig
 from .alphabet import Alphabet, CharStats, load_alphabet
 from .extract import pdf_candidates
 from .html_report import write_html
+from .timing import Progress, Stopwatch, fmt_duration
 from .feasibility import feasibility_mask
 from .line_pages import build_line_docs
 from .line_plan import TextPolicy, plan_specs
@@ -65,6 +66,7 @@ class Run:
     rng: random.Random
     rejected: Counter = field(default_factory=Counter)
     alphabet: Alphabet = field(default_factory=lambda: load_alphabet(None))
+    progress: Optional[Progress] = None
 
     @property
     def out_dir(self) -> Path:
@@ -103,19 +105,25 @@ def check_plan(cfg: BalancerConfig, targets: Targets, reference: BalanceState) -
 
 
 def harvest(run: Run, pdfs: List[Path], phase: int, batch: int) -> Tuple[int, int]:
-    """Отбор строк из PDF, ещё не прошедших отбор. (извлечено, принято)."""
+    """Отбор строк из PDF, ещё не прошедших отбор. (извлечено, принято).
+    После каждого PDF -- строка прогресса: сколько принято, скорость, сколько осталось."""
+    todo = [pdf for pdf in pdfs if source_id(pdf) not in run.writer.harvested]
     extracted = accepted = 0
-    for pdf in pdfs:
+    for k, pdf in enumerate(todo, start=1):
         source = source_id(pdf)
-        if source in run.writer.harvested:
-            continue
+        pdf_extracted = pdf_accepted = 0
         for candidate in pdf_candidates(pdf, run.pdf_extract, run.cfg.fonts, run.rng, run.rejected):
-            extracted += 1
+            pdf_extracted += 1
             if run.selector.offer(run.targets.locate(candidate.features)):
                 run.writer.add(candidate, phase, batch, source)
                 count_chars(run.selector.generated, candidate.text)
-                accepted += 1
+                pdf_accepted += 1
         run.writer.mark_harvested(source)
+        extracted += pdf_extracted
+        accepted += pdf_accepted
+        if run.progress:
+            log(f"  pdf {k}/{len(todo)} {pdf.name}: +{pdf_accepted} of {pdf_extracted} | "
+                + run.progress.line(run.selector.generated.n_lines))
         if run.selector.done:
             break
     return extracted, accepted
@@ -149,7 +157,7 @@ def char_report(run: Run, total: BalanceState) -> Tuple[dict, bool]:
     return data, all(cov.ok for cov in coverage)
 
 
-def write_report(run: Run, total: BalanceState) -> bool:
+def write_report(run: Run, total: BalanceState, timing: Optional[dict] = None) -> bool:
     reports = evaluate(total, run.targets, run.cfg.tolerance_pp, run.cfg.hard_limit_pp)
     data = {
         "n_lines_generated": run.selector.generated.n_lines,
@@ -168,6 +176,11 @@ def write_report(run: Run, total: BalanceState) -> bool:
         log(f"  {r.axis:14s} {r.status:5s} max dev {r.max_dev_pp:5.2f} pp, TV {r.tv:.3f}{note}")
     chars, chars_ok = char_report(run, total)
     data["chars"] = chars
+    if timing:
+        data["timing"] = timing
+        stages = ", ".join(f"{k} {fmt_duration(v)}" for k, v in timing["stage_seconds"].items())
+        log(f"  time: {timing['duration']} over {timing['runs']} run(s), {timing['lines_added']} lines added, "
+            f"{timing['lines_per_minute'] or 0:.0f} lines/min; batch stages: {stages}")
     data["balanced"] = chars_ok and all(r.status in ("ok", "empty") for r in reports if r.axis != "underline")
     with open(run.out_dir / "balance_report.yaml", "w", encoding="utf-8") as f:
         yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
@@ -197,16 +210,20 @@ def ingest_existing(run: Run) -> None:
     docs = discover(paths)
     if not docs:
         return
-    pdfs, errors = ensure_pdfs(docs, run.out_dir / "sources_pdf", run.soffice, run.parallel)
+    watch = Stopwatch()
+    with watch.stage("convert"):
+        pdfs, errors = ensure_pdfs(docs, run.out_dir / "sources_pdf", run.soffice, run.parallel)
     for error in errors:
         log(f"WARNING: {error}")
-    extracted, accepted = harvest(run, pdfs, phase=INGEST_PHASE, batch=INGEST_BATCH)
-    log(f"existing documents: {len(docs)} ({len(pdfs)} PDF), extracted {extracted} new lines, accepted {accepted}; "
-        f"total accepted {run.selector.generated.n_lines}/{run.cfg.n_lines}")
+    with watch.stage("harvest"):
+        extracted, accepted = harvest(run, pdfs, phase=INGEST_PHASE, batch=INGEST_BATCH)
+    log(f"existing documents: {len(docs)} ({len(pdfs)} PDF), extracted {extracted} new lines, accepted {accepted} "
+        f"[{watch.summary()}]; total accepted {run.selector.generated.n_lines}/{run.cfg.n_lines}")
 
 
-def write_summary(folder: Path, phase: int, extracted: int, accepted: int) -> None:
-    data = {"phase": phase, "extracted": extracted, "accepted": accepted}
+def write_summary(folder: Path, phase: int, extracted: int, accepted: int, watch: Stopwatch) -> None:
+    seconds = {name: round(sec, 1) for name, sec in watch.seconds.items()}
+    data = {"phase": phase, "extracted": extracted, "accepted": accepted, "seconds": seconds}
     (folder / "summary.json").write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -221,17 +238,19 @@ def starting_phase(run: Run) -> int:
     return 2 if last["phase"] == 2 or rate < run.cfg.phase_switch_yield else 1
 
 
-def run_batch(run: Run, phase: int, batch: int, docx: List[Path], note: str) -> float:
+def run_batch(run: Run, phase: int, batch: int, docx: List[Path], note: str, watch: Stopwatch) -> float:
     folder = batch_dir(run.out_dir, batch)
-    pdfs, errors = ensure_pdfs(discover(docx), folder / "pdf", run.soffice, run.parallel)
+    with watch.stage("convert"):
+        pdfs, errors = ensure_pdfs(discover(docx), folder / "pdf", run.soffice, run.parallel)
     for error in errors:
         log(f"WARNING: {error}")
-    extracted, accepted = harvest(run, pdfs, phase=phase, batch=batch)
-    write_summary(folder, phase, extracted, accepted)
+    with watch.stage("harvest"):
+        extracted, accepted = harvest(run, pdfs, phase=phase, batch=batch)
+    write_summary(folder, phase, extracted, accepted, watch)
     write_state(run)
     rate = accepted / extracted if extracted else 0.0
     log(f"phase {phase} batch {batch:04d}: {len(docx)} docs{note}, extracted {extracted}, accepted {accepted} "
-        f"(yield {rate:.1%}); total {run.selector.generated.n_lines}/{run.cfg.n_lines}")
+        f"(yield {rate:.1%}) [{watch.summary()}]; " + run.progress.line(run.selector.generated.n_lines))
     return rate
 
 
@@ -240,9 +259,11 @@ def phase1_loop(run: Run) -> bool:
     while not run.selector.done:
         batch = next_batch(run.out_dir)
         seed = None if run.seed is None else run.seed + BATCH_SEED_OFFSET + batch * 1000
-        docx = generate_batch(phase1_app_config(run.app, run.cfg, seed),
-                              batch_dir(run.out_dir, batch) / "docx", batch, run.parallel)
-        if run_batch(run, 1, batch, docx, "") < run.cfg.phase_switch_yield:
+        watch = Stopwatch()
+        with watch.stage("generate"):
+            docx = generate_batch(phase1_app_config(run.app, run.cfg, seed),
+                                  batch_dir(run.out_dir, batch) / "docx", batch, run.parallel)
+        if run_batch(run, 1, batch, docx, "", watch) < run.cfg.phase_switch_yield:
             log(f"yield below {run.cfg.phase_switch_yield:.0%} -> phase 2 (targeted line pages)")
             return True
     return False
@@ -278,12 +299,14 @@ def phase2_loop(run: Run) -> None:
         seed = None if run.seed is None else run.seed + BATCH_SEED_OFFSET + batch * 1000
         rng = random.Random(seed)
         n = math.ceil(min(sum(run.selector.remaining("length")), per_batch) * PHASE2_OVERSAMPLE)
-        lines = phase2_texts(run, n, rng, TextSource(seed))
-        docx, skipped = build_line_docs(lines, batch_dir(run.out_dir, batch) / "docx", batch, run.cfg.max_page,
-                                        run.app.style.paragraph.color_palette, rng)
+        watch = Stopwatch()
+        with watch.stage("generate"):
+            lines = phase2_texts(run, n, rng, TextSource(seed))
+            docx, skipped = build_line_docs(lines, batch_dir(run.out_dir, batch) / "docx", batch,
+                                            run.cfg.max_page, run.app.style.paragraph.color_palette, rng)
         run.rejected["does_not_fit_page"] += skipped
         before = run.selector.generated.n_lines
-        rate = run_batch(run, 2, batch, docx, f", {len(lines)} planned lines")
+        rate = run_batch(run, 2, batch, docx, f", {len(lines)} planned lines", watch)
         low_in_a_row = low_in_a_row + 1 if rate < run.cfg.phase2_min_yield else 0
         if run.selector.generated.n_lines == before or low_in_a_row >= PHASE2_LOW_YIELD_BATCHES:
             blocked = ", ".join(f"{axis} {n}" for axis, n in run.selector.blocked_by.most_common(4))
@@ -308,6 +331,7 @@ def restore_generated(run: Run) -> None:
     for record in run.writer.meta_records():
         run.selector.restore(run.targets.locate(meta_features(record)))
         count_chars(run.selector.generated, record["text"])
+    run.progress = Progress(run.cfg.n_lines, run.selector.generated.n_lines)
     if run.selector.generated.n_lines:
         log(f"continuing: {run.selector.generated.n_lines} lines already accepted in {run.out_dir}")
 

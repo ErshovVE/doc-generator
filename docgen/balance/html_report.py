@@ -212,6 +212,21 @@ def _summary_table(axes: dict, chars: dict) -> str:
             + "".join(rows) + "</table>")
 
 
+_STAGE_NAMES = {"generate": "генерация docx", "convert": "конвертация в PDF", "harvest": "отбор строк и кропы"}
+
+
+def _timing_table(timing: Optional[dict]) -> str:
+    if not timing or not timing["seconds"]:
+        return ('<p class="note">Время генерации ещё не записано: оно считается с запусков, где уже есть '
+                '<code>runs.jsonl</code>.</p>')
+    rows = "".join(f"<tr><td>{escape(_STAGE_NAMES.get(k, k))}</td><td>{v:.0f} с</td></tr>"
+                   for k, v in timing["stage_seconds"].items())
+    return (f'<h3>Время</h3><p class="note">{escape(timing["duration"])} за {timing["runs"]} запуск(а), '
+            f'добавлено {timing["lines_added"]} строк ({timing["lines_per_minute"] or 0:.0f} строк/мин). '
+            'Этапы пакетов (без готовых документов):</p>'
+            f'<table><tr><th>Этап</th><th>Всего</th></tr>{rows}</table>')
+
+
 def render(report: dict, length_by_phase: Dict[str, List[int]], length_floor: float, title: str) -> str:
     axes, chars = report["axes"], report.get("chars", {})
     balanced = report.get("balanced")
@@ -222,11 +237,14 @@ def render(report: dict, length_by_phase: Dict[str, List[int]], length_floor: fl
         (f"{worst:.2f} п.п.", "макс. отклонение по осям"),
         ("выровнено" if balanced else "не выровнено", "итог"),
     ]
+    timing = report.get("timing")
+    if timing and timing["seconds"]:
+        kpis.append((timing["duration"], f'время генерации, {timing["lines_per_minute"] or 0:.0f} строк/мин'))
     body = ['<main>', f"<h1>{escape(title)}</h1>",
             '<p class="sub">Итог балансировщика строк OCR: цель и факт по каждой оси.</p>',
             '<div class="kpis">' + "".join(f"<div class='kpi'><b>{escape(v)}</b><span>{escape(k)}</span></div>"
                                           for v, k in kpis) + "</div>",
-            "<h2>Сводка</h2>", _summary_table(axes, chars),
+            "<h2>Сводка</h2>", _summary_table(axes, chars), _timing_table(timing),
             "<h2>Оси</h2>", _legend([('style="background:var(--c-act)"', "факт"),
                                      ('style="background:var(--c-gray)"', "цель (горизонтальные)"),
                                      ('class="line"', "цель (столбцы)")])]
