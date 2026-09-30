@@ -3,9 +3,12 @@
 
 Каждая строка -- отдельный абзац с одним run'ом нужного шрифта, кегля и
 стиля, выравнивание влево, без отступов: строка не переносится, поэтому в
-PDF она -- ровно один text-объект. Строки раскладываются по документам
-по наименьшему листу, на который помещается строка (A4 книжная ... A3
-альбомная): лист не шире нужного, но и без переносов.
+PDF она -- ровно один text-объект. Весь пакет -- один документ на самом
+широком разрешённом листе (A3 альбомный): туда помещается любая строка, а
+размер листа на кропе строки не виден. Одна конвертация на пакет вместо
+трёх-четырёх -- в хвосте фазы 2, где пакеты по десятку строк, запуск
+LibreOffice и был основным временем. Строк в пакете -- сколько влезает в
+balancer.pages_per_batch страниц (по высоте строк); остальные -- в следующий.
 """
 from __future__ import annotations
 
@@ -30,6 +33,11 @@ _WIDTH_SAFETY = 0.85
 _PT_PER_MM = 72 / 25.4
 _BLACK = (0, 0, 0)
 _COLOR_PROBABILITY = 0.2  # доля строк не чёрным цветом (из палитры генератора)
+_SPACE_AFTER_PT = (0, 2, 4, 6)
+# Высота строки ~ кегль x 1.25 (межстрочный «одинарный» у шрифтов 1.15-1.2) + отбивка после.
+_LINE_HEIGHT = 1.25
+_PAGE_HEIGHT_MM = {("A4", "portrait"): 297, ("A4", "landscape"): 210, ("A3", "portrait"): 420,
+                   ("A3", "landscape"): 297}
 
 
 def estimate_width_pt(text: str, spec: LineSpec) -> float:
@@ -52,7 +60,7 @@ def _add_line(doc, spec: LineSpec, text: str, color: Tuple[int, int, int], rng: 
     fmt.alignment = WD_ALIGN_PARAGRAPH.LEFT
     fmt.left_indent = fmt.first_line_indent = Pt(0)
     fmt.space_before = Pt(0)
-    fmt.space_after = Pt(rng.choice([0, 2, 4, 6]))
+    fmt.space_after = Pt(rng.choice(_SPACE_AFTER_PT))
     fmt.line_spacing = 1.0
     run = paragraph.add_run(text)
     run.font.name = spec.font
@@ -63,30 +71,44 @@ def _add_line(doc, spec: LineSpec, text: str, color: Tuple[int, int, int], rng: 
     run.font.color.rgb = RGBColor(*color)
 
 
+def _line_height_pt(spec: LineSpec) -> float:
+    return spec.size * _LINE_HEIGHT + max(_SPACE_AFTER_PT)
+
+
+def fit_pages(lines: Sequence[Tuple[LineSpec, str]], sheet: Tuple[str, str], max_pages: int) -> int:
+    """Сколько первых строк влезает в max_pages листов sheet (с запасом по высоте)."""
+    page_pt = (_PAGE_HEIGHT_MM[sheet] - 2 * MIN_MARGIN_MM) * _PT_PER_MM
+    used, pages = 0.0, 1
+    for k, (spec, _) in enumerate(lines):
+        height = _line_height_pt(spec)
+        if used + height > page_pt:
+            pages, used = pages + 1, 0.0
+            if pages > max_pages:
+                return k
+        used += height
+    return len(lines)
+
+
 def build_line_docs(lines: Sequence[Tuple[LineSpec, str]], out_dir: Path, batch: int, max_page: str,
-                    palette: Sequence[Tuple[int, int, int]], rng: random.Random) -> Tuple[List[Path], int]:
-    """docx по листам; (пути, сколько строк не поместилось ни на один лист)."""
-    groups: Dict[Tuple[str, str], List[Tuple[LineSpec, str]]] = {}
-    skipped = 0
-    for spec, text in lines:
-        cls = page_class(estimate_width_pt(text, spec), max_page)
-        if cls is None:
-            skipped += 1
-            continue
-        groups.setdefault(cls, []).append((spec, text))
+                    palette: Sequence[Tuple[int, int, int]], rng: random.Random,
+                    max_pages: int) -> Tuple[List[Path], int, int]:
+    """Один docx на пакет. (пути, строк не влезло по ширине, строк не влезло в max_pages)."""
+    sheet = ("A3", "landscape") if max_page == "A3" else ("A4", "landscape")
+    fitting = [(spec, text) for spec, text in lines if page_class(estimate_width_pt(text, spec), max_page)]
+    too_wide = len(lines) - len(fitting)
+    keep = fit_pages(fitting, sheet, max_pages)
+    if not keep:
+        return [], too_wide, len(fitting)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for (size, orientation), group in sorted(groups.items()):
-        doc = Document()
-        section = doc.sections[0]
-        configure_page(section, size, orientation)
-        section.left_margin = section.right_margin = Mm(MIN_MARGIN_MM)
-        section.top_margin = section.bottom_margin = Mm(MIN_MARGIN_MM)
-        for spec, text in group:
-            color = rng.choice(list(palette)) if palette and rng.random() < _COLOR_PROBABILITY else _BLACK
-            _add_line(doc, spec, text, color, rng)
-        path = out_dir / f"{batch:04d}_lines_{size}_{orientation}.docx"
-        doc.save(str(path))
-        paths.append(path)
-    return paths, skipped
+    doc = Document()
+    section = doc.sections[0]
+    configure_page(section, *sheet)
+    section.left_margin = section.right_margin = Mm(MIN_MARGIN_MM)
+    section.top_margin = section.bottom_margin = Mm(MIN_MARGIN_MM)
+    for spec, text in fitting[:keep]:
+        color = rng.choice(list(palette)) if palette and rng.random() < _COLOR_PROBABILITY else _BLACK
+        _add_line(doc, spec, text, color, rng)
+    path = out_dir / f"{batch:04d}_lines_{sheet[0]}_{sheet[1]}.docx"
+    doc.save(str(path))
+    return [path], too_wide, len(fitting) - keep

@@ -44,7 +44,7 @@ INGEST_PHASE = 0
 # Сдвиг сида пакетов: иначе пакет 0 с --seed 42 повторял бы тексты документов,
 # сгенерированных обычным docgen.generate с тем же сидом (например, разведки).
 BATCH_SEED_OFFSET = 1_000_000
-LINES_PER_PAGE = 40  # фаза 2: оценка строк на странице для размера пакета
+LINES_PER_PAGE = 32  # фаза 2: строк на лист A3 альбомный (297 мм по высоте) при среднем кегле цели
 PHASE2_OVERSAMPLE = 1.15  # часть строк теряется (не собрался текст, подмена шрифта)
 # В самом конце квоты почти заполнены и выход падает сам по себе -- поэтому
 # стоп не по одному слабому пакету, а по нескольким подряд (или по пустому).
@@ -302,11 +302,14 @@ def phase2_loop(run: Run) -> None:
         watch = Stopwatch()
         with watch.stage("generate"):
             lines = phase2_texts(run, n, rng, TextSource(seed))
-            docx, skipped = build_line_docs(lines, batch_dir(run.out_dir, batch) / "docx", batch,
-                                            run.cfg.max_page, run.app.style.paragraph.color_palette, rng)
+            docx, skipped, deferred = build_line_docs(
+                lines, batch_dir(run.out_dir, batch) / "docx", batch, run.cfg.max_page,
+                run.app.style.paragraph.color_palette, rng, run.cfg.pages_per_batch)
         run.rejected["does_not_fit_page"] += skipped
         before = run.selector.generated.n_lines
-        rate = run_batch(run, 2, batch, docx, f", {len(lines)} planned lines", watch)
+        note = f", {len(lines) - skipped - deferred} lines" + (f" ({deferred} over the page limit -> next batch)"
+                                                               if deferred else "")
+        rate = run_batch(run, 2, batch, docx, note, watch)
         low_in_a_row = low_in_a_row + 1 if rate < run.cfg.phase2_min_yield else 0
         if run.selector.generated.n_lines == before or low_in_a_row >= PHASE2_LOW_YIELD_BATCHES:
             blocked = ", ".join(f"{axis} {n}" for axis, n in run.selector.blocked_by.most_common(4))

@@ -134,9 +134,9 @@ def test_build_line_docs_one_paragraph_per_line_with_exact_style(tmp_path: Path)
         (_spec(font="Carlito", size=8.0, length=(241, 250)), "w" * 60 + " " + "x" * 60 + " " + "y" * 60),
     ]
 
-    paths, skipped = build_line_docs(lines, tmp_path, 7, "A3", [], random.Random(0))
+    paths, skipped, deferred = build_line_docs(lines, tmp_path, 7, "A3", [], random.Random(0), max_pages=50)
 
-    assert skipped == 0
+    assert skipped == 0 and deferred == 0
     texts = {}
     for path in paths:
         doc = Document(str(path))
@@ -145,7 +145,7 @@ def test_build_line_docs_one_paragraph_per_line_with_exact_style(tmp_path: Path)
             assert len(p.runs) == 1
             texts[p.text] = (run.font.name, run.font.size.pt, run.font.bold, run.font.italic, run.font.underline)
     assert texts["Короткая строка"] == ("PT Serif", 12.5, True, True, True)
-    assert {p.name for p in paths} == {"0007_lines_A4_portrait.docx", "0007_lines_A3_landscape.docx"}
+    assert [p.name for p in paths] == ["0007_lines_A3_landscape.docx"]  # весь пакет -- один документ
 
 
 def test_estimate_width_uses_measured_char_width():
@@ -173,3 +173,22 @@ def test_starting_phase_follows_last_batch_summary(tmp_path: Path):
     (tmp_path / "batches" / "0001" / "summary.json").write_text(json.dumps(
         {"phase": 1, "extracted": 1000, "accepted": 30}))
     assert starting_phase(run) == 2
+
+
+def test_build_line_docs_keeps_within_page_limit_and_defers_the_rest(tmp_path: Path):
+    from docgen.balance.line_pages import fit_pages
+
+    lines = [(_spec(size=24.0), "Строка крупным кеглем")] * 200  # ~34 pt на строку, ~22 строки на лист A3
+
+    per_two_pages = fit_pages(lines, ("A3", "landscape"), 2)
+    paths, skipped, deferred = build_line_docs(lines, tmp_path, 1, "A3", [], random.Random(0), max_pages=2)
+
+    assert 30 < per_two_pages < 60
+    assert deferred == 200 - per_two_pages and skipped == 0
+    assert len(Document(str(paths[0])).paragraphs) == per_two_pages
+
+
+def test_build_line_docs_uses_a4_landscape_when_a3_not_allowed(tmp_path: Path):
+    paths, _, _ = build_line_docs([(_spec(), "Строка")], tmp_path, 3, "A4", [], random.Random(0), max_pages=50)
+
+    assert paths[0].name == "0003_lines_A4_landscape.docx"
