@@ -39,12 +39,13 @@ _LANDSCAPE_WIDTH_MM = {"A4": 297.0, "A3": 420.0}
 MIN_MARGIN_MM = 10.0
 # Запас на разброс ширины конкретных слов вокруг средней.
 FIT_SAFETY = 0.95
-_PT_PER_MM = 72 / 25.4
+PT_PER_MM = 72 / 25.4
+
 
 
 def usable_width_pt(max_page: str) -> float:
     """Полезная ширина самого широкого разрешённого листа (альбомная ориентация)."""
-    return (_LANDSCAPE_WIDTH_MM[max_page] - 2 * MIN_MARGIN_MM) * _PT_PER_MM
+    return (_LANDSCAPE_WIDTH_MM[max_page] - 2 * MIN_MARGIN_MM) * PT_PER_MM
 
 
 def max_chars(

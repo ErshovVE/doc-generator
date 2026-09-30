@@ -19,11 +19,18 @@ from pathlib import Path
 from typing import List, Optional
 
 from ..config import load_config
-from .config import load_balancer_config
+from .config import load_balancer_config, validate_balancer_config
 from .extract import load_pdf_extract
 from .run import check_plan, generate, ingest_existing, load_start, log, make_run, restore_generated, write_report, write_state
 from .targets import build_targets
 from .timing import append_run, fmt_duration, timing_report
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, got {value}")
+    return number
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -33,7 +40,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="already generated docx/PDF (file or folder) to take lines from first; repeatable")
     parser.add_argument("--n-lines", type=int, default=None, help="override balancer.n_lines")
     parser.add_argument("--out", type=Path, default=None, help="override balancer.output_dir")
-    parser.add_argument("--parallel", type=int, default=1)
+    parser.add_argument("--parallel", type=_positive_int, default=1)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--dry-run", action="store_true", help="only the pre-start check, generate nothing")
     parser.add_argument("--report-only", action="store_true",
@@ -48,6 +55,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.out is not None:
         overrides["output_dir"] = str(args.out)
     cfg = dataclasses.replace(cfg, **overrides)
+    validate_balancer_config(cfg)  # --n-lines 0 и т.п. -- та же проверка, что у config.yaml
     targets = build_targets(cfg)
 
     reference = load_start(cfg, targets)
@@ -67,8 +75,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             ingest_existing(run)
             generate(run)
     finally:
-        total = write_state(run)
-        run.writer.close()
+        try:
+            run.writer.close()  # незавершённый PDF откатывается до записи состояния
+        finally:
+            total = write_state(run)
     elapsed = time.monotonic() - clock
     added = run.selector.generated.n_lines - lines_before
     log(f"done: {run.selector.generated.n_lines}/{cfg.n_lines} lines in {run.out_dir / 'dataset.tsv'} "

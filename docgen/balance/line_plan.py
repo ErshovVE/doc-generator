@@ -21,6 +21,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from .alphabet import CAPS_ONLY_UPPER
+from .features import CYRILLIC
 from .planner import JOINT_AXES, ipf
 from .punctuation import COMBOS
 from .selector import Selector, apportion
@@ -33,8 +35,6 @@ _MARKS_PER_LINE_WEIGHTS = ((1, 0.5), (2, 0.35), (3, 0.15))
 _MIN_LENGTH_FOR_COMBO = 5
 _MAX_BOOST_SHARE = 0.8  # не больше 80 % строк с буквами несут «редкое» слово
 _BOOST_MARGIN = 2.0  # закрывать дефицит с запасом: часть строк не пройдёт отбор
-_CAPS_ONLY_UPPER = "ЪЫЬ"  # с них слова не начинаются -- только КАПС
-_CYRILLIC_RE = re.compile(r"[а-яёА-ЯЁ]")
 
 
 @dataclass(frozen=True)
@@ -81,9 +81,16 @@ def _joint_cells(selector: Selector, targets: Targets, mask: np.ndarray, n: int,
     (u + k) / n на накопленной сумме в порядке font, style, size, length --
     шрифт и стиль выходят точно (±1), остальные оси -- без смещения."""
     joint, _ = ipf([_shares(selector, axis) for axis in JOINT_AXES], mask)
-    cumulative = np.cumsum(joint.ravel() / joint.sum())
+    total = joint.sum()
+    if not np.isfinite(total) or total <= 0 or n <= 0:
+        # остаток квот только в клетках, закрытых маской: планировать нечего (не 0/0 -> NaN
+        # и не «все строки в первую клетку», как было)
+        return []
+    weights = joint.ravel() / total
+    cumulative = np.cumsum(weights)
     points = (rng.random() + np.arange(n)) / n
-    flat = np.minimum(np.searchsorted(cumulative, points, side="right"), cumulative.size - 1)
+    last = int(np.flatnonzero(weights)[-1])  # хвост накопленной суммы -- последняя непустая клетка
+    flat = np.minimum(np.searchsorted(cumulative, points, side="right"), last)
     return [tuple(int(i) for i in np.unravel_index(f, joint.shape)) for f in flat]
 
 
@@ -119,7 +126,7 @@ def _boosts(letters: List[int], langs: Dict[int, str], deficits: Dict[str, float
             break
         lang = langs[i]
         pool = [(c, w) for c, w in deficits.items()
-                if (lang == "ru") == bool(_CYRILLIC_RE.match(c)) and c.isalpha()]
+                if (lang == "ru") == bool(CYRILLIC.match(c)) and c.isalpha()]
         if pool:
             chars, weights = zip(*pool)
             result[i] = rng.choices(chars, weights=weights)[0]
@@ -127,9 +134,12 @@ def _boosts(letters: List[int], langs: Dict[int, str], deficits: Dict[str, float
 
 
 def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, underline_share: float,
-               rng: random.Random, policy: TextPolicy = TextPolicy()) -> List[LineSpec]:
+               rng: random.Random, policy: Optional[TextPolicy] = None) -> List[LineSpec]:
+    policy = policy or TextPolicy()
     axes = targets.axes
     cells = _joint_cells(selector, targets, mask, n, rng)
+    if not cells:
+        return []
     rng.shuffle(cells)
     lengths = [_bin_bounds(axes["length"].bins[c[3]]) for c in cells]
 
@@ -150,7 +160,7 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
     punctuated = set(rng.sample(letters, max(0, min(punct_yes - lang_counts["none"], len(letters)))))
     mark_shares = _shares(selector, "punct_mark").tolist()
     boosts = _boosts(letters, langs, policy.deficits, rng)
-    upper_deficit = any(c in _CAPS_ONLY_UPPER for c in policy.deficits)
+    upper_deficit = any(c in CAPS_ONLY_UPPER for c in policy.deficits)
     caps_share = min(1.0, policy.caps_share * (3 if upper_deficit else 1))
 
     specs = []

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import math
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,23 +32,35 @@ class SourceDoc:
     stem: str
     docx: Optional[Path]
     pdf: Optional[Path]
+    subdir: str = ""  # подпапка источника («a/b» -> «a__b»): куда класть PDF, сконвертированный из docx
+
+
+_KIND_DIRS = {"docx", "pdf"}  # docx/x.docx и pdf/x.pdf одного источника -- один документ
+
+
+def _doc_key(file: Path, root: Path) -> Tuple[str, ...]:
+    """Документ = путь относительно источника без расширения; папки docx/ и pdf/
+    не различаются (docx/x.docx + pdf/x.pdf -- пара), остальные подпапки -- да."""
+    parts = file.relative_to(root).with_suffix("").parts if root.is_dir() else (file.stem,)
+    return tuple(part for part in parts[:-1] if part not in _KIND_DIRS) + (parts[-1],)
 
 
 def discover(paths: Iterable[Path]) -> List[SourceDoc]:
     """docx и PDF по указанным файлам/папкам (рекурсивно). Пара x.docx + x.pdf
-    ищется только внутри одного указанного пути: одноимённые документы из
-    разных источников (разведка и пакет 0000) -- разные документы."""
+    ищется только внутри одного указанного пути и одной его подпапки:
+    одноимённые документы из разных источников или подпапок -- разные."""
     docs: List[SourceDoc] = []
     for path in paths:
         files = [path] if path.is_file() else sorted(path.rglob("*")) if path.is_dir() else []
-        found: Dict[str, Tuple[Optional[Path], Optional[Path]]] = {}
+        found: Dict[Tuple[str, ...], Tuple[Optional[Path], Optional[Path]]] = {}
         for file in files:
             suffix = file.suffix.lower()
             if suffix not in (".docx", ".pdf") or file.name.startswith("~$"):
                 continue
-            docx, pdf = found.get(file.stem, (None, None))
-            found[file.stem] = (file, pdf) if suffix == ".docx" else (docx, file)
-        docs.extend(SourceDoc(stem, docx, pdf) for stem, (docx, pdf) in sorted(found.items()))
+            key = _doc_key(file, path)
+            docx, pdf = found.get(key, (None, None))
+            found[key] = (file, pdf) if suffix == ".docx" else (docx, file)
+        docs.extend(SourceDoc(key[-1], docx, pdf, "__".join(key[:-1])) for key, (docx, pdf) in sorted(found.items()))
     return docs
 
 
@@ -62,16 +75,16 @@ def ensure_pdfs(docs: List[SourceDoc], pdf_dir: Path, soffice: Optional[str],
     """PDF каждого документа; docx без PDF конвертируется в pdf_dir.
     Возвращает (pdf, ошибки) -- упавший документ не роняет весь прогон."""
     ready = [d.pdf for d in docs if d.pdf is not None]
-    todo = [d.docx for d in docs if d.pdf is None and d.docx is not None]
+    todo = [d for d in docs if d.pdf is None and d.docx is not None]
     if todo and not soffice:
         return ready, [f"{len(todo)} docx without PDF, but LibreOffice (soffice) is not available"]
     errors: List[str] = []
 
-    def convert(docx: Path) -> Optional[Path]:
+    def convert(doc: SourceDoc) -> Optional[Path]:
         try:
-            return convert_docx_to_pdf(docx, pdf_dir, soffice)
-        except RuntimeError as exc:
-            errors.append(f"{docx.name}: {str(exc).splitlines()[0]}")
+            return convert_docx_to_pdf(doc.docx, pdf_dir / doc.subdir if doc.subdir else pdf_dir, soffice)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            errors.append(f"{doc.docx.name}: {(str(exc).splitlines() or [repr(exc)])[0]}")
             return None
 
     with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:

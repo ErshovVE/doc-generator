@@ -23,6 +23,7 @@ EN_LOWER = "abcdefghijklmnopqrstuvwxyz"
 DIGITS = "0123456789"
 PUNCT = ".,:;!?…-–—()[]«»\"'/№%+"
 GROUP_ORDER = ("ru_lower", "ru_upper", "en_lower", "en_upper", "digits", "punct", "other")
+CAPS_ONLY_UPPER = "ЪЫЬ"  # с этих букв слова не начинаются -- заглавными они бывают только в КАПСЕ
 
 
 @dataclass(frozen=True)
@@ -37,9 +38,10 @@ class Alphabet:
 def _group_of(char: str) -> str:
     if char in DIGITS:
         return "digits"
-    if "а" <= char.lower() <= "я" or char.lower() == "ё":
+    lower = char.lower()
+    if lower in RU_LOWER:  # сравнение строк («a» <= x <= «z») пропускало многосимвольный lower() вроде «İ»
         return "ru_lower" if char.islower() else "ru_upper"
-    if "a" <= char.lower() <= "z":
+    if lower in EN_LOWER:
         return "en_lower" if char.islower() else "en_upper"
     if unicodedata.category(char)[0] in "PS":
         return "punct"
@@ -85,13 +87,6 @@ class CharStats:
 
     def add(self, text: str) -> None:
         self.counts.update(ch for ch in text if not ch.isspace())
-
-    def add_all(self, texts: Iterable[str]) -> None:
-        for text in texts:
-            self.add(text)
-
-    def combined(self, other: "CharStats") -> "CharStats":
-        return CharStats(self.counts + other.counts)
 
     def coverage(self, alphabet: Alphabet, floor: float) -> List[GroupCoverage]:
         report = []

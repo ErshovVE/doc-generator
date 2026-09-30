@@ -22,6 +22,7 @@ from docx.shared import Mm, Pt, RGBColor
 
 from ..oxml_extras import configure_page
 from .feasibility import DEFAULT_EM_PER_CHAR, EM_PER_CHAR, MIN_MARGIN_MM
+from .feasibility import PT_PER_MM as _PT_PER_MM
 from .line_plan import LineSpec
 
 # (лист, ориентация, полезная ширина в мм при полях MIN_MARGIN_MM), по возрастанию.
@@ -30,7 +31,6 @@ _PAGE_CLASSES = [
 ]
 # Реальная строка бывает шире средней оценки (много широких букв): запас.
 _WIDTH_SAFETY = 0.85
-_PT_PER_MM = 72 / 25.4
 _BLACK = (0, 0, 0)
 _COLOR_PROBABILITY = 0.2  # доля строк не чёрным цветом (из палитры генератора)
 _SPACE_AFTER_PT = (0, 2, 4, 6)

@@ -25,6 +25,9 @@ RENDER_DPI = 200  # как PDF_RENDER_DPI в ocr_markup: кропы того ж�
 # Заполнители оглавления и подчёркивания: "........", "____".
 _FILLER = re.compile(r"([^\w\s]|_)\1{3,}")
 _CONTROL = re.compile(r"[\t\r\n]")
+# Символы, которых на кропе нет или которые ничего не значат: управляющие, «�»
+# (pdfium не знает символа), частная область Unicode и суррогаты.
+_GARBAGE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd\ue000-\uf8ff\ud800-\udfff]")
 
 
 def load_pdf_extract(ocr_markup_path: str) -> ModuleType:
@@ -35,7 +38,7 @@ def load_pdf_extract(ocr_markup_path: str) -> ModuleType:
             "set balancer.ocr_markup_path or OCR_MARKUP_PATH"
         )
     if str(root) not in sys.path:
-        sys.path.insert(0, str(root))
+        sys.path.append(str(root))
     module = importlib.import_module("backend.pdf_extract")
     if not hasattr(module, "extract_page_text_lines"):
         raise ImportError(f"{root}: ocr_markup is too old -- pdf_extract.extract_page_text_lines is required")
@@ -46,6 +49,8 @@ def reject_reason(text: str) -> str:
     """Почему текст не годится в датасет `path\\ttext` ("" -- годится)."""
     if _CONTROL.search(text):
         return "control_chars"  # таб/перевод строки ломают формат датасета
+    if _GARBAGE.search(text):
+        return "garbage_chars"
     if _FILLER.fullmatch(text):
         return "filler"
     return ""

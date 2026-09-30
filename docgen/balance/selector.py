@@ -34,10 +34,12 @@ _ONE_PER_LINE = ("font", "size", "style", "length", "lang", "has_number")
 def apportion(shares: Sequence[float], total: int) -> List[int]:
     """Целые количества по долям с суммой ровно total (наибольшие остатки):
     поштучное округление при малом total обнуляло бы все мелкие бины."""
+    if total <= 0 or sum(shares) <= 0:
+        return [0] * len(shares)  # делить нечего -- а не «по единице каждому»
     exact = [share * total for share in shares]
     counts = [math.floor(x) for x in exact]
     by_remainder = sorted(range(len(exact)), key=lambda i: exact[i] - counts[i], reverse=True)
-    for i in by_remainder[: total - sum(counts)]:
+    for i in by_remainder[: max(0, total - sum(counts))]:
         counts[i] += 1
     return counts
 

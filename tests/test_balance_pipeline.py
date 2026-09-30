@@ -110,6 +110,7 @@ def test_crop_path_matches_ocr_markup_scheme():
 def test_writer_writes_dataset_meta_and_crop(tmp_path: Path):
     with DatasetWriter(tmp_path) as writer:
         path = writer.add(_candidate(), phase=1, batch=0, source="x.pdf")
+        writer.commit("x.pdf")
 
     assert (tmp_path / "dataset.tsv").read_text(encoding="utf-8") == f"{path}\tПривет 12\n"
     assert (tmp_path / path).exists()
@@ -120,11 +121,12 @@ def test_writer_writes_dataset_meta_and_crop(tmp_path: Path):
 def test_writer_resumes_numbering_and_harvested_sources(tmp_path: Path):
     with DatasetWriter(tmp_path) as writer:
         writer.add(_candidate(), 1, 0, "x.pdf")
-        writer.mark_harvested("x.pdf")
+        writer.commit("x.pdf")
 
     with DatasetWriter(tmp_path) as writer:
         second = writer.add(_candidate("Hello"), 1, 1, "y.pdf")
-        assert writer.harvested == {"x.pdf"}
+        writer.commit("y.pdf")
+        assert writer.harvested == {"x.pdf", "y.pdf"}
         assert len(list(writer.meta_records())) == 2
 
     assert second == "crops/0/image_00001.webp"
@@ -133,6 +135,7 @@ def test_writer_resumes_numbering_and_harvested_sources(tmp_path: Path):
 def test_writer_repairs_interrupted_write_without_dropping_lines(tmp_path: Path):
     with DatasetWriter(tmp_path) as writer:
         writer.add(_candidate(), 1, 0, "x.pdf")
+        writer.commit("x.pdf")
     # строка попала в dataset.tsv, но не в meta.jsonl
     with open(tmp_path / "dataset.tsv", "a", encoding="utf-8") as f:
         f.write("crops/0/image_00001.webp\tHello world\n")
@@ -276,8 +279,8 @@ def test_writer_lines_appear_only_after_crops_are_saved(tmp_path: Path):
     writer = DatasetWriter(tmp_path, workers=2)
     paths = [writer.add(_candidate(f"line {i}"), 1, 0, "x.pdf") for i in range(20)]
 
-    assert not (tmp_path / "dataset.tsv").read_text(encoding="utf-8")  # ещё в очереди
-    writer.flush()
+    assert not (tmp_path / "dataset.tsv").read_text(encoding="utf-8")  # до commit строк нет
+    writer.commit("x.pdf")
 
     lines = (tmp_path / "dataset.tsv").read_text(encoding="utf-8").splitlines()
     assert [line.split("\t")[0] for line in lines] == paths  # порядок номеров сохранён
@@ -295,3 +298,110 @@ def test_saved_crop_is_pixel_identical(tmp_path: Path):
     save_crop(crop, tmp_path / "c.webp")
 
     assert np.array_equal(np.array(Image.open(tmp_path / "c.webp").convert("RGB")), crop)
+
+
+def test_writer_rollback_removes_crops_and_numbering_of_unfinished_pdf(tmp_path: Path):
+    with DatasetWriter(tmp_path) as writer:
+        writer.add(_candidate("done"), 1, 0, "a.pdf")
+        writer.commit("a.pdf")
+        half = [writer.add(_candidate(f"half {i}"), 1, 0, "b.pdf") for i in range(5)]
+        writer.rollback()
+        assert writer.count == 1
+    # закрытие с незавершённым PDF -- тоже откат, а не запись
+    with DatasetWriter(tmp_path) as writer:
+        writer.add(_candidate("interrupted"), 1, 0, "c.pdf")
+
+    assert len((tmp_path / "dataset.tsv").read_text(encoding="utf-8").splitlines()) == 1
+    assert not any((tmp_path / p).exists() for p in half)
+    assert (tmp_path / "harvested.txt").read_text(encoding="utf-8").split() == ["a.pdf"]
+
+
+def test_writer_commit_fails_whole_pdf_when_a_crop_cannot_be_saved(tmp_path: Path, monkeypatch):
+    calls = []
+
+    def flaky_save(crop, path, effort=50):
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+
+    monkeypatch.setattr("docgen.balance.output.save_crop", flaky_save)
+    with DatasetWriter(tmp_path, workers=1) as writer:
+        for i in range(3):
+            writer.add(_candidate(f"line {i}"), 1, 0, "x.pdf")
+        with pytest.raises(OSError, match="disk full"):
+            writer.commit("x.pdf")
+        assert writer.count == 0
+
+    assert not (tmp_path / "dataset.tsv").read_text(encoding="utf-8")
+    assert not any(p.exists() for p in calls)
+
+
+def test_writer_heals_torn_last_lines_on_resume(tmp_path: Path):
+    torn_dataset = "crops/0/image_00000.webp\tok\ncrops/0/image_00001.webp"
+    first_meta = json.dumps({"path": "crops/0/image_00000.webp", "text": "ok", "length": 2, "lang": "en",
+                             "number_digits": []})
+    (tmp_path / "dataset.tsv").write_text(torn_dataset, encoding="utf-8")
+    (tmp_path / "meta.jsonl").write_text(first_meta + '\n{"path": "crops/0/ima', encoding="utf-8")
+
+    with DatasetWriter(tmp_path) as writer:
+        records = list(writer.meta_records())
+        writer.add(_candidate("next"), 1, 0, "x.pdf")
+        writer.commit("x.pdf")
+
+    lines = (tmp_path / "dataset.tsv").read_text(encoding="utf-8").splitlines()
+    assert lines[1] == "crops/0/image_00001.webp"  # обрывок сохранён, не склеен со следующей строкой
+    assert lines[2].endswith("\tnext")
+    assert [r["text"] for r in records] == ["ok", ""]  # оборванная meta -- по строке dataset
+
+
+@pytest.mark.skipif(not (OCR_MARKUP / "backend" / "pdf_extract.py").exists(), reason="ocr_markup not checked out")
+def test_interrupted_pdf_is_rolled_back_and_bad_pdf_is_skipped(tmp_path: Path, monkeypatch):
+    from docgen.balance import run as run_module
+    from docgen.balance.extract import load_pdf_extract
+    from docgen.balance.run import harvest, make_run, restore_generated
+    from docgen.balance.state import BalanceState
+    from docgen.balance.targets import build_targets
+
+    good, bad = tmp_path / "good.pdf", tmp_path / "bad.pdf"
+    good.write_bytes(_styled_pdf([("Hello world", "Carlito-Regular", 10, 340), ("Bold line", "Carlito-Bold", 12, 280)]))
+    bad.write_bytes(b"%PDF-1.4 not really a pdf")
+    monkeypatch.chdir(tmp_path)
+    cfg = BalancerConfig(n_lines=50, output_dir=str(tmp_path / "out"), fonts=["Carlito"])
+    targets = build_targets(cfg)
+    pdf_extract = load_pdf_extract(str(OCR_MARKUP))
+
+    def new_run():
+        run = make_run(cfg, AppConfig(), targets, BalanceState.empty(targets), pdf_extract, 1, 0)
+        restore_generated(run)
+        return run
+
+    # обрыв после первой строки PDF: ничего не записано, счётчики как до него
+    real = run_module.pdf_candidates
+
+    def interrupted(*args, **kwargs):
+        iterator = real(*args, **kwargs)
+        yield next(iterator)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(run_module, "pdf_candidates", interrupted)
+    first = new_run()
+    with pytest.raises(KeyboardInterrupt):
+        harvest(first, [good], phase=0, batch=-1)
+    assert first.selector.generated.n_lines == 0
+    first.writer.close()
+
+    # перезапуск: хороший PDF читается заново целиком, битый пропускается и запоминается
+    monkeypatch.setattr(run_module, "pdf_candidates", real)
+    second = new_run()
+    extracted, accepted = harvest(second, [bad, good], phase=0, batch=-1)
+    second.writer.close()
+
+    assert accepted == 2 and second.selector.generated.n_lines == 2
+    assert len((tmp_path / "out" / "dataset.tsv").read_text(encoding="utf-8").splitlines()) == 2  # без дублей
+    assert (tmp_path / "out" / "failed_pdfs.txt").read_text(encoding="utf-8").split() == ["bad.pdf"]
+    assert second.rejected["bad_pdf"] == 1
+    third = new_run()
+    assert harvest(third, [bad, good], phase=0, batch=-1) == (0, 0)  # оба уже учтены
+    third.writer.close()

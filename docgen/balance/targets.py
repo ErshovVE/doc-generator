@@ -68,7 +68,8 @@ def _size_axis(cfg: SizeTarget) -> Axis:
     n = int(round((hi - lo) / cfg.step)) + 1
     values = [lo + i * cfg.step for i in range(n)]
     plateau_hi = cfg.plateau[1]
-    decay = math.log(cfg.tail_end_weight) / (hi - plateau_hi)
+    # плато до конца диапазона -- хвоста нет, все веса 1
+    decay = math.log(cfg.tail_end_weight) / (hi - plateau_hi) if hi > plateau_hi else 0.0
     weights = [1.0 if v <= plateau_hi else math.exp(decay * (v - plateau_hi)) for v in values]
     return Axis("size", tuple(size_label(v, cfg.step) for v in values), _normalized(weights))
 

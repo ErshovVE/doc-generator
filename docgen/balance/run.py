@@ -36,7 +36,7 @@ from .planner import generation_shares, plan_joint, required_lines
 from .reference import load_reference
 from .selector import Selector
 from .sources import batch_dir, batch_sources, discover, ensure_pdfs, generate_batch, next_batch, phase1_app_config
-from .state import BalanceState, evaluate
+from .state import BalanceState, evaluate, write_atomic
 from .targets import Targets
 
 INGEST_BATCH = -1  # строки из уже готовых документов
@@ -104,6 +104,23 @@ def check_plan(cfg: BalancerConfig, targets: Targets, reference: BalanceState) -
     return True
 
 
+def _harvest_pdf(run: Run, pdf: Path, phase: int, batch: int, source: str) -> Tuple[int, int]:
+    extracted = accepted = 0
+    for candidate in pdf_candidates(pdf, run.pdf_extract, run.cfg.fonts, run.rng, run.rejected):
+        extracted += 1
+        if run.selector.offer(run.targets.locate(candidate.features)):
+            run.writer.add(candidate, phase, batch, source)
+            count_chars(run.selector.generated, candidate.text)
+            accepted += 1
+    return extracted, accepted
+
+
+def _undo_pdf(run: Run, snapshot: BalanceState) -> None:
+    """Откат недочитанного PDF: кропы удаляются, счётчики отбора -- как до него."""
+    run.writer.rollback()
+    run.selector.generated = snapshot
+
+
 def harvest(run: Run, pdfs: List[Path], phase: int, batch: int) -> Tuple[int, int]:
     """Отбор строк из PDF, ещё не прошедших отбор. (извлечено, принято).
     После каждого PDF -- строка прогресса: сколько принято, скорость, сколько осталось."""
@@ -111,14 +128,19 @@ def harvest(run: Run, pdfs: List[Path], phase: int, batch: int) -> Tuple[int, in
     extracted = accepted = 0
     for k, pdf in enumerate(todo, start=1):
         source = source_id(pdf)
-        pdf_extracted = pdf_accepted = 0
-        for candidate in pdf_candidates(pdf, run.pdf_extract, run.cfg.fonts, run.rng, run.rejected):
-            pdf_extracted += 1
-            if run.selector.offer(run.targets.locate(candidate.features)):
-                run.writer.add(candidate, phase, batch, source)
-                count_chars(run.selector.generated, candidate.text)
-                pdf_accepted += 1
-        run.writer.mark_harvested(source)
+        snapshot = run.selector.generated.copy()
+        try:
+            pdf_extracted, pdf_accepted = _harvest_pdf(run, pdf, phase, batch, source)
+            run.writer.commit(source)
+        except Exception as exc:  # битый PDF / ошибка извлечения -- пропускаем его, прогон идёт дальше
+            _undo_pdf(run, snapshot)
+            run.writer.mark_failed(source)
+            run.rejected["bad_pdf"] += 1
+            log(f"WARNING: {pdf.name} skipped ({type(exc).__name__}: {exc}); listed in failed_pdfs.txt")
+            continue
+        except BaseException:  # Ctrl-C / остановка контейнера: PDF не засчитан, при перезапуске -- заново
+            _undo_pdf(run, snapshot)
+            raise
         extracted += pdf_extracted
         accepted += pdf_accepted
         if run.progress:
@@ -199,13 +221,16 @@ def length_by_phase(run: Run) -> Dict[str, List[int]]:
     for record in run.writer.meta_records():
         indices = run.targets.locate(meta_features(record))["length"]
         if indices and indices[0] >= 0:
-            phase = str(record.get("phase", 1) if record.get("phase") is not None else 1)
+            phase = "restored" if record.get("phase") is None else str(record["phase"])
             result.setdefault(phase, [0] * n_bins)[indices[0]] += 1
-    return {phase: result[phase] for phase in ("input", "0", "1", "2") if phase in result}
+    return {phase: result[phase] for phase in ("input", "0", "1", "2", "restored") if phase in result}
 
 
 def ingest_existing(run: Run) -> None:
     """Уже готовые документы: balancer.sources и прошлые пакеты."""
+    for source in run.cfg.sources:
+        if not Path(source).exists():
+            log(f"WARNING: source {source} does not exist -- skipped")
     paths = [Path(p) for p in run.cfg.sources] + batch_sources(run.out_dir)
     docs = discover(paths)
     if not docs:
@@ -224,16 +249,23 @@ def ingest_existing(run: Run) -> None:
 def write_summary(folder: Path, phase: int, extracted: int, accepted: int, watch: Stopwatch) -> None:
     seconds = {name: round(sec, 1) for name, sec in watch.seconds.items()}
     data = {"phase": phase, "extracted": extracted, "accepted": accepted, "seconds": seconds}
-    (folder / "summary.json").write_text(json.dumps(data), encoding="utf-8")
+    write_atomic(folder / "summary.json", json.dumps(data))
 
 
 def starting_phase(run: Run) -> int:
     """Фаза по последнему завершённому пакету: после пакета фазы 2 или пакета
     фазы 1 с выходом ниже порога -- сразу фаза 2, без лишнего пакета фазы 1."""
-    summaries = sorted((run.out_dir / "batches").glob("*/summary.json"))
-    if not summaries:
+    last = None
+    for path in sorted((run.out_dir / "batches").glob("*/summary.json"), reverse=True):
+        try:
+            last = json.loads(path.read_text(encoding="utf-8"))
+            last["phase"], last["extracted"], last["accepted"]
+            break
+        except (ValueError, KeyError, TypeError):
+            log(f"WARNING: {path} is unreadable -- ignored")
+            last = None
+    if last is None:
         return 1
-    last = json.loads(summaries[-1].read_text(encoding="utf-8"))
     rate = last["accepted"] / last["extracted"] if last["extracted"] else 0.0
     return 2 if last["phase"] == 2 or rate < run.cfg.phase_switch_yield else 1
 
@@ -263,8 +295,10 @@ def phase1_loop(run: Run) -> bool:
         with watch.stage("generate"):
             docx = generate_batch(phase1_app_config(run.app, run.cfg, seed),
                                   batch_dir(run.out_dir, batch) / "docx", batch, run.parallel)
-        if run_batch(run, 1, batch, docx, "", watch) < run.cfg.phase_switch_yield:
-            log(f"yield below {run.cfg.phase_switch_yield:.0%} -> phase 2 (targeted line pages)")
+        before = run.selector.generated.n_lines
+        rate = run_batch(run, 1, batch, docx, "", watch)
+        if rate < run.cfg.phase_switch_yield or run.selector.generated.n_lines == before:
+            log(f"yield {rate:.1%} (threshold {run.cfg.phase_switch_yield:.0%}) -> phase 2 (targeted line pages)")
             return True
     return False
 
@@ -306,6 +340,11 @@ def phase2_loop(run: Run) -> None:
                 lines, batch_dir(run.out_dir, batch) / "docx", batch, run.cfg.max_page,
                 run.app.style.paragraph.color_palette, rng, run.cfg.pages_per_batch)
         run.rejected["does_not_fit_page"] += skipped
+        if not docx:
+            remaining = {axis: sum(run.selector.remaining(axis)) for axis in ("font", "style", "size", "length")}
+            log(f"STOP - phase 2 cannot plan the remaining lines: the remaining quotas {remaining} fall only in "
+                f"font x style x size x length cells that do not fit on {run.cfg.max_page} (feasibility mask)")
+            return
         before = run.selector.generated.n_lines
         note = f", {len(lines) - skipped - deferred} lines" + (f" ({deferred} over the page limit -> next batch)"
                                                                if deferred else "")

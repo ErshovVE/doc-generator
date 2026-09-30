@@ -36,6 +36,8 @@ def required_lines(reference: BalanceState, targets: Targets, tolerance_pp: floa
             continue
         counts = reference.counts[name]
         per_line = axis.items_per_line
+        if per_line <= 0:
+            continue  # у оси «по вхождениям» с долей строк 0 цели нет -- и ограничения тоже
         tail = set(axis.tail_bins)
         candidates = [(label, counts[i], axis.shares[i]) for i, label in enumerate(axis.bins) if i not in tail]
         candidates.append(("out-of-range", counts[-1], 0.0))
@@ -72,6 +74,8 @@ def ipf(marginals: Sequence[np.ndarray], mask: np.ndarray, max_iter: int = 1000,
     абсолютное отклонение маргинала). Если маска делает цель недостижимой,
     отклонение остаётся большим -- вызывающий решает, что с этим делать."""
     joint = mask.astype(float)
+    if joint.sum() == 0:
+        return joint, 1.0  # маска закрыла всё -- распределять некуда
     joint /= joint.sum()
     ndim = len(marginals)
     error = math.inf

@@ -172,7 +172,8 @@ def test_random_roman_is_always_a_valid_word():
 
 
 @pytest.mark.parametrize("text, lang", [
-    ("глава III", "ru"), ("XX век", "ru"), ("Том IV и V", "ru"), ("Part II of it", "en"), ("III", "none"),
+    ("глава III", "ru"), ("XX век", "ru"), ("Том IV и V", "ru"), ("Part II of it", "en"),
+    ("III", "en"), ("MIX", "en"),  # только римское -- латиница: капсовое MIX не становится строкой без букв
     ("MIXER and MAXIMUM", "en"),  # части слов -- не римские числа
 ])
 def test_roman_numerals_do_not_count_as_latin_letters(text, lang):

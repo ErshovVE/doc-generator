@@ -82,7 +82,13 @@ def append_run(out_dir: Path, started: datetime, seconds: float, lines_before: i
 def _read_jsonl(path: Path) -> List[dict]:
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    records = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            records.append(json.loads(line))
+        except ValueError:
+            continue  # оборванная последняя запись журнала
+    return records
 
 
 def timing_report(out_dir: Path, current_seconds: Optional[float] = None, current_added: int = 0) -> dict:
@@ -92,7 +98,11 @@ def timing_report(out_dir: Path, current_seconds: Optional[float] = None, curren
     added = sum(r["lines_after"] - r["lines_before"] for r in runs) + current_added
     stages = {name: 0.0 for name in STAGES}
     for summary in sorted((out_dir / "batches").glob("*/summary.json")):
-        for name, sec in json.loads(summary.read_text(encoding="utf-8")).get("seconds", {}).items():
+        try:
+            seconds_by_stage = json.loads(summary.read_text(encoding="utf-8")).get("seconds", {})
+        except ValueError:
+            continue  # битая сводка не должна ронять отчёт
+        for name, sec in seconds_by_stage.items():
             stages[name] = stages.get(name, 0.0) + sec
     return {
         "runs": len(runs) + (1 if current_seconds is not None else 0),

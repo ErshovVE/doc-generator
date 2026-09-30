@@ -74,8 +74,8 @@ def rgb_to_hex(rgb: RGB) -> str:
 class ParagraphStyleConfig:
     font_choices: List[str] = field(default_factory=lambda: list(DEFAULT_FONTS))
     heading_font_choices: Optional[List[str]] = None  # falls back to font_choices if None
-    body_font_size_pt_range: Tuple[int, int] = (9, 13)
-    heading_font_size_pt_range: Tuple[int, int] = (14, 24)
+    body_font_size_pt_range: Tuple[float, float] = (9, 13)
+    heading_font_size_pt_range: Tuple[float, float] = (14, 24)
     # Step between sampled body/heading sizes: 1.0 keeps whole points (and the
     # exact same random draws as before this knob existed); 0.5 also gives
     # 10.5, 11.5... -- the OCR line balancer (docgen/balance) needs those.

@@ -14,6 +14,7 @@ from typing import Dict, List, Optional, Sequence
 
 from faker import Faker
 
+from .alphabet import CAPS_ONLY_UPPER as _CAPS_ONLY_UPPER
 from .line_plan import LineSpec
 from .punctuation import decorate
 from .roman import ROMAN_WORD, roman_phrase
@@ -41,7 +42,6 @@ _RARE_WORDS = {
     "x": "box tax next index exact extra fix mix oxygen",
 }
 _WORD_SAMPLE = 300
-_CAPS_ONLY_UPPER = "ЪЫЬ"
 
 
 class TextSource:

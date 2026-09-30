@@ -108,8 +108,12 @@ def _overlay(instance: Any, data: Optional[Dict[str, Any]], path: str) -> Any:
             raise ValueError(f"unknown config key '{path}.{key}'")
         current = getattr(instance, key)
         if is_dataclass(current):
+            if not isinstance(value, dict):
+                raise ValueError(f"config section '{path}.{key}' must be a mapping, got {value!r}")
             value = _overlay(current, value, f"{path}.{key}")
         elif isinstance(current, tuple):
+            if not isinstance(value, (list, tuple)) or len(value) != len(current):
+                raise ValueError(f"config key '{path}.{key}' must be a list of {len(current)} values, got {value!r}")
             value = tuple(value)
         setattr(instance, key, value)
     return instance
@@ -147,6 +151,8 @@ def validate_balancer_config(cfg: BalancerConfig) -> None:
     for name in ("phase_switch_yield", "phase2_min_yield", "underline"):
         if not 0.0 <= getattr(cfg, name) <= 1.0:
             errors.append(f"balancer.{name} must be between 0 and 1")
+    if cfg.phase_switch_yield <= 0:
+        errors.append("balancer.phase_switch_yield must be > 0 (at 0 phase 1 would never end)")
     if not all(isinstance(src, str) and src for src in cfg.sources):
         errors.append(f"balancer.sources must be a list of paths, got {cfg.sources!r}")
     if cfg.max_page not in ("A4", "A3"):
@@ -156,8 +162,9 @@ def validate_balancer_config(cfg: BalancerConfig) -> None:
     _check_shares("lang", cfg.lang, LANG_KEYS, errors)
     _check_range("size", cfg.size.range, cfg.size.plateau, errors)
     _check_range("length", cfg.length.range, cfg.length.plateau, errors)
-    if cfg.size.step <= 0:
-        errors.append("balancer.size.step must be > 0")
+    if cfg.size.step <= 0 or abs(cfg.size.step * 10 - round(cfg.size.step * 10)) > 1e-9:
+        # метки бинов -- с одним знаком после запятой: шаг 0.25 дал бы «8.2» для 8.25
+        errors.append(f"balancer.size.step must be a positive multiple of 0.1, got {cfg.size.step}")
     if cfg.length.bin < 1 or cfg.length.range[0] < 1:
         errors.append("balancer.length.bin and length.range must start at >= 1")
     if not 0 < cfg.size.tail_end_weight <= 1 or not 0 < cfg.length.tail_floor <= 1:
@@ -169,7 +176,8 @@ def validate_balancer_config(cfg: BalancerConfig) -> None:
         errors.append(f"balancer.numbers.digits_range must be [min, max] with 1 <= min <= max, got {[lo, hi]}")
 
     punct = cfg.punctuation
-    if not punct.marks or any(len(m) != 1 or w < 0 for m, w in punct.marks.items())             or abs(sum(punct.marks.values()) - 1.0) > _SHARE_EPS:
+    bad_marks = any(len(m) != 1 or w < 0 for m, w in punct.marks.items())
+    if not punct.marks or bad_marks or abs(sum(punct.marks.values()) - 1.0) > _SHARE_EPS:
         errors.append("balancer.punctuation.marks must map single characters to non-negative shares summing to 1")
     for name in ("line_share", "combo_share", "cluster_share"):
         if not 0 <= getattr(punct, name) <= 1:

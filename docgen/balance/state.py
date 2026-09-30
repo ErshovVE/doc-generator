@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -16,6 +17,13 @@ from typing import Dict, List, Tuple
 from .targets import OUT_OF_RANGE, Axis, Located, Targets
 
 STATE_VERSION = 1
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Через временный файл и os.replace: обрыв посреди записи не оставит обрезанный JSON."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
 
 
 @dataclass
@@ -46,6 +54,14 @@ class BalanceState:
         total = self.known(axis)
         return self.counts[axis][-1] / total if total else 0.0
 
+    def copy(self) -> "BalanceState":
+        """Независимая копия -- снимок перед PDF, чтобы откатить его при сбое."""
+        return BalanceState(
+            counts={name: list(counts) for name, counts in self.counts.items()},
+            n_lines=self.n_lines,
+            chars=dict(self.chars),
+        )
+
     def combined(self, other: "BalanceState") -> "BalanceState":
         """Новое состояние -- сумма двух (вход + сгенерированное)."""
         chars = dict(self.chars)
@@ -72,7 +88,7 @@ class BalanceState:
             },
             "chars": dict(sorted(self.chars.items())),
         }
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_atomic(path, json.dumps(data, ensure_ascii=False, indent=1))
 
     @classmethod
     def read(cls, path: Path, targets: Targets) -> "BalanceState":

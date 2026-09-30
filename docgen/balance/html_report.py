@@ -12,11 +12,14 @@ from html import escape
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from .state import write_atomic
+
 _W, _H = 860, 220  # размер области графика (viewBox), px
 _PAD_L, _PAD_B, _PAD_T = 44, 46, 10
-_PHASE_COLORS = {"input": "var(--c-input)", "0": "var(--c-existing)", "1": "var(--c-p1)", "2": "var(--c-p2)"}
+_PHASE_COLORS = {"input": "var(--c-input)", "0": "var(--c-existing)", "1": "var(--c-p1)", "2": "var(--c-p2)",
+                 "restored": "var(--c-gray)"}
 _PHASE_NAMES = {"input": "входной датасет", "0": "готовые документы", "1": "фаза 1 (обычные документы)",
-                "2": "фаза 2 (однострочные страницы)"}
+                "2": "фаза 2 (однострочные страницы)", "restored": "восстановленные строки (без meta)"}
 _STATUS = {"ok": ("в допуске", "ok"), "warn": ("предупреждение", "warn"), "fail": ("вне допуска", "fail"),
            "empty": ("нет данных", "empty")}
 _AXIS_NAMES = {
@@ -262,4 +265,4 @@ def render(report: dict, length_by_phase: Dict[str, List[int]], length_floor: fl
 
 
 def write_html(path: Path, report: dict, length_by_phase: Dict[str, List[int]], length_floor: float) -> None:
-    path.write_text(render(report, length_by_phase, length_floor, "Баланс датасета строк"), encoding="utf-8")
+    write_atomic(path, render(report, length_by_phase, length_floor, "Баланс датасета строк"))
