@@ -86,7 +86,8 @@ class DatasetWriter:
                     f.write(f"{record['path']}\t{record['text']}\n")
 
     def meta_records(self) -> Iterator[Dict]:
-        self._meta.flush()
+        if not self._meta.closed:  # отчёт читает meta.jsonl и после close()
+            self._meta.flush()
         for line in _read_lines(self.meta_path):
             yield json.loads(line)
 

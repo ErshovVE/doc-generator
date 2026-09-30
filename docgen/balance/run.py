@@ -16,7 +16,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import yaml
 
@@ -25,6 +25,7 @@ from ..convert import find_soffice
 from .config import BalancerConfig
 from .alphabet import Alphabet, CharStats, load_alphabet
 from .extract import pdf_candidates
+from .html_report import write_html
 from .feasibility import feasibility_mask
 from .line_pages import build_line_docs
 from .line_plan import TextPolicy, plan_specs
@@ -167,9 +168,27 @@ def write_report(run: Run, total: BalanceState) -> bool:
         log(f"  {r.axis:14s} {r.status:5s} max dev {r.max_dev_pp:5.2f} pp, TV {r.tv:.3f}{note}")
     chars, chars_ok = char_report(run, total)
     data["chars"] = chars
+    data["balanced"] = chars_ok and all(r.status in ("ok", "empty") for r in reports if r.axis != "underline")
     with open(run.out_dir / "balance_report.yaml", "w", encoding="utf-8") as f:
         yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
-    return chars_ok and all(r.status in ("ok", "empty") for r in reports if r.axis != "underline")
+    write_html(run.out_dir / "balance_report.html", data, length_by_phase(run), run.cfg.length.tail_floor)
+    log(f"report: {run.out_dir / 'balance_report.html'}")
+    return data["balanced"]
+
+
+def length_by_phase(run: Run) -> Dict[str, List[int]]:
+    """Строки по бинам длины с разбивкой по источнику: входной датасет,
+    готовые документы (фаза 0), фаза 1, фаза 2 -- для графика длины."""
+    n_bins = len(run.targets.axes["length"].bins)
+    result: Dict[str, List[int]] = {}
+    if run.reference.known("length"):
+        result["input"] = list(run.reference.counts["length"][:n_bins])
+    for record in run.writer.meta_records():
+        indices = run.targets.locate(meta_features(record))["length"]
+        if indices and indices[0] >= 0:
+            phase = str(record.get("phase", 1) if record.get("phase") is not None else 1)
+            result.setdefault(phase, [0] * n_bins)[indices[0]] += 1
+    return {phase: result[phase] for phase in ("input", "0", "1", "2") if phase in result}
 
 
 def ingest_existing(run: Run) -> None:

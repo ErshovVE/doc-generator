@@ -240,3 +240,33 @@ def test_run_takes_existing_pdfs_first_and_does_not_count_them_twice(tmp_path: P
     assert (tmp_path / "out" / "harvested.txt").read_text(encoding="utf-8").strip() == "ready/pdf/a.pdf"
     assert (tmp_path / "out" / "balance_report.yaml").exists()
     assert json.loads((tmp_path / "out" / "balance_state.json").read_text(encoding="utf-8"))["n_lines"] == len(dataset)
+
+
+def test_html_report_renders_axes_phases_and_char_coverage(tmp_path: Path):
+    from docgen.balance.html_report import write_html
+
+    report = {
+        "n_lines_generated": 10, "n_lines_total": 10, "balanced": False,
+        "axes": {
+            "font": {"status": "ok", "max_dev_pp": 0.0, "tv": 0.0, "note": "",
+                     "bins": {"Carlito": {"target": 0.5, "actual": 0.5}, "PT Serif": {"target": 0.5, "actual": 0.5}}},
+            "length": {"status": "fail", "max_dev_pp": 3.2, "tv": 0.1, "note": "tail bins below 20% of plateau: 21-30",
+                       "bins": {"1-10": {"target": 0.4, "actual": 0.5}, "11-20": {"target": 0.4, "actual": 0.45},
+                                "21-30": {"target": 0.2, "actual": 0.05}}},
+            "underline": {"status": "empty", "max_dev_pp": 0.0, "tv": 0.0, "note": "", "bins": {}},
+        },
+        "chars": {"ru_lower": {"status": "fail", "floor": 5.0, "total": 30, "missing": "ъ", "below_floor": {"ё": 1},
+                               "counts": {"а": 28, "ё": 1, "ъ": 0}}},
+    }
+    path = tmp_path / "balance_report.html"
+
+    write_html(path, report, {"1": [5, 4, 0], "2": [0, 1, 1]}, 0.2)
+
+    html = path.read_text(encoding="utf-8")
+    assert html.startswith("<!doctype html>") and "<script" not in html  # без внешних зависимостей
+    assert "Длина строки" in html and "фаза 2 (однострочные страницы)" in html
+    assert "tail bins below 20% of plateau: 21-30" in html
+    assert "Русские строчные" in html and "нет: <code>ъ</code>" in html
+    assert "Подчёркивание" in html  # пустая ось -- только в сводке
+    assert html.count("<svg") == 3  # шрифт, длина, покрытие; пустая ось без графика
+    assert "не выровнено" in html
