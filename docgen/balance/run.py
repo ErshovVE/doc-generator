@@ -234,6 +234,7 @@ def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> Li
     punct, alphabet = run.cfg.punctuation, run.cfg.alphabet
     policy = TextPolicy(
         combo_share=punct.combo_share, cluster_share=punct.cluster_share, caps_share=alphabet.caps_line_share,
+        roman_share=run.cfg.numbers.roman_share,
         deficits=CharStats(total.chars).deficits(run.alphabet, alphabet.char_floor),
     )
     specs = plan_specs(run.selector, run.targets, feasibility_mask(run.targets, run.cfg.max_page), n,

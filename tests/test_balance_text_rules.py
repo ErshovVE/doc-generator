@@ -151,3 +151,42 @@ def test_punct_axes_count_marks_and_ignore_marks_outside_target():
     marks = [axes["punct_mark"].bins[i] for i in located["punct_mark"]]
     assert sorted(marks) == sorted([":", "«", ",", "»", "?"])  # × и = вне цели -- не считаются
     assert targets.in_range(located)
+
+
+# --- римские числа ------------------------------------------------------------
+
+@pytest.mark.parametrize("value, numeral", [(1, "I"), (2, "II"), (3, "III"), (4, "IV"), (5, "V"), (9, "IX"),
+                                            (14, "XIV"), (40, "XL"), (1999, "MCMXCIX")])
+def test_to_roman(value, numeral):
+    from docgen.balance.roman import to_roman
+
+    assert to_roman(value) == numeral
+
+
+def test_random_roman_is_always_a_valid_word():
+    from docgen.balance.roman import ROMAN_WORD, random_roman
+
+    rng = random.Random(11)
+
+    assert all(ROMAN_WORD.fullmatch(random_roman(rng)) for _ in range(500))
+
+
+@pytest.mark.parametrize("text, lang", [
+    ("глава III", "ru"), ("XX век", "ru"), ("Том IV и V", "ru"), ("Part II of it", "en"), ("III", "none"),
+    ("MIXER and MAXIMUM", "en"),  # части слов -- не римские числа
+])
+def test_roman_numerals_do_not_count_as_latin_letters(text, lang):
+    assert text_features(text).lang == lang
+
+
+@pytest.mark.parametrize("lang", ["ru", "en"])
+def test_roman_line_contains_a_roman_numeral(lang):
+    from docgen.balance.roman import ROMAN_WORD
+
+    rng, source = random.Random(12), TextSource(12)
+
+    for _ in range(20):
+        text = make_text(_spec(lang=lang, roman=True, length=(31, 50)), source, [1 / 25] * 25, rng)
+        assert text is not None and 31 <= len(text) <= 50
+        assert any(ROMAN_WORD.fullmatch(w.strip(".,:;!?…()[]«»\"'")) for w in text.split())
+        assert text_features(text).lang == lang

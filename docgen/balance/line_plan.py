@@ -42,6 +42,7 @@ class TextPolicy:
     combo_share: float = 0.0
     cluster_share: float = 0.0
     caps_share: float = 0.0
+    roman_share: float = 0.0
     deficits: Dict[str, float] = field(default_factory=dict)  # символ -> сколько не хватает до пола
 
 
@@ -59,6 +60,7 @@ class LineSpec:
     cluster: bool = False  # случайная кучка из 2-3 знаков
     caps: bool = False  # строка КАПСОМ
     boost: Optional[str] = None  # редкий символ, который должен войти в строку
+    roman: bool = False  # римское число (глава III, XX век)
 
 
 def _shares(selector: Selector, axis: str) -> np.ndarray:
@@ -170,5 +172,6 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
             cluster=long_enough and rng.random() < policy.cluster_share,
             caps=langs[i] != "none" and rng.random() < caps_share,
             boost=boosts.get(i),
+            roman=long_enough and rng.random() < policy.roman_share,
         ))
     return specs

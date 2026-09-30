@@ -39,6 +39,7 @@ class LengthTarget:
 class NumbersTarget:
     line_share: float = 0.10  # доля строк, где есть хотя бы одно число
     digits_range: Tuple[int, int] = (1, 25)  # длина числа, равномерно
+    roman_share: float = 0.02  # доля строк фазы 2 с римским числом (глава III, XX век, Part IV)
 
 
 def _default_marks() -> Dict[str, float]:
@@ -161,8 +162,8 @@ def validate_balancer_config(cfg: BalancerConfig) -> None:
         errors.append("balancer.length.bin and length.range must start at >= 1")
     if not 0 < cfg.size.tail_end_weight <= 1 or not 0 < cfg.length.tail_floor <= 1:
         errors.append("balancer.size.tail_end_weight and length.tail_floor must be in (0, 1]")
-    if not 0 <= cfg.numbers.line_share <= 1:
-        errors.append("balancer.numbers.line_share must be between 0 and 1")
+    if not 0 <= cfg.numbers.line_share <= 1 or not 0 <= cfg.numbers.roman_share <= 1:
+        errors.append("balancer.numbers.line_share and roman_share must be between 0 and 1")
     lo, hi = cfg.numbers.digits_range
     if not 1 <= lo <= hi:
         errors.append(f"balancer.numbers.digits_range must be [min, max] with 1 <= min <= max, got {[lo, hi]}")

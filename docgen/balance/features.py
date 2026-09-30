@@ -13,6 +13,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Iterable, Optional, Tuple
 
+from .roman import ROMAN_WORD
+
 _CYRILLIC = re.compile(r"[а-яёА-ЯЁ]")
 _LATIN = re.compile(r"[A-Za-z]")
 # Число -- группа цифр, не соприкасающаяся с буквами и цифрами: в
@@ -45,7 +47,9 @@ class LineFeatures:
 
 
 def detect_lang(text: str) -> str:
-    """ru/en по большинству букв (при равенстве -- ru); none -- букв нет."""
+    """ru/en по большинству букв (при равенстве -- ru); none -- букв нет.
+    Римские числа (III, XX) -- не буквы: «глава III» -- русская строка."""
+    text = ROMAN_WORD.sub("", text)
     cyrillic = len(_CYRILLIC.findall(text))
     latin = len(_LATIN.findall(text))
     if cyrillic == 0 and latin == 0:

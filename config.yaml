@@ -102,7 +102,7 @@ balancer:
   underline: 0.02
   length: { range: [1, 250], bin: 10, plateau: [1, 125], tail_floor: 0.2 }
   lang: { ru: 0.475, en: 0.475, none: 0.05 }
-  numbers: { line_share: 0.10, digits_range: [1, 25] }
+  numbers: { line_share: 0.10, digits_range: [1, 25], roman_share: 0.02 }   # roman_share: строки с римским числом (глава III, XX век)
   punctuation:
     line_share: 0.75               # доля строк, где есть хотя бы один знак
     # доли по вхождениям знаков: точка и запятая по 15 %, остальные 20 знаков по 3.5 %

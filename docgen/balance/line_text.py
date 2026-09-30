@@ -16,10 +16,11 @@ from faker import Faker
 
 from .line_plan import LineSpec
 from .punctuation import decorate
+from .roman import ROMAN_WORD, roman_phrase
 
 _LOCALES = {"ru": "ru_RU", "en": "en_US"}
 _SHORT = {"ru": ["и", "в", "с", "к", "о", "у", "я", "а", "на", "по", "не", "от", "за", "до"],
-          "en": ["a", "I", "an", "at", "by", "in", "of", "on", "to", "is", "it", "we"]}
+          "en": ["a", "an", "at", "by", "in", "of", "on", "to", "is", "it", "we"]}  # без «I»: это и римская единица
 _SEPARATORS = [" ", ".", "/", "-", ", ", " — ", ":", " № ", " + ", " = ", "; ", " × "]
 _WRAPS = [("", ""), ("(", ")"), ("№ ", ""), ("", "%"), ("+", ""), ("[", "]"), ("", ".")]
 
@@ -95,7 +96,8 @@ def _base_words(spec: LineSpec, source: TextSource, rng: random.Random, number: 
     if rng.random() < 0.5:
         words[0] = words[0].capitalize()
     rare = [rare_word(spec.boost, spec.lang, source, rng) for _ in range(2 if hi > 60 else 1)] if spec.boost else []
-    extra = [w for w in [number, *rare] if w]
+    roman = roman_phrase(spec.lang, rng) if spec.roman else None
+    extra = [w for w in [number, roman, *rare] if w]
     for word in extra:
         words.insert(rng.randint(0, min(len(words), 2)), word)
     return words
@@ -109,6 +111,8 @@ def _letters_line(spec: LineSpec, source: TextSource, rng: random.Random) -> Opt
     words = _fit_words(_base_words(spec, source, rng, number), max(1, lo - reserve), hi - reserve, target)
     if not words or (number is not None and number not in words):
         return None
+    if spec.roman and not any(ROMAN_WORD.fullmatch(w) for w in " ".join(words).split()):
+        return None  # римское число не поместилось -- другая попытка
     text, _ = decorate(words, spec.lang, spec.marks, spec.combo, spec.cluster, rng)
     if spec.caps or (spec.boost and spec.boost in _CAPS_ONLY_UPPER):
         text = text.upper()
