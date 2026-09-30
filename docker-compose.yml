@@ -62,3 +62,21 @@ services:
     ports:
       - "127.0.0.1:1337:1337"
     profiles: ["g4f"]
+
+  # OCR line balancer (python -m docgen.balance, docs/BALANCER_PLAN.md):
+  # same image (LibreOffice + Liberation/Carlito/PT fonts), plus the sibling
+  # ocr_markup checkout read-only -- the balancer imports its
+  # backend/pdf_extract.py. Output lands in ./out/balance on the host.
+  #   docker compose run --rm balancer --source out/recon --parallel 4
+  balancer:
+    extends: sandbox
+    environment:
+      OCR_MARKUP_PATH: /ocr_markup
+    volumes:
+      - .:/app
+      - ../ocr_markup:/ocr_markup:ro
+    entrypoint: ["python", "-m", "docgen.balance"]
+    command: ["--config", "config.yaml"]
+    stdin_open: false
+    tty: false
+    profiles: ["balancer"]

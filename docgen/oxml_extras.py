@@ -231,6 +231,7 @@ def border_spec(style: str, width_pt: float, color: RGB) -> dict:
 
 _PAGE_SIZES_PORTRAIT = {
     "A4": (Mm(210), Mm(297)),
+    "A3": (Mm(297), Mm(420)),
     "Letter": (Inches(8.5), Inches(11)),
 }
 

@@ -45,6 +45,9 @@ class NumbersTarget:
 class BalancerConfig:
     n_lines: int = 10000
     reference: Optional[str] = None  # dataset.tsv | balance_state.json
+    # Уже готовые docx/PDF (файлы или папки): их строки отбираются первыми,
+    # новые документы генерируются, только если строк не хватило.
+    sources: List[str] = field(default_factory=list)
     ocr_markup_path: str = "../ocr_markup"
     output_dir: str = "out/balance"
     pages_per_document: int = 10
@@ -117,6 +120,8 @@ def validate_balancer_config(cfg: BalancerConfig) -> None:
     for name in ("phase_switch_yield", "phase2_min_yield", "underline"):
         if not 0.0 <= getattr(cfg, name) <= 1.0:
             errors.append(f"balancer.{name} must be between 0 and 1")
+    if not all(isinstance(src, str) and src for src in cfg.sources):
+        errors.append(f"balancer.sources must be a list of paths, got {cfg.sources!r}")
     if cfg.max_page not in ("A4", "A3"):
         errors.append(f"balancer.max_page must be 'A4' or 'A3', got {cfg.max_page!r}")
 

@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import io
+import json
+import random
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from docgen.balance.config import BalancerConfig
+from docgen.balance.extract import Candidate, reject_reason
+from docgen.balance.features import LineFeatures
+from docgen.balance.output import DatasetWriter, crop_path, meta_features
+from docgen.balance.sources import discover, next_batch, phase1_app_config
+from docgen.config import AppConfig
+
+OCR_MARKUP = Path(__file__).resolve().parents[2] / "ocr_markup"
+
+
+# --- фильтр текста ------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "text, reason",
+    [
+        ("Обычная строка", ""),
+        ("....................", "filler"),
+        ("____", "filler"),
+        ("...", ""),  # многоточие -- нормальный текст
+        ("a\tb", "control_chars"),
+        ("строка\r\n", "control_chars"),
+    ],
+)
+def test_reject_reason(text, reason):
+    assert reject_reason(text) == reason
+
+
+# --- источники ----------------------------------------------------------------
+
+def test_discover_pairs_docx_and_pdf_by_name(tmp_path: Path):
+    (tmp_path / "docx").mkdir()
+    (tmp_path / "pdf").mkdir()
+    for name in ("a.docx", "b.docx", "~$lock.docx", "stats_report.yaml"):
+        (tmp_path / "docx" / name).write_text("x")
+    (tmp_path / "pdf" / "a.pdf").write_text("x")
+    (tmp_path / "pdf" / "c.pdf").write_text("x")
+
+    docs = {d.stem: d for d in discover([tmp_path])}
+
+    assert set(docs) == {"a", "b", "c"}
+    assert docs["a"].docx and docs["a"].pdf
+    assert docs["b"].pdf is None
+    assert docs["c"].docx is None
+
+
+def test_discover_ignores_missing_paths(tmp_path: Path):
+    assert discover([tmp_path / "nope"]) == []
+
+
+def test_next_batch_continues_after_existing_batches(tmp_path: Path):
+    assert next_batch(tmp_path) == 0
+    (tmp_path / "batches" / "0000").mkdir(parents=True)
+    (tmp_path / "batches" / "0003").mkdir()
+
+    assert next_batch(tmp_path) == 4
+
+
+def test_phase1_app_config_overrides_without_touching_base():
+    base = AppConfig()
+    cfg = BalancerConfig()
+
+    app = phase1_app_config(base, cfg, seed=5)
+
+    assert app.generation.pages_range == (10, 10)
+    assert app.generation.n_documents == 5
+    assert app.generation.content_source == "fake"
+    assert app.style.paragraph.font_choices == cfg.fonts
+    assert app.style.paragraph.body_font_size_pt_range == (8.0, 24.0)
+    assert app.style.paragraph.font_size_step_pt == 0.5
+    assert "A3" in app.style.page.page_size_weights
+    assert base.generation.pages_range == (1, 10)  # исходник не изменён
+    assert base.style.paragraph.font_size_step_pt == 1.0
+
+
+# --- запись датасета ----------------------------------------------------------
+
+def _candidate(text="Привет 12"):
+    features = LineFeatures(length=len(text), lang="ru", number_digits=(2,), font="Carlito", size=10.5,
+                            style="bold")
+    return Candidate(text, features, "Carlito-Bold", np.full((20, 60, 3), 255, dtype=np.uint8), page=0)
+
+
+def test_crop_path_matches_ocr_markup_scheme():
+    assert crop_path(0) == "crops/0/image_00000.webp"
+    assert crop_path(10_001) == "crops/1/image_10001.webp"
+
+
+def test_writer_writes_dataset_meta_and_crop(tmp_path: Path):
+    with DatasetWriter(tmp_path) as writer:
+        path = writer.add(_candidate(), phase=1, batch=0, source="x.pdf")
+
+    assert (tmp_path / "dataset.tsv").read_text(encoding="utf-8") == f"{path}\tПривет 12\n"
+    assert (tmp_path / path).exists()
+    record = json.loads((tmp_path / "meta.jsonl").read_text(encoding="utf-8"))
+    assert meta_features(record) == _candidate().features
+
+
+def test_writer_resumes_numbering_and_harvested_sources(tmp_path: Path):
+    with DatasetWriter(tmp_path) as writer:
+        writer.add(_candidate(), 1, 0, "x.pdf")
+        writer.mark_harvested("x.pdf")
+
+    with DatasetWriter(tmp_path) as writer:
+        second = writer.add(_candidate("Hello"), 1, 1, "y.pdf")
+        assert writer.harvested == {"x.pdf"}
+        assert len(list(writer.meta_records())) == 2
+
+    assert second == "crops/0/image_00001.webp"
+
+
+def test_writer_repairs_interrupted_write_without_dropping_lines(tmp_path: Path):
+    with DatasetWriter(tmp_path) as writer:
+        writer.add(_candidate(), 1, 0, "x.pdf")
+    # строка попала в dataset.tsv, но не в meta.jsonl
+    with open(tmp_path / "dataset.tsv", "a", encoding="utf-8") as f:
+        f.write("crops/0/image_00001.webp\tHello world\n")
+
+    with DatasetWriter(tmp_path) as writer:
+        records = list(writer.meta_records())
+        assert writer.count == 2
+
+    assert records[1]["text"] == "Hello world"
+    assert records[1]["restored"] is True and records[1]["font"] is None
+
+
+# --- извлечение через ocr_markup (без LibreOffice) ----------------------------
+
+def _styled_pdf(lines):
+    """Одна страница 600x400, каждая строка -- (text, BaseFont, кегль, y)."""
+    fonts = sorted({base for _, base, _, _ in lines})
+    num = {base: 5 + i for i, base in enumerate(fonts)}
+    stream = "\n".join(f"BT /F{num[b]} {s} Tf 20 {y} Td ({t}) Tj ET" for t, b, s, y in lines).encode()
+    refs = " ".join(f"/F{num[b]} {num[b]} 0 R" for b in fonts)
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 400] /Resources << /Font << {refs} >> >> "
+        f"/Contents 4 0 R >>".encode(),
+        f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream",
+    ] + [f"<< /Type /Font /Subtype /Type1 /BaseFont /{b} >>".encode() for b in fonts]
+    buf = io.BytesIO()
+    buf.write(b"%PDF-1.4\n")
+    offsets = []
+    for i, obj in enumerate(objects, start=1):
+        offsets.append(buf.tell())
+        buf.write(f"{i} 0 obj\n".encode() + obj + b"\nendobj\n")
+    xref = buf.tell()
+    buf.write(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode())
+    for off in offsets:
+        buf.write(f"{off:010d} 00000 n \n".encode())
+    buf.write(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF".encode())
+    return buf.getvalue()
+
+
+@pytest.mark.skipif(not (OCR_MARKUP / "backend" / "pdf_extract.py").exists(), reason="ocr_markup not checked out")
+def test_pdf_candidates_read_style_and_filter_junk(tmp_path: Path):
+    from docgen.balance.extract import load_pdf_extract, pdf_candidates
+
+    pdf_path = tmp_path / "doc.pdf"
+    pdf_path.write_bytes(_styled_pdf([
+        ("Bold line 2024", "Carlito-Bold", 12, 340),
+        ("..........", "Carlito-Regular", 12, 280),
+        ("Symbol line", "OpenSymbol", 12, 220),
+    ]))
+    rejected: Counter = Counter()
+
+    candidates = list(pdf_candidates(pdf_path, load_pdf_extract(str(OCR_MARKUP)), ["Carlito"],
+                                     random.Random(0), rejected))
+
+    assert rejected == {"filler": 1}
+    by_text = {c.text: c for c in candidates}
+    assert set(by_text) == {"Bold line 2024", "Symbol line"}
+    bold = by_text["Bold line 2024"].features
+    assert (bold.font, bold.size, bold.style, bold.number_digits) == ("Carlito", 12.0, "bold", (4,))
+    assert by_text["Symbol line"].features.font is None  # не из списка -> отбор откажет
+    assert by_text["Bold line 2024"].crop.shape[0] > 0

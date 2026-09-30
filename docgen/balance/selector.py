@@ -63,6 +63,11 @@ class Selector:
             return True
         return any(sum(self.remaining(axis)) == 0 for axis in _ONE_PER_LINE)
 
+    def restore(self, located: Located) -> None:
+        """Строка, принятая в прошлом запуске: засчитывается без проверки
+        квот -- уже собранное не выбрасывается, даже если цель поменялась."""
+        self.generated.add(located)
+
     def offer(self, located: Located) -> bool:
         """Принять строку, если она закрывает дефицит; иначе запомнить причину отказа."""
         if any(not located[axis] for axis in REQUIRED_AXES):

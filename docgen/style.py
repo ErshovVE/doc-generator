@@ -76,6 +76,10 @@ class ParagraphStyleConfig:
     heading_font_choices: Optional[List[str]] = None  # falls back to font_choices if None
     body_font_size_pt_range: Tuple[int, int] = (9, 13)
     heading_font_size_pt_range: Tuple[int, int] = (14, 24)
+    # Step between sampled body/heading sizes: 1.0 keeps whole points (and the
+    # exact same random draws as before this knob existed); 0.5 also gives
+    # 10.5, 11.5... -- the OCR line balancer (docgen/balance) needs those.
+    font_size_step_pt: float = 1.0
     color_palette: List[RGB] = field(default_factory=lambda: list(DEFAULT_TEXT_COLORS))
     random_color_probability: float = 0.08  # chance of a fully random RGB instead of the named palette
     bold_probability: float = 0.04
@@ -338,14 +342,23 @@ class StyleSampler:
         choices = self.config.paragraph.heading_font_choices or self.config.paragraph.font_choices
         return self._record("heading_font", self.choice(choices))
 
-    def body_font_size(self) -> int:
-        return self._record("body_font_size_pt", self.randint(self.config.paragraph.body_font_size_pt_range))
+    def _font_size(self, lo: float, hi: float) -> float:
+        """Uniform over lo, lo + step, ..., hi. With step 1 this is exactly
+        rng.randint(lo, hi) (same draw, int result)."""
+        step = self.config.paragraph.font_size_step_pt
+        if step == 1:
+            return self.rng.randint(int(lo), int(hi))
+        return lo + self.rng.randint(0, int(round((hi - lo) / step))) * step
 
-    def heading_font_size(self, level: int) -> int:
+    def body_font_size(self) -> float:
+        lo, hi = self.config.paragraph.body_font_size_pt_range
+        return self._record("body_font_size_pt", self._font_size(lo, hi))
+
+    def heading_font_size(self, level: int) -> float:
         lo, hi = self.config.paragraph.heading_font_size_pt_range
         # deeper heading levels get progressively smaller, still randomized
         shrink = max(0, (level - 1) * 2)
-        value = max(lo, self.randint((max(lo, lo), max(lo, hi - shrink))))
+        value = max(lo, self._font_size(lo, max(lo, hi - shrink)))
         return self._record("heading_font_size_pt", value)
 
     def _random_rgb(self) -> RGB:

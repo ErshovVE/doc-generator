@@ -86,6 +86,7 @@ style:
 balancer:
   n_lines: 10000                   # сколько строк сгенерировать; меньше рассчитанного минимума -> отказ
   reference: null                  # существующий датасет path\ttext или balance_state.json прошлого прогона
+  sources: []                      # готовые docx/PDF (файлы или папки) -- их строки отбираются до новой генерации
   ocr_markup_path: ../ocr_markup   # откуда импортируется backend/pdf_extract.py
   output_dir: out/balance
   pages_per_document: 10

@@ -45,6 +45,13 @@ class BalanceState:
         total = self.known(axis)
         return self.counts[axis][-1] / total if total else 0.0
 
+    def combined(self, other: "BalanceState") -> "BalanceState":
+        """Новое состояние -- сумма двух (вход + сгенерированное)."""
+        return BalanceState(
+            counts={name: [a + b for a, b in zip(counts, other.counts[name])] for name, counts in self.counts.items()},
+            n_lines=self.n_lines + other.n_lines,
+        )
+
     def write(self, path: Path, targets: Targets) -> None:
         data = {
             "version": STATE_VERSION,
