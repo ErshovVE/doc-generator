@@ -10,6 +10,7 @@ ocr_markup), кропы `crops/N/image_XXXXX.webp` (та же схема пут�
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from typing import Dict, Iterator, List, Set
@@ -36,9 +37,11 @@ def _read_lines(path: Path) -> List[str]:
 
 
 def meta_features(record: Dict) -> LineFeatures:
-    return LineFeatures(
-        length=record["length"], lang=record["lang"], number_digits=tuple(record["number_digits"]),
-        font=record.get("font"), size=record.get("size"), style=record.get("style"),
+    """Признаки строки прошлого запуска: текстовые пересчитываются из самого
+    текста (так у старых строк появляются и оси, добавленные позже, --
+    например знаки препинания), оформление -- из записи."""
+    return dataclasses.replace(
+        text_features(record["text"]), font=record.get("font"), size=record.get("size"), style=record.get("style"),
     )
 
 

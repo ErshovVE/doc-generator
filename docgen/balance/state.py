@@ -22,6 +22,7 @@ STATE_VERSION = 1
 class BalanceState:
     counts: Dict[str, List[int]] = field(default_factory=dict)
     n_lines: int = 0
+    chars: Dict[str, int] = field(default_factory=dict)  # символ -> вхождений (покрытие алфавита)
 
     @classmethod
     def empty(cls, targets: Targets) -> "BalanceState":
@@ -47,9 +48,13 @@ class BalanceState:
 
     def combined(self, other: "BalanceState") -> "BalanceState":
         """Новое состояние -- сумма двух (вход + сгенерированное)."""
+        chars = dict(self.chars)
+        for char, n in other.chars.items():
+            chars[char] = chars.get(char, 0) + n
         return BalanceState(
             counts={name: [a + b for a, b in zip(counts, other.counts[name])] for name, counts in self.counts.items()},
             n_lines=self.n_lines + other.n_lines,
+            chars=chars,
         )
 
     def write(self, path: Path, targets: Targets) -> None:
@@ -65,6 +70,7 @@ class BalanceState:
                 }
                 for name, axis in targets.axes.items()
             },
+            "chars": dict(sorted(self.chars.items())),
         }
         path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
@@ -76,13 +82,17 @@ class BalanceState:
         counts: Dict[str, List[int]] = {}
         for name, axis in targets.axes.items():
             saved = data["axes"].get(name)
-            if saved is None or tuple(saved["bins"]) != axis.bins:
+            if saved is None:
+                # ось добавлена после того прогона -- её значения у тех строк неизвестны
+                counts[name] = [0] * (len(axis.bins) + 1)
+                continue
+            if tuple(saved["bins"]) != axis.bins:
                 raise ValueError(
                     f"{path}: axis '{name}' bins differ from the current config -- "
                     "the state was produced with other targets"
                 )
             counts[name] = list(saved["counts"]) + [saved["out_of_range"]]
-        return cls(counts=counts, n_lines=data["n_lines"])
+        return cls(counts=counts, n_lines=data["n_lines"], chars=dict(data.get("chars", {})))
 
 
 @dataclass(frozen=True)

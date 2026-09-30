@@ -23,13 +23,14 @@ import yaml
 from ..config import AppConfig
 from ..convert import find_soffice
 from .config import BalancerConfig
+from .alphabet import Alphabet, CharStats, load_alphabet
 from .extract import pdf_candidates
 from .feasibility import feasibility_mask
 from .line_pages import build_line_docs
-from .line_plan import plan_specs
+from .line_plan import TextPolicy, plan_specs
 from .line_text import TextSource, make_text
 from .output import DatasetWriter, meta_features
-from .planner import NUMBERS_PER_LINE, generation_shares, plan_joint, required_lines
+from .planner import generation_shares, plan_joint, required_lines
 from .reference import load_reference
 from .selector import Selector
 from .sources import batch_dir, batch_sources, discover, ensure_pdfs, generate_batch, next_batch, phase1_app_config
@@ -62,6 +63,7 @@ class Run:
     seed: Optional[int]
     rng: random.Random
     rejected: Counter = field(default_factory=Counter)
+    alphabet: Alphabet = field(default_factory=lambda: load_alphabet(None))
 
     @property
     def out_dir(self) -> Path:
@@ -110,6 +112,7 @@ def harvest(run: Run, pdfs: List[Path], phase: int, batch: int) -> Tuple[int, in
             extracted += 1
             if run.selector.offer(run.targets.locate(candidate.features)):
                 run.writer.add(candidate, phase, batch, source)
+                count_chars(run.selector.generated, candidate.text)
                 accepted += 1
         run.writer.mark_harvested(source)
         if run.selector.done:
@@ -121,6 +124,28 @@ def write_state(run: Run) -> BalanceState:
     total = run.reference.combined(run.selector.generated)
     total.write(run.out_dir / "balance_state.json", run.targets)
     return total
+
+
+def count_chars(state: BalanceState, text: str) -> None:
+    for char in text:
+        if not char.isspace():
+            state.chars[char] = state.chars.get(char, 0) + 1
+
+
+def char_report(run: Run, total: BalanceState) -> Tuple[dict, bool]:
+    coverage = CharStats(total.chars).coverage(run.alphabet, run.cfg.alphabet.char_floor)
+    for cov in coverage:
+        low = " ".join(f"{c}:{n}" for c, n in cov.below)
+        status = "ok" if cov.ok else "fail"
+        log(f"  chars {cov.group:9s} {status:5s} floor {cov.floor:.0f}"
+            + (f"; missing: {cov.missing}" if cov.missing else "") + (f"; below floor: {low}" if low else ""))
+    data = {
+        cov.group: {"status": "ok" if cov.ok else "fail", "floor": round(cov.floor, 1), "total": cov.total,
+                    "missing": cov.missing, "below_floor": dict(cov.below),
+                    "counts": {c: total.chars.get(c, 0) for c in run.alphabet.groups[cov.group]}}
+        for cov in coverage
+    }
+    return data, all(cov.ok for cov in coverage)
 
 
 def write_report(run: Run, total: BalanceState) -> bool:
@@ -137,12 +162,14 @@ def write_report(run: Run, total: BalanceState) -> bool:
             for r in reports
         },
     }
-    with open(run.out_dir / "balance_report.yaml", "w", encoding="utf-8") as f:
-        yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
     for r in reports:
         note = f" -- {r.note}" if r.note else ""
         log(f"  {r.axis:14s} {r.status:5s} max dev {r.max_dev_pp:5.2f} pp, TV {r.tv:.3f}{note}")
-    return all(r.status in ("ok", "empty") for r in reports if r.axis != "underline")
+    chars, chars_ok = char_report(run, total)
+    data["chars"] = chars
+    with open(run.out_dir / "balance_report.yaml", "w", encoding="utf-8") as f:
+        yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
+    return chars_ok and all(r.status in ("ok", "empty") for r in reports if r.axis != "underline")
 
 
 def ingest_existing(run: Run) -> None:
@@ -203,8 +230,14 @@ def phase1_loop(run: Run) -> bool:
 
 
 def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> List[tuple]:
+    total = run.reference.combined(run.selector.generated)
+    punct, alphabet = run.cfg.punctuation, run.cfg.alphabet
+    policy = TextPolicy(
+        combo_share=punct.combo_share, cluster_share=punct.cluster_share, caps_share=alphabet.caps_line_share,
+        deficits=CharStats(total.chars).deficits(run.alphabet, alphabet.char_floor),
+    )
     specs = plan_specs(run.selector, run.targets, feasibility_mask(run.targets, run.cfg.max_page), n,
-                       run.cfg.underline, rng)
+                       run.cfg.underline, rng, policy)
     remaining = run.selector.remaining("number_digits")
     digit_shares = [r / sum(remaining) if sum(remaining) else 1.0 for r in remaining]
     lines = []
@@ -254,6 +287,7 @@ def generate(run: Run) -> None:
 def restore_generated(run: Run) -> None:
     for record in run.writer.meta_records():
         run.selector.restore(run.targets.locate(meta_features(record)))
+        count_chars(run.selector.generated, record["text"])
     if run.selector.generated.n_lines:
         log(f"continuing: {run.selector.generated.n_lines} lines already accepted in {run.out_dir}")
 
@@ -270,6 +304,6 @@ def load_start(cfg: BalancerConfig, targets: Targets) -> BalanceState:
 def make_run(cfg: BalancerConfig, app: AppConfig, targets: Targets, reference: BalanceState,
              pdf_extract: ModuleType, parallel: int, seed: Optional[int]) -> Run:
     writer = DatasetWriter(Path(cfg.output_dir))
-    selector = Selector(targets, reference, cfg.n_lines, NUMBERS_PER_LINE, cfg.tolerance_pp)
+    selector = Selector(targets, reference, cfg.n_lines, cfg.tolerance_pp)
     return Run(cfg, app, targets, reference, selector, writer, pdf_extract, find_soffice(), parallel, seed,
-               random.Random(seed))
+               random.Random(seed), alphabet=load_alphabet(cfg.alphabet.file))

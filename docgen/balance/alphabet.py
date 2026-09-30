@@ -1,0 +1,114 @@
+"""
+Алфавит модели и покрытие символов.
+
+Алфавит -- все символы, которые OCR-модель должна уметь читать: русские и
+английские буквы (строчные и заглавные), цифры, знаки. По умолчанию --
+встроенный набор; balancer.alphabet.file подменяет его полным алфавитом из
+файла (все символы файла, кроме пробельных).
+
+Покрытие проверяется «полом», а не квотой: частые буквы остаются частыми,
+но каждый символ группы должен встретиться не реже char_floor от средней
+частоты символа своей группы -- ы, ъ, й, ё и заглавные Ъ, Ы, Ь обязаны быть.
+"""
+from __future__ import annotations
+
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Tuple
+
+RU_LOWER = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+EN_LOWER = "abcdefghijklmnopqrstuvwxyz"
+DIGITS = "0123456789"
+PUNCT = ".,:;!?…-–—()[]«»\"'/№%+"
+GROUP_ORDER = ("ru_lower", "ru_upper", "en_lower", "en_upper", "digits", "punct", "other")
+
+
+@dataclass(frozen=True)
+class Alphabet:
+    groups: Dict[str, str]  # группа -> символы в порядке
+
+    @property
+    def chars(self) -> str:
+        return "".join(self.groups.values())
+
+
+def _group_of(char: str) -> str:
+    if char in DIGITS:
+        return "digits"
+    if "а" <= char.lower() <= "я" or char.lower() == "ё":
+        return "ru_lower" if char.islower() else "ru_upper"
+    if "a" <= char.lower() <= "z":
+        return "en_lower" if char.islower() else "en_upper"
+    if unicodedata.category(char)[0] in "PS":
+        return "punct"
+    return "other"
+
+
+def default_alphabet() -> Alphabet:
+    return Alphabet({
+        "ru_lower": RU_LOWER, "ru_upper": RU_LOWER.upper(), "en_lower": EN_LOWER, "en_upper": EN_LOWER.upper(),
+        "digits": DIGITS, "punct": PUNCT,
+    })
+
+
+def load_alphabet(path: Optional[str]) -> Alphabet:
+    """Алфавит из файла (любые символы, пробельные игнорируются) или встроенный."""
+    if not path:
+        return default_alphabet()
+    text = Path(path).read_text(encoding="utf-8")
+    seen: Dict[str, List[str]] = {}
+    for char in dict.fromkeys(ch for ch in text if not ch.isspace()):
+        seen.setdefault(_group_of(char), []).append(char)
+    return Alphabet({g: "".join(seen[g]) for g in GROUP_ORDER if g in seen})
+
+
+@dataclass(frozen=True)
+class GroupCoverage:
+    group: str
+    total: int
+    floor: float  # минимум вхождений символа
+    missing: str  # символы, которых нет вовсе
+    below: Tuple[Tuple[str, int], ...]  # (символ, сколько есть) -- есть, но ниже пола
+
+    @property
+    def ok(self) -> bool:
+        return not self.missing and not self.below
+
+
+class CharStats:
+    """Счётчик символов датасета (без пробельных)."""
+
+    def __init__(self, counts: Optional[Dict[str, int]] = None):
+        self.counts: Counter = Counter(counts or {})
+
+    def add(self, text: str) -> None:
+        self.counts.update(ch for ch in text if not ch.isspace())
+
+    def add_all(self, texts: Iterable[str]) -> None:
+        for text in texts:
+            self.add(text)
+
+    def combined(self, other: "CharStats") -> "CharStats":
+        return CharStats(self.counts + other.counts)
+
+    def coverage(self, alphabet: Alphabet, floor: float) -> List[GroupCoverage]:
+        report = []
+        for group, chars in alphabet.groups.items():
+            total = sum(self.counts[c] for c in chars)
+            minimum = floor * total / len(chars)
+            missing = "".join(c for c in chars if self.counts[c] == 0)
+            below = tuple((c, self.counts[c]) for c in chars if 0 < self.counts[c] < minimum)
+            report.append(GroupCoverage(group, total, minimum, missing, below))
+        return report
+
+    def deficits(self, alphabet: Alphabet, floor: float) -> Dict[str, float]:
+        """Сколько вхождений не хватает каждому символу до пола (>0 -- дефицит)."""
+        result = {}
+        for cov in self.coverage(alphabet, floor):
+            minimum = max(cov.floor, 1.0)
+            for c in alphabet.groups[cov.group]:
+                if self.counts[c] < minimum:
+                    result[c] = minimum - self.counts[c]
+        return result

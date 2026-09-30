@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Iterable, Optional, Tuple
 
@@ -32,10 +33,15 @@ class LineFeatures:
     size: Optional[float] = None  # кегль в пунктах
     style: Optional[str] = None  # regular | italic | bold | bold_italic
     underline: Optional[bool] = None
+    punct_marks: Tuple[str, ...] = ()  # каждый знак препинания/символ (P*, S*) по вхождениям
 
     @property
     def has_number(self) -> bool:
         return bool(self.number_digits)
+
+    @property
+    def has_punct(self) -> bool:
+        return bool(self.punct_marks)
 
 
 def detect_lang(text: str) -> str:
@@ -52,6 +58,7 @@ def text_features(text: str) -> LineFeatures:
         length=len(text),
         lang=detect_lang(text),
         number_digits=tuple(len(m) for m in _NUMBER.findall(text)),
+        punct_marks=tuple(ch for ch in text if unicodedata.category(ch)[0] in "PS"),
     )
 
 

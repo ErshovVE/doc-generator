@@ -41,6 +41,30 @@ class NumbersTarget:
     digits_range: Tuple[int, int] = (1, 25)  # длина числа, равномерно
 
 
+def _default_marks() -> Dict[str, float]:
+    """Точка и запятая по 15 %, остальные 20 знаков поровну (3.5 %): редкие
+    знаки выровнены, чтобы модель видела их не реже раза на ~30 знаков."""
+    rare = ":;!?…-–—()[]«»\"'/№%+"
+    marks = {".": 0.15, ",": 0.15}
+    marks.update({m: round(0.70 / len(rare), 6) for m in rare})
+    return marks
+
+
+@dataclass
+class PunctuationTarget:
+    line_share: float = 0.75  # доля строк, где есть хотя бы один знак
+    marks: Dict[str, float] = field(default_factory=_default_marks)  # доли по вхождениям знаков
+    combo_share: float = 0.03  # доля строк с сочетанием знаков (?!, ..., :—, »!)
+    cluster_share: float = 0.01  # доля строк со случайной кучкой из 2-3 знаков
+
+
+@dataclass
+class AlphabetTarget:
+    file: Optional[str] = None  # полный алфавит модели (все символы файла); None -- ru + en + цифры + знаки
+    char_floor: float = 0.1  # символ -- не реже этой доли от средней частоты символа своей группы
+    caps_line_share: float = 0.03  # строки КАПСОМ: иначе заглавных Ъ, Ы, Ь не бывает
+
+
 @dataclass
 class BalancerConfig:
     n_lines: int = 10000
@@ -68,6 +92,8 @@ class BalancerConfig:
     length: LengthTarget = field(default_factory=LengthTarget)
     lang: Dict[str, float] = field(default_factory=lambda: {"ru": 0.475, "en": 0.475, "none": 0.05})
     numbers: NumbersTarget = field(default_factory=NumbersTarget)
+    punctuation: PunctuationTarget = field(default_factory=PunctuationTarget)
+    alphabet: AlphabetTarget = field(default_factory=AlphabetTarget)
 
 
 def _overlay(instance: Any, data: Optional[Dict[str, Any]], path: str) -> Any:
@@ -140,6 +166,17 @@ def validate_balancer_config(cfg: BalancerConfig) -> None:
     lo, hi = cfg.numbers.digits_range
     if not 1 <= lo <= hi:
         errors.append(f"balancer.numbers.digits_range must be [min, max] with 1 <= min <= max, got {[lo, hi]}")
+
+    punct = cfg.punctuation
+    if not punct.marks or any(len(m) != 1 or w < 0 for m, w in punct.marks.items())             or abs(sum(punct.marks.values()) - 1.0) > _SHARE_EPS:
+        errors.append("balancer.punctuation.marks must map single characters to non-negative shares summing to 1")
+    for name in ("line_share", "combo_share", "cluster_share"):
+        if not 0 <= getattr(punct, name) <= 1:
+            errors.append(f"balancer.punctuation.{name} must be between 0 and 1")
+    if not 0 < cfg.alphabet.char_floor <= 1 or not 0 <= cfg.alphabet.caps_line_share <= 1:
+        errors.append("balancer.alphabet.char_floor must be in (0, 1], caps_line_share in [0, 1]")
+    if cfg.alphabet.file and not Path(cfg.alphabet.file).is_file():
+        errors.append(f"balancer.alphabet.file not found: {cfg.alphabet.file}")
 
     if errors:
         raise ValueError("invalid balancer config:\n" + "\n".join(f"  - {e}" for e in errors))

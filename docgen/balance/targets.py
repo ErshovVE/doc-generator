@@ -14,7 +14,13 @@ from .config import LANG_KEYS, STYLE_KEYS, BalancerConfig, LengthTarget, SizeTar
 from .features import LineFeatures
 
 OUT_OF_RANGE = -1  # признак известен, но вне бинов цели (кегль 30, длина 300)
-AXIS_ORDER = ("font", "size", "style", "underline", "length", "lang", "has_number", "number_digits")
+AXIS_ORDER = (
+    "font", "size", "style", "underline", "length", "lang", "has_number", "number_digits", "has_punct", "punct_mark",
+)
+# Сколько в среднем чисел в строке с числами / знаков в строке со знаками:
+# переводит доли осей «по вхождениям» в строки (минимальный объём, квоты).
+NUMBERS_PER_LINE = 1.3
+MARKS_PER_LINE = 2.5  # скобки/кавычки парой, сочетания, строки без букв
 YES_NO = ("yes", "no")
 # Цель хвоста длины для планирования кончается не ровно на tail_floor, а с
 # запасом: проверка «не ниже пола» строгая, и цель ровно на полу валилась бы
@@ -29,7 +35,8 @@ class Axis:
     name: str
     bins: Tuple[str, ...]
     shares: Tuple[float, ...]
-    per: str = "line"  # line | number
+    per: str = "line"  # line | item (вхождения: числа в строке, знаки в строке)
+    items_per_line: float = 1.0  # у per="item": среднее вхождений на строку генерации
     # Только у length: плато проверяется на ровность, хвост -- на нижнюю
     # границу floor x среднее плато (форма хвоста не важна).
     plateau_bins: Tuple[int, ...] = ()
@@ -121,6 +128,9 @@ class Targets:
             "lang": one("lang", features.lang),
             "has_number": one("has_number", YES_NO[0 if features.has_number else 1]),
             "number_digits": [axes["number_digits"].index(str(d)) for d in features.number_digits],
+            "has_punct": one("has_punct", YES_NO[0 if features.has_punct else 1]),
+            # знак не из списка цели (×, =, @) не считается и строку не бракует
+            "punct_mark": [i for i in (axes["punct_mark"].index(m) for m in features.punct_marks) if i != OUT_OF_RANGE],
         }
 
     @staticmethod
@@ -139,7 +149,15 @@ def build_targets(cfg: BalancerConfig) -> Targets:
         "length": _length_axis(cfg.length),
         "lang": Axis("lang", LANG_KEYS, tuple(cfg.lang[k] for k in LANG_KEYS)),
         "has_number": Axis("has_number", YES_NO, (cfg.numbers.line_share, 1.0 - cfg.numbers.line_share)),
-        "number_digits": Axis("number_digits", tuple(digits), _normalized([1.0] * len(digits)), per="number"),
+        "number_digits": Axis(
+            "number_digits", tuple(digits), _normalized([1.0] * len(digits)),
+            per="item", items_per_line=NUMBERS_PER_LINE * cfg.numbers.line_share,
+        ),
+        "has_punct": Axis("has_punct", YES_NO, (cfg.punctuation.line_share, 1.0 - cfg.punctuation.line_share)),
+        "punct_mark": Axis(
+            "punct_mark", tuple(cfg.punctuation.marks), _normalized(list(cfg.punctuation.marks.values())),
+            per="item", items_per_line=MARKS_PER_LINE * cfg.punctuation.line_share,
+        ),
     }
     return Targets(
         axes={name: axes[name] for name in AXIS_ORDER},

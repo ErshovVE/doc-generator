@@ -7,10 +7,12 @@
 Строка принимается, только если ни по одной оси не переполняет квоту --
 поэтому итог сходится к цели сверху вниз, без перелива.
 
-Исключение -- оси «по числам» (number_digits): сколько всего чисел будет в
-датасете, заранее не известно (телефон «325-934-4559» -- три числа в одной
-строке), и жёсткая квота кончалась раньше, чем строки с числами. Там бин
-ограничен долей от текущего числа чисел плюс половина допуска.
+Исключение -- оси «по вхождениям» (number_digits, punct_mark): сколько всего
+чисел/знаков будет в датасете, заранее не известно (телефон «325-934-4559»
+-- три числа в одной строке), и жёсткая квота кончалась раньше, чем строки.
+Там бин ограничен долей от max(запланировано вхождений, есть сейчас) плюс
+половина допуска: в начале есть место даже строке с тремя запятыми, а если
+вхождений окажется больше плана, потолок растёт вместе с ними.
 """
 from __future__ import annotations
 
@@ -41,8 +43,7 @@ def apportion(shares: Sequence[float], total: int) -> List[int]:
 
 
 class Selector:
-    def __init__(self, targets: Targets, reference: BalanceState, n_lines: int, numbers_per_line: float,
-                 tolerance_pp: float = 1.0):
+    def __init__(self, targets: Targets, reference: BalanceState, n_lines: int, tolerance_pp: float = 1.0):
         self.targets = targets
         self.reference = reference
         self.n_lines = n_lines
@@ -51,9 +52,8 @@ class Selector:
         self.rejections: Counter = Counter()
         self.blocked_by: Counter = Counter()  # ось, чья квота отказала строке
         self._quota: Dict[str, List[int]] = {}
-        number_lines = n_lines * targets.axes["has_number"].shares[0]
         for name, axis in targets.axes.items():
-            extra = number_lines * numbers_per_line if axis.per == "number" else n_lines
+            extra = n_lines * axis.items_per_line
             total = round(reference.known(name) + extra)
             self._quota[name] = [
                 max(0, count - reference.counts[name][i])
@@ -63,10 +63,14 @@ class Selector:
     def quota(self, axis: str) -> List[int]:
         return list(self._quota[axis])
 
+    def _item_total(self, axis: str, adding: int = 0) -> int:
+        """Объём оси «по вхождениям»: max(план, есть сейчас + добавляемое)."""
+        now = self.reference.known(axis) + self.generated.known(axis) + adding
+        return max(sum(self._quota[axis]) + self.reference.known(axis), now)
+
     def remaining(self, axis: str) -> List[int]:
-        if self.targets.axes[axis].per == "number":
-            planned = max(sum(self._quota[axis]) + self.reference.known(axis),
-                          self.reference.known(axis) + self.generated.known(axis))
+        if self.targets.axes[axis].per == "item":
+            planned = self._item_total(axis)
             have = [r + g for r, g in zip(self.reference.counts[axis], self.generated.counts[axis])]
             return [max(0, round(t * planned) - h) for t, h in zip(self.targets.axes[axis].shares, have)]
         return [max(0, q - c) for q, c in zip(self._quota[axis], self.generated.counts[axis])]
@@ -74,9 +78,9 @@ class Selector:
     def _fits(self, axis: str, indices: List[int]) -> bool:
         need = Counter(indices)
         generated = self.generated.counts[axis]
-        if self.targets.axes[axis].per != "number":
+        if self.targets.axes[axis].per != "item":
             return all(generated[i] + k <= self._quota[axis][i] for i, k in need.items())
-        total = self.reference.known(axis) + self.generated.known(axis) + len(indices)
+        total = self._item_total(axis, len(indices))
         slack = max(1.0, 0.5 * self.tolerance_pp / 100 * total)
         shares = self.targets.axes[axis].shares
         return all(self.reference.counts[axis][i] + generated[i] + k <= shares[i] * total + slack

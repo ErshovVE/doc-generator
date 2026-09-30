@@ -33,6 +33,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--parallel", type=int, default=1)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--dry-run", action="store_true", help="only the pre-start check, generate nothing")
+    parser.add_argument("--report-only", action="store_true",
+                        help="recompute balance_state.json / balance_report.yaml for the lines already in output_dir "
+                             "under the current targets; generate and harvest nothing")
     args = parser.parse_args(argv)
 
     cfg = load_balancer_config(args.config)
@@ -50,13 +53,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.dry_run:
         return 0
 
-    run = make_run(cfg, load_config(args.config), targets, reference, load_pdf_extract(cfg.ocr_markup_path),
-                   args.parallel, args.seed)
+    pdf_extract = None if args.report_only else load_pdf_extract(cfg.ocr_markup_path)
+    run = make_run(cfg, load_config(args.config), targets, reference, pdf_extract, args.parallel, args.seed)
     try:
         restore_generated(run)
-        if not run.selector.done:
+        if not args.report_only and not run.selector.done:
             ingest_existing(run)
-        generate(run)
+            generate(run)
     finally:
         total = write_state(run)
         run.writer.close()

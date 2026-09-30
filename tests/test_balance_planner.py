@@ -159,7 +159,7 @@ def _line(**kw):
 
 def test_selector_accepts_until_bin_quota_is_full():
     targets = _targets()
-    selector = Selector(targets, BalanceState.empty(targets), n_lines=100, numbers_per_line=1.0)
+    selector = Selector(targets, BalanceState.empty(targets), n_lines=100)
     font_quota = selector.quota("font")[targets.axes["font"].bins.index("Carlito")]
 
     accepted = sum(selector.offer(targets.locate(_line())) for _ in range(100))
@@ -176,7 +176,7 @@ def test_selector_accepts_until_bin_quota_is_full():
 
 def test_selector_rejects_lines_without_pdf_style_or_out_of_range():
     targets = _targets()
-    selector = Selector(targets, BalanceState.empty(targets), n_lines=100, numbers_per_line=1.0)
+    selector = Selector(targets, BalanceState.empty(targets), n_lines=100)
 
     assert not selector.offer(targets.locate(text_features("no style")))
     assert not selector.offer(targets.locate(_line(font=None)))
@@ -186,7 +186,7 @@ def test_selector_rejects_lines_without_pdf_style_or_out_of_range():
 
 def test_selector_is_done_when_a_line_axis_has_no_room_left():
     targets = _targets(fonts=["Carlito"], style={"regular": 1.0, "italic": 0.0, "bold": 0.0, "bold_italic": 0.0})
-    selector = Selector(targets, BalanceState.empty(targets), n_lines=3, numbers_per_line=1.0)
+    selector = Selector(targets, BalanceState.empty(targets), n_lines=3)
 
     assert not selector.done
     for _ in range(3):
@@ -198,7 +198,7 @@ def test_selector_is_done_when_a_line_axis_has_no_room_left():
 
 def test_selector_quota_accounts_for_reference_counts():
     targets, reference = _reference(["Hello world"] * 100)
-    selector = Selector(targets, reference, n_lines=900, numbers_per_line=1.0)
+    selector = Selector(targets, reference, n_lines=900)
 
     lang = dict(zip(targets.axes["lang"].bins, selector.quota("lang")))
 
@@ -213,15 +213,28 @@ def test_apportion_sums_exactly_to_total():
 
 def test_selector_number_digits_follow_share_not_a_fixed_count():
     targets = _targets()
-    selector = Selector(targets, BalanceState.empty(targets), n_lines=10_000, numbers_per_line=1.0)
+    selector = Selector(targets, BalanceState.empty(targets), n_lines=10_000)
     digits = targets.axes["number_digits"]
 
-    # три числа по 3 цифры в пустом датасете -- бин «3» сразу выше доли 1/25
-    # от всех чисел даже с запасом: отказ; по одному числу каждой длины -- ок
-    many_threes = _line(number_digits=(3, 3, 3), length=15)
-    assert not selector.offer(targets.locate(many_threes))
+    # потолок бина -- доля от max(план, есть): в начале план (1300 чисел ->
+    # 52 на бин) даёт место строке с тремя одинаковыми числами
+    many_threes = _line(number_digits=(3, 3, 3), length=15, size=8.0)
+    assert selector.offer(targets.locate(many_threes))
     for d in range(1, 26):
         assert selector.offer(targets.locate(_line(number_digits=(d,), length=15, size=8.0 + (d % 5))))
     counts = selector.generated.counts["number_digits"][: len(digits.bins)]
-    assert counts == [1] * 25
+    assert counts == [1, 1, 4] + [1] * 22
     assert sum(selector.remaining("number_digits")) >= 0
+
+
+def test_selector_item_cap_grows_past_plan_but_keeps_share():
+    targets = _targets()
+    selector = Selector(targets, BalanceState.empty(targets), n_lines=100)
+    three = targets.axes["number_digits"].bins.index("3")
+    planned = sum(selector.quota("number_digits"))
+
+    accepted = 0
+    for _ in range(200):  # только трёхзначные числа -- бин «3» упирается в свою долю
+        accepted += selector.offer(targets.locate(_line(number_digits=(3,), length=15, size=8.0 + (accepted % 9))))
+
+    assert selector.generated.counts["number_digits"][three] <= 0.04 * planned + max(1.0, 0.005 * planned) + 1

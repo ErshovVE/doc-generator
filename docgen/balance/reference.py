@@ -27,5 +27,9 @@ def load_reference(path: Path, targets: Targets) -> BalanceState:
             if "\t" not in line:
                 raise ValueError(f"{path}: line {lineno}: expected 'path<TAB>text', got {line[:80]!r}")
             # Текст -- всё после первого таба: в самом тексте таб допустим.
-            state.add(targets.locate(text_features(line.split("\t", 1)[1])))
+            text = line.split("\t", 1)[1]
+            state.add(targets.locate(text_features(text)))
+            for char in text:
+                if not char.isspace():
+                    state.chars[char] = state.chars.get(char, 0) + 1
     return state

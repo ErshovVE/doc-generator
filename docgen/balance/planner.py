@@ -15,9 +15,6 @@ from .state import BalanceState
 from .targets import Targets
 
 JOINT_AXES = ("font", "style", "size", "length")
-# Сколько чисел в среднем в строке с числами -- для перевода долей оси
-# number_digits (по числам) в строки.
-NUMBERS_PER_LINE = 1.3
 
 
 @dataclass(frozen=True)
@@ -38,7 +35,7 @@ def required_lines(reference: BalanceState, targets: Targets, tolerance_pp: floa
         if known == 0:
             continue
         counts = reference.counts[name]
-        per_line = NUMBERS_PER_LINE * targets.axes["has_number"].shares[0] if axis.per == "number" else 1.0
+        per_line = axis.items_per_line
         tail = set(axis.tail_bins)
         candidates = [(label, counts[i], axis.shares[i]) for i, label in enumerate(axis.bins) if i not in tail]
         candidates.append(("out-of-range", counts[-1], 0.0))
@@ -62,7 +59,7 @@ def generation_shares(reference: BalanceState, targets: Targets, n_lines: int) -
         if known == 0:
             shares[name] = target
             continue
-        extra = n_lines * (NUMBERS_PER_LINE * targets.axes["has_number"].shares[0] if axis.per == "number" else 1)
+        extra = n_lines * axis.items_per_line
         deficit = np.clip(target * (known + extra) - np.array(reference.counts[name][:-1]), 0, None)
         shares[name] = deficit / deficit.sum() if deficit.sum() > 0 else target
     return shares

@@ -209,7 +209,8 @@ def test_run_takes_existing_pdfs_first_and_does_not_count_them_twice(tmp_path: P
     sources.mkdir(parents=True)
     (sources / "a.pdf").write_bytes(_styled_pdf([
         ("Hello world", "Carlito-Regular", 10, 340),
-        ("Привет", "Carlito-Bold", 12, 280),
+        # кириллица в Type1-строке этого самодельного PDF читается мешаниной знаков -- только латиница
+        ("Bold line", "Carlito-Bold", 12, 280),
         ("OpenSymbol line", "OpenSymbol", 10, 220),
     ]))
     monkeypatch.chdir(tmp_path)

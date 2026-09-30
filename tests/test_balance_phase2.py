@@ -14,7 +14,6 @@ from docgen.balance.features import text_features
 from docgen.balance.line_pages import build_line_docs, estimate_width_pt, page_class
 from docgen.balance.line_plan import LineSpec, plan_specs
 from docgen.balance.line_text import TextSource, make_text
-from docgen.balance.planner import NUMBERS_PER_LINE
 from docgen.balance.selector import Selector
 from docgen.balance.state import BalanceState
 from docgen.balance.targets import build_targets
@@ -22,7 +21,7 @@ from docgen.balance.targets import build_targets
 
 def _selector(n_lines=2000):
     targets = build_targets(BalancerConfig())
-    return targets, Selector(targets, BalanceState.empty(targets), n_lines, NUMBERS_PER_LINE)
+    return targets, Selector(targets, BalanceState.empty(targets), n_lines)
 
 
 def _spec(**kw):

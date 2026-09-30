@@ -52,7 +52,7 @@ def test_style_lang_and_number_axes_follow_config_shares():
     assert targets.axes["has_number"].shares == pytest.approx((0.10, 0.90))
     digits = targets.axes["number_digits"]
     assert digits.bins == tuple(str(d) for d in range(1, 26))
-    assert digits.per == "number"
+    assert digits.per == "item"
     assert all(s == pytest.approx(1 / 25) for s in digits.shares)
 
 

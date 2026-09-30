@@ -1,0 +1,140 @@
+"""
+Фаза 2: знаки препинания на естественных местах строки.
+
+Строка -- список слов (число -- тоже слово). Каждый заказанный знак ставится
+туда, где он бывает в тексте: точка/?/!/… -- в конец, запятая/;/: -- после
+слова, скобки и кавычки -- вокруг 1-3 слов, тире -- между словами, дефис и
+косая черта -- внутри пары слов, №/%/+ -- у числа, апостроф -- в английском
+(it's). Изредка -- сочетание знаков (?!, ..., :—, »!) или случайная кучка из
+2-3 знаков в любом месте.
+"""
+from __future__ import annotations
+
+import random
+import re
+from typing import List, Optional, Sequence, Tuple
+
+END_MARKS = ".?!…"
+AFTER_WORD = ",;:"
+PAIRS = {"(": ")", ")": "(", "[": "]", "]": "[", "«": "»", "»": "«"}
+OPENERS = "([«"
+# Сочетания знаков; закрывающая скобка/кавычка в начале -- открывающая ставится раньше.
+COMBOS = ("...", "?!", "!?", "!!", "?..", "!..", ":—", ",—", "»!", "»?", "»,", ").", "),", "?»", "!»", ".»", "\".")
+CLUSTER_CHARS = ".,:;!?…-–—()[]«»\"'/%+*"
+
+
+_NUMBER_WORD = re.compile(r"(№ |\+)?\d+%?")
+
+
+def _is_number(word: str) -> bool:
+    """Число, в том числе уже со знаком: «№ 12», «+7», «15%»."""
+    return bool(_NUMBER_WORD.fullmatch(word))
+
+
+def _pick(rng: random.Random, indices: Sequence[int]) -> Optional[int]:
+    return rng.choice(list(indices)) if indices else None
+
+
+def _wrap(words: List[str], opener: str, closer: str, rng: random.Random) -> bool:
+    span = rng.randint(1, min(3, len(words)))
+    start = rng.randint(0, len(words) - span)
+    words[start] = opener + words[start]
+    words[start + span - 1] = words[start + span - 1] + closer
+    return True
+
+
+def _join(words: List[str], glue: str, rng: random.Random) -> bool:
+    i = _pick(rng, [k for k in range(len(words) - 1) if not _is_number(words[k]) and not _is_number(words[k + 1])])
+    if i is None:
+        return False
+    words[i:i + 2] = [words[i] + glue + words[i + 1]]
+    return True
+
+
+def _place(words: List[str], mark: str, lang: str, rng: random.Random) -> bool:
+    """Ставит один знак; False -- в этой строке ему места нет."""
+    numbers = [i for i, w in enumerate(words) if _is_number(w)]
+    last = len(words) - 1
+    if mark in END_MARKS:
+        if words[last][-1:] in END_MARKS and last > 0:
+            i = rng.randint(0, last - 1)  # второе предложение внутри строки
+            words[i] += mark
+            words[i + 1] = words[i + 1][:1].upper() + words[i + 1][1:]
+        else:
+            words[last] += mark
+        return True
+    if mark in AFTER_WORD:
+        # и в конце: строка -- визуальная, абзац продолжается на следующей («слово,»)
+        words[rng.randint(0, last)] += mark
+        return True
+    if mark in PAIRS:
+        opener = mark if mark in OPENERS else PAIRS[mark]
+        return _wrap(words, opener, PAIRS[opener], rng)
+    if mark == '"':
+        return _wrap(words, '"', '"', rng)
+    if mark == "'":
+        if lang == "en" and rng.random() < 0.6:
+            i = rng.randint(0, last)
+            if not _is_number(words[i]):
+                words[i] += rng.choice(["'s", "'t", "'ll", "'re"])
+                return True
+        return _wrap(words, "'", "'", rng)
+    if mark in "—–":
+        if mark == "–" and len(numbers) and rng.random() < 0.5:
+            words[numbers[0]] += "–" + str(rng.randint(1, 99))
+            return True
+        # одно слово -- тире реплики в начале («— Да»)
+        words.insert(rng.randint(1, last) if last else 0, mark)
+        return True
+    if mark == "-":
+        if last == 0 or rng.random() < 0.2:
+            i = rng.randint(0, last)  # перенос слова в конце строки («сло-»)
+            if not _is_number(words[i]) and len(words[i]) > 3:
+                words[i] = words[i][: rng.randint(2, len(words[i]) - 2)] + "-"
+                return True
+        return _join(words, "-", rng)
+    if mark == "/":
+        return _join(words, "/", rng)
+    if mark in "№+" and numbers:
+        i = rng.choice(numbers)
+        words[i] = ("№ " if mark == "№" else "+") + words[i]
+        return True
+    if mark == "%" and numbers:
+        words[rng.choice(numbers)] += "%"
+        return True
+    return False
+
+
+def _combo(words: List[str], combo: str, rng: random.Random) -> None:
+    i = len(words) - 1 if rng.random() < 0.7 else rng.randint(0, len(words) - 1)
+    closer = combo[0]
+    if closer in PAIRS and closer not in OPENERS:
+        start = rng.randint(max(0, i - 2), i)
+        words[start] = PAIRS[closer] + words[start]
+    elif closer == '"':
+        words[max(0, i - 1)] = '"' + words[max(0, i - 1)]
+    words[i] += combo
+
+
+def _cluster(words: List[str], rng: random.Random) -> None:
+    marks = "".join(rng.choice(CLUSTER_CHARS) for _ in range(rng.randint(2, 3)))
+    i = rng.randint(0, len(words) - 1)
+    if rng.random() < 0.5:
+        words[i] += marks
+    else:
+        words.insert(i, marks)
+
+
+def decorate(words: Sequence[str], lang: str, marks: Sequence[str], combo: Optional[str], cluster: bool,
+             rng: random.Random) -> Tuple[str, List[str]]:
+    """(строка со знаками, знаки, которые поставить не удалось)."""
+    result = list(words)
+    skipped = []
+    for mark in marks:
+        if not result or not _place(result, mark, lang, rng):
+            skipped.append(mark)
+    if result and combo:
+        _combo(result, combo, rng)
+    if result and cluster:
+        _cluster(result, rng)
+    return " ".join(result), skipped
