@@ -80,3 +80,25 @@ style:
     insertion_probability: 0.4
     width_cm_range: [4.0, 14.0]
     alignment_weights: { CENTER: 0.5, LEFT: 0.3, RIGHT: 0.2 }
+
+# Балансировщик датасета строк для OCR (python -m docgen.balance, в разработке) --
+# docs/BALANCER_PLAN.md. Значения ниже совпадают с умолчаниями docgen/balance/config.py.
+balancer:
+  n_lines: 10000                   # сколько строк сгенерировать; меньше рассчитанного минимума -> отказ
+  reference: null                  # существующий датасет path\ttext или balance_state.json прошлого прогона
+  ocr_markup_path: ../ocr_markup   # откуда импортируется backend/pdf_extract.py
+  output_dir: out/balance
+  pages_per_document: 10
+  pages_per_batch: 50              # пересчёт баланса после каждых N страниц
+  phase_switch_yield: 0.10         # доля принятых строк за пакет ниже этой -> целевая генерация строк
+  phase2_min_yield: 0.50           # в целевой генерации ниже этой -> остановка с диагностикой
+  tolerance_pp: 1.0                # допуск по бину, п.п.
+  hard_limit_pp: 3.0               # жёсткий предел, п.п.
+  max_page: A3                     # A4 | A3 (альбомная допускается)
+  fonts: ["Liberation Sans", "Liberation Serif", "Liberation Mono", "Carlito", "PT Serif"]   # рендер в Docker
+  size: { range: [8.0, 24.0], step: 0.5, plateau: [8.0, 14.0], tail_end_weight: 0.2 }
+  style: { regular: 0.40, italic: 0.25, bold: 0.25, bold_italic: 0.10 }
+  underline: 0.02
+  length: { range: [1, 250], bin: 10, plateau: [1, 125], tail_floor: 0.2 }
+  lang: { ru: 0.475, en: 0.475, none: 0.05 }
+  numbers: { line_share: 0.10, digits_range: [1, 25] }

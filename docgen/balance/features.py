@@ -1,0 +1,99 @@
+"""
+Признаки одной строки датасета.
+
+Из текста -- длина, язык, числа (есть всегда, в том числе у строк чужого
+датасета `path\\ttext`). Из PDF -- семейство шрифта, кегль, стиль (только у
+строк, которые мы сами сгенерировали и извлекли через pdfium).
+"""
+from __future__ import annotations
+
+import dataclasses
+import re
+from dataclasses import dataclass
+from typing import Iterable, Optional, Tuple
+
+_CYRILLIC = re.compile(r"[а-яёА-ЯЁ]")
+_LATIN = re.compile(r"[A-Za-z]")
+# Число -- группа цифр, не соприкасающаяся с буквами и цифрами: в
+# "12.05.2024" три числа, в "A4", "3D", "12A" -- ни одного.
+_NUMBER = re.compile(r"(?<![^\W_])\d+(?![^\W_])")
+# Хвосты имени шрифта в PDF после семейства: LiberationSans-BoldItalic,
+# TimesNewRomanPS-BoldMT, PTSerif-Regular.
+_STYLE_SUFFIX = re.compile(r"[-,].*$")
+_NON_ALNUM = re.compile(r"[^0-9a-z]")
+
+
+@dataclass(frozen=True)
+class LineFeatures:
+    length: int
+    lang: str  # ru | en | none
+    number_digits: Tuple[int, ...]  # длина каждого числа в строке
+    font: Optional[str] = None  # семейство из balancer.fonts
+    size: Optional[float] = None  # кегль в пунктах
+    style: Optional[str] = None  # regular | italic | bold | bold_italic
+    underline: Optional[bool] = None
+
+    @property
+    def has_number(self) -> bool:
+        return bool(self.number_digits)
+
+
+def detect_lang(text: str) -> str:
+    """ru/en по большинству букв (при равенстве -- ru); none -- букв нет."""
+    cyrillic = len(_CYRILLIC.findall(text))
+    latin = len(_LATIN.findall(text))
+    if cyrillic == 0 and latin == 0:
+        return "none"
+    return "ru" if cyrillic >= latin else "en"
+
+
+def text_features(text: str) -> LineFeatures:
+    return LineFeatures(
+        length=len(text),
+        lang=detect_lang(text),
+        number_digits=tuple(len(m) for m in _NUMBER.findall(text)),
+    )
+
+
+def style_label(bold: bool, italic: bool) -> str:
+    if bold and italic:
+        return "bold_italic"
+    if bold:
+        return "bold"
+    return "italic" if italic else "regular"
+
+
+def _family_key(name: str) -> str:
+    return _NON_ALNUM.sub("", name.lower())
+
+
+def match_family(pdf_font_name: str, families: Iterable[str]) -> Optional[str]:
+    """Имя шрифта из PDF -> семейство из списка или None (подмена, символьный
+    шрифт LibreOffice и т.п.). Сравнение по буквам-цифрам без регистра, после
+    отрезания стиля (`-BoldItalic`); хвосты PostScript-имён `PS`/`MT` тоже
+    допускаются (TimesNewRomanPS-BoldMT -> Times New Roman)."""
+    key = _family_key(_STYLE_SUFFIX.sub("", pdf_font_name))
+    if not key:
+        return None
+    for family in families:
+        family_key = _family_key(family)
+        if key in (family_key, family_key + "ps", family_key + "mt", family_key + "psmt"):
+            return family
+    return None
+
+
+def with_style(
+    features: LineFeatures,
+    font_name: str,
+    font_size: float,
+    bold: bool,
+    italic: bool,
+    families: Iterable[str],
+) -> LineFeatures:
+    """Копия признаков с оформлением из PDF; семейство не из списка -> font=None."""
+    return dataclasses.replace(
+        features,
+        font=match_family(font_name, families),
+        size=font_size,
+        style=style_label(bold, italic),
+    )
