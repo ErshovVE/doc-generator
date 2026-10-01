@@ -474,3 +474,32 @@ def test_split_crop_size():
     assert split_crop_size("Привет 12\t60\t20") == ("Привет 12", (60, 20))
     assert split_crop_size("Привет 12") == ("Привет 12", None)
     assert split_crop_size("Hello\twith tab") == ("Hello\twith tab", None)
+
+
+# --- нормализация меток: таблица из ocr_markup ----------------------------------
+
+@pytest.mark.skipif(not (OCR_MARKUP / "backend" / "labels.py").exists(), reason="ocr_markup with labels.py not checked out")
+def test_normalization_comes_from_ocr_markup_and_fallback_matches_it():
+    import importlib
+
+    from docgen.balance import extract
+    from docgen.balance.extract import load_pdf_extract
+
+    load_pdf_extract(str(OCR_MARKUP))
+    labels = importlib.import_module("backend.labels")
+
+    assert extract._normalize is labels.LABEL_NORMALIZATION
+    assert extract._FALLBACK_NORMALIZE == labels.LABEL_NORMALIZATION  # копия не разошлась с ocr_markup
+    assert extract.normalize_text("„а” – b") == '"а" — b'
+
+
+def test_old_ocr_markup_without_labels_is_rejected(tmp_path: Path, monkeypatch):
+    from docgen.balance import extract
+
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend" / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(extract.importlib, "import_module",
+                        lambda name: (_ for _ in ()).throw(ModuleNotFoundError(name)))
+    with pytest.raises(ImportError, match="labels.py"):
+        extract._use_ocr_markup_normalization(tmp_path)
+
