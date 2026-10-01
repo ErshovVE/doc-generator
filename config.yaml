@@ -89,6 +89,7 @@ balancer:
   sources: []                      # готовые docx/PDF (файлы или папки) -- их строки отбираются до новой генерации
   ocr_markup_path: ../ocr_markup   # откуда импортируется backend/pdf_extract.py
   output_dir: out/balance
+  append_crop_size: false          # true -- dataset.tsv пишется как path\ttext\tw\th (размер кропа, px), как MultiScaleDataSet в PaddleOCR
   pages_per_document: 10
   pages_per_batch: 50              # пересчёт баланса после каждых N страниц
   phase_switch_yield: 0.10         # доля принятых строк за пакет ниже этой -> целевая генерация строк

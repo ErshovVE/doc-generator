@@ -162,3 +162,23 @@ def test_state_file_is_plain_json(tmp_path: Path):
 
     assert set(data) >= {"version", "n_lines", "axes"}
     assert data["axes"]["style"]["bins"] == ["regular", "italic", "bold", "bold_italic"]
+
+
+def test_load_reference_ignores_crop_size_columns(tmp_path: Path):
+    path = tmp_path / "good.txt"
+    path.write_text("crops/0/a.webp\tПривет 12\t60\t20\ncrops/0/b.webp\tHello\n", encoding="utf-8")
+    targets = _targets()
+
+    state = load_reference(path, targets)
+
+    length = targets.axes["length"]
+    assert state.counts["length"][length.bins.index("1-10")] == 2  # "Привет 12" -- 9 символов, без "\t60\t20"
+    assert "6" not in state.chars and "0" not in state.chars
+
+
+def test_append_crop_size_config_is_validated():
+    from docgen.balance.config import validate_balancer_config
+
+    validate_balancer_config(BalancerConfig(append_crop_size=True))
+    with pytest.raises(ValueError, match="append_crop_size"):
+        validate_balancer_config(BalancerConfig(append_crop_size="yes"))

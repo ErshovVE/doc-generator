@@ -481,7 +481,7 @@ def make_run(cfg: BalancerConfig, app: AppConfig, targets: Targets, reference: B
              pdf_extract: ModuleType, parallel: int, seed: Optional[int], use_snapshot: bool = True) -> Run:
     out_dir = Path(cfg.output_dir)
     writer = DatasetWriter(out_dir, checkpoint=load_checkpoint(out_dir, targets) if use_snapshot else None,
-                           length_bin=cfg.length.bin)
+                           length_bin=cfg.length.bin, append_crop_size=cfg.append_crop_size)
     selector = Selector(targets, reference, cfg.n_lines, cfg.tolerance_pp)
     return Run(cfg, app, targets, reference, selector, writer, pdf_extract, find_soffice(), parallel, seed,
                random.Random(seed), alphabet=load_alphabet(cfg.alphabet.file))

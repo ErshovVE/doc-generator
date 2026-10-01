@@ -405,3 +405,72 @@ def test_interrupted_pdf_is_rolled_back_and_bad_pdf_is_skipped(tmp_path: Path, m
     third = new_run()
     assert harvest(third, [bad, good], phase=0, batch=-1) == (0, 0)  # оба уже учтены
     third.writer.close()
+
+
+# --- размер кропа в dataset.tsv (append_crop_size) ------------------------------
+
+def test_writer_appends_crop_size_when_enabled(tmp_path: Path):
+    with DatasetWriter(tmp_path, append_crop_size=True) as writer:
+        path = writer.add(_candidate(), phase=1, batch=0, source="x.pdf")
+        writer.commit("x.pdf")
+
+    assert (tmp_path / "dataset.tsv").read_text(encoding="utf-8") == f"{path}\tПривет 12\t60\t20\n"
+    record = json.loads((tmp_path / "meta.jsonl").read_text(encoding="utf-8"))
+    assert (record["width"], record["height"]) == (60, 20)
+
+
+def test_writer_meta_has_crop_size_even_without_option(tmp_path: Path):
+    with DatasetWriter(tmp_path) as writer:
+        path = writer.add(_candidate(), phase=1, batch=0, source="x.pdf")
+        writer.commit("x.pdf")
+
+    assert (tmp_path / "dataset.tsv").read_text(encoding="utf-8") == f"{path}\tПривет 12\n"
+    record = json.loads((tmp_path / "meta.jsonl").read_text(encoding="utf-8"))
+    assert (record["width"], record["height"]) == (60, 20)
+
+
+def test_writer_resume_with_crop_size_keeps_texts_clean(tmp_path: Path):
+    with DatasetWriter(tmp_path, append_crop_size=True) as writer:
+        writer.add(_candidate(), 1, 0, "x.pdf")
+        writer.commit("x.pdf")
+
+    with DatasetWriter(tmp_path, append_crop_size=True) as writer:
+        assert writer.count == 1
+        assert writer.unique.add("Привет 12") is False  # текст прочитан без хвоста "	60	20"
+        second = writer.add(_candidate("Hello"), 1, 1, "y.pdf")
+        writer.commit("y.pdf")
+
+    lines = (tmp_path / "dataset.tsv").read_text(encoding="utf-8").splitlines()
+    assert lines[1] == f"{second}\tHello\t60\t20"
+
+
+@pytest.mark.parametrize("first, second", [(False, True), (True, False)])
+def test_writer_refuses_to_mix_line_formats(tmp_path: Path, first, second):
+    with DatasetWriter(tmp_path, append_crop_size=first) as writer:
+        writer.add(_candidate(), 1, 0, "x.pdf")
+        writer.commit("x.pdf")
+
+    with pytest.raises(ValueError, match="crop sizes"):
+        DatasetWriter(tmp_path, append_crop_size=second)
+
+
+def test_writer_restores_dataset_line_with_crop_size_from_meta(tmp_path: Path):
+    with DatasetWriter(tmp_path, append_crop_size=True) as writer:
+        writer.add(_candidate(), 1, 0, "x.pdf")
+        writer.commit("x.pdf")
+    # обрыв: запись meta.jsonl есть, строки dataset.tsv нет
+    lines = (tmp_path / "dataset.tsv").read_text(encoding="utf-8").splitlines(keepends=True)
+    (tmp_path / "dataset.tsv").write_bytes("".join(lines[:0]).encode("utf-8"))
+
+    with DatasetWriter(tmp_path, append_crop_size=True) as writer:
+        assert writer.count == 1
+
+    assert (tmp_path / "dataset.tsv").read_text(encoding="utf-8") == "crops/0/image_00000.webp\tПривет 12\t60\t20\n"
+
+
+def test_split_crop_size():
+    from docgen.balance.output import split_crop_size
+
+    assert split_crop_size("Привет 12\t60\t20") == ("Привет 12", (60, 20))
+    assert split_crop_size("Привет 12") == ("Привет 12", None)
+    assert split_crop_size("Hello\twith tab") == ("Hello\twith tab", None)
