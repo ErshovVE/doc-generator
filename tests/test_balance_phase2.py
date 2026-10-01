@@ -227,3 +227,29 @@ def test_numeric_line_carries_only_ordered_number_marks():
         assert not set(_numeric_line(plain, [1.0] * 8, rng)) & set("№+%")
         text = make_text(marked, None, [1.0] * 8, rng)  # как в фазе 2: с повторными попытками
         assert text is not None and 10 <= len(text) <= 30 and "№" in text and "%" in text
+
+
+def test_marks_are_spread_by_target_when_remaining_is_smaller_than_lines():
+    import random
+    from collections import Counter
+
+    import numpy as np
+
+    from docgen.balance import line_plan
+    from docgen.balance.config import BalancerConfig
+    from docgen.balance.feasibility import feasibility_mask
+    from docgen.balance.selector import Selector
+    from docgen.balance.state import BalanceState
+    from docgen.balance.targets import build_targets
+
+    cfg = BalancerConfig(n_lines=2000)
+    targets = build_targets(cfg)
+    selector = Selector(targets, BalanceState.empty(targets), cfg.n_lines, cfg.tolerance_pp)
+    # остаток знаков меньше числа строк со знаками, и тот сосредоточен в трёх бинах
+    labels = targets.axes["punct_mark"].bins
+    few = [100 if m in (".", ",", ":") else 0 for m in labels]
+    selector.remaining = lambda axis, _o=selector.remaining: few if axis == "punct_mark" else _o(axis)
+    specs = line_plan.plan_specs(selector, targets, feasibility_mask(targets, cfg.max_page), 1000, 0.0,
+                                 random.Random(5))
+    drawn = Counter(m for spec in specs for m in spec.marks)
+    assert len(drawn) > 10 and max(drawn.values()) < 0.5 * sum(drawn.values())

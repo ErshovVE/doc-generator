@@ -235,6 +235,15 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
     rng.shuffle(numbered_first)
     others = [i for i in letters if i not in numbered]
     punctuated = set(numbered_first[:punct_lines]) | set(rng.sample(others, min(len(others), max(0, punct_lines - len(numbered_first)))))
+    if order_weights:
+        # Остаток вхождений мог стать меньше числа строк, которым знак нужен (у каждой не меньше
+        # одного): раздавать его по остаточным долям значит переполнять три-четыре бина. Нехватку
+        # добираем по целевым долям -- как если бы итоговый объём знаков был больше планового.
+        gap = len(punctuated) - sum(order_weights)
+        if gap > 0:
+            target_orders = _order_weights(list(axes["punct_mark"].shares), labels)
+            order_weights = [w + gap * t / sum(target_orders) for w, t in zip(order_weights, target_orders)]
+            mark_shares = (np.array(order_weights) / sum(order_weights)).tolist()
     long_mean = None
     if order_weights:
         plain_orders = sum(w for m, w in zip(labels, order_weights) if m not in _NUMBER_MARKS)
