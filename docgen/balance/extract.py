@@ -54,8 +54,22 @@ def load_pdf_extract(ocr_markup_path: str) -> ModuleType:
     module = importlib.import_module("backend.pdf_extract")
     if not hasattr(module, "extract_page_text_lines"):
         raise ImportError(f"{root}: ocr_markup is too old -- pdf_extract.extract_page_text_lines is required")
+    _use_ocr_markup_normalization(root)
     _LOADED_ROOT = str(root)
     return module
+
+
+def _use_ocr_markup_normalization(root: Path) -> None:
+    """Таблица нормализации меток -- одна на оба генератора датасета: берётся из
+    ocr_markup (backend/labels.py, его флаг normalize_labels)."""
+    global _normalize
+    try:
+        labels = importlib.import_module("backend.labels")
+    except ModuleNotFoundError as error:
+        raise ImportError(
+            f"{root}: ocr_markup is too old -- backend/labels.py (label normalization) is required"
+        ) from error
+    _normalize = labels.LABEL_NORMALIZATION
 
 
 def reject_reason(text: str) -> str:
@@ -82,15 +96,21 @@ class Candidate:
 # среднее тире (в русском Word пробел-дефис-пробел автозаменяется именно на него) -> длинное;
 # все двойные типографские кавычки -> «"»; одинарные и апостроф ’ -> «'» (иначе «don’t» стало бы «don"t»).
 # Ёлочки «» -- в словаре, остаются.
-_NORMALIZE = str.maketrans({
+# Источник правил -- ocr_markup/backend/labels.py: load_pdf_extract() подменяет таблицу на его
+# LABEL_NORMALIZATION (у прогона и у кропов ocr_markup с normalize_labels метки одинаковые). Эта копия --
+# только пока ocr_markup не загружен (юнит-тесты); тест сверяет её с таблицей ocr_markup.
+_FALLBACK_NORMALIZE = str.maketrans({
     "\u2013": "\u2014",
     "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"',
     "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
 })
 
 
+_normalize = _FALLBACK_NORMALIZE
+
+
 def normalize_text(text: str) -> str:
-    return text.translate(_NORMALIZE)
+    return text.translate(_normalize)
 
 
 def _crop(image: np.ndarray, box: Sequence[Sequence[float]]) -> np.ndarray:
