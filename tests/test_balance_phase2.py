@@ -270,4 +270,4 @@ def test_selector_remembers_bins_that_reject_lines_and_stop_diagnostics_names_th
     while selector.offer(located):
         pass
     assert selector.blocked_bins
-    assert "bins that reject most" in stop_diagnostics(type("R", (), {"selector": selector})())
+    assert "bins that rejected most in the last batch" in stop_diagnostics(type("R", (), {"selector": selector})())

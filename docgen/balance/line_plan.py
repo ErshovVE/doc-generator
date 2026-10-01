@@ -128,17 +128,21 @@ def _order_weights(remaining: Sequence[float], labels: Sequence[str]) -> List[fl
     return weights
 
 
-def _marks_per_long_line(orders: float, punctuated: Sequence[int], lengths: Sequence[Tuple[int, int]]) -> Optional[float]:
-    """Сколько заказов знаков нести длинной строке (длиннее 10), чтобы закрыть
-    остаток: короткие строки несут по одному. None -- остатка нет, берутся
-    веса по умолчанию."""
-    if orders <= 0:
+def _marks_per_long_line(orders: float, lines_left: float, punctuated: Sequence[int],
+                         lengths: Sequence[Tuple[int, int]]) -> Optional[float]:
+    """Сколько заказов знаков нести длинной строке (длиннее 10), чтобы остаток
+    знаков разошёлся по остатку строк всего прогона (а не пакета: остаток на
+    весь прогон, поделённый на строки одного пакета, всегда упирался бы в потолок
+    и квота знаков кончалась бы задолго до строк). Короткие строки несут по
+    одному. None -- остатка нет, берутся веса по умолчанию."""
+    if orders <= 0 or lines_left <= 0 or not punctuated:
         return None
     long_lines = sum(1 for i in punctuated if lengths[i][1] > 10)
     if not long_lines:
         return None
-    short_lines = len(punctuated) - long_lines
-    return min(_MAX_MARKS_PER_LINE, max(1.0, (orders - short_lines) / long_lines))
+    short_share = (len(punctuated) - long_lines) / len(punctuated)
+    per_line = orders / lines_left
+    return min(_MAX_MARKS_PER_LINE, max(1.0, (per_line - short_share) / (1.0 - short_share)))
 
 
 def _draw_k(mean: Optional[float], rng: random.Random) -> int:
@@ -234,12 +238,15 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
     numbered_first = sorted(numbered)
     rng.shuffle(numbered_first)
     others = [i for i in letters if i not in numbered]
+    # строк с буквами и знаками осталось на весь прогон (а не в пакете): знаков должно хватить каждой
+    none_left = selector.remaining("lang")[axes["lang"].bins.index("none")]
+    lines_left = float(max(selector.remaining("has_punct")[0] - none_left, 1))
     punctuated = set(numbered_first[:punct_lines]) | set(rng.sample(others, min(len(others), max(0, punct_lines - len(numbered_first)))))
     if order_weights:
         # Остаток вхождений мог стать меньше числа строк, которым знак нужен (у каждой не меньше
         # одного): раздавать его по остаточным долям значит переполнять три-четыре бина. Нехватку
         # добираем по целевым долям -- как если бы итоговый объём знаков был больше планового.
-        gap = len(punctuated) - sum(order_weights)
+        gap = lines_left - sum(order_weights)
         if gap > 0:
             target_orders = _order_weights(list(axes["punct_mark"].shares), labels)
             order_weights = [w + gap * t / sum(target_orders) for w, t in zip(order_weights, target_orders)]
@@ -248,8 +255,9 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
     if order_weights:
         plain_orders = sum(w for m, w in zip(labels, order_weights) if m not in _NUMBER_MARKS)
         number_orders = sum(w for m, w in zip(labels, order_weights) if m in _NUMBER_MARKS)
-        carriers = sum(1 for i in punctuated if i in numbered)
-        long_mean = _marks_per_long_line(plain_orders + min(number_orders, carriers), punctuated, lengths)
+        carriers = min(selector.remaining("has_number")[0], lines_left)
+        long_mean = _marks_per_long_line(plain_orders + min(number_orders, carriers), lines_left, punctuated,
+                                         lengths)
     boosts = _boosts(letters, langs, policy.deficits, rng)
     upper_deficit = any(c in CAPS_ONLY_UPPER for c in policy.deficits)
     caps_share = min(1.0, policy.caps_share * (3 if upper_deficit else 1))

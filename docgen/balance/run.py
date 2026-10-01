@@ -306,6 +306,9 @@ def starting_phase(run: Run) -> int:
 
 
 def run_batch(run: Run, phase: int, batch: int, docx: List[Path], note: str, watch: Stopwatch) -> float:
+    # причины отказов -- за последний пакет: накопленные за весь прогон тонут в фазе 1, где отказов тысячи
+    run.selector.blocked_by.clear()
+    run.selector.blocked_bins.clear()
     folder = batch_dir(run.out_dir, batch)
     with watch.stage("convert"):
         pdfs, errors = ensure_pdfs(discover(docx), folder / "pdf", run.soffice, run.parallel)
@@ -367,7 +370,7 @@ def stop_diagnostics(run: Run) -> str:
     parts = [f"{sum(selector.remaining('length'))} lines left"]
     top = ", ".join(f"{axis}={label} x{n}" for (axis, label), n in selector.blocked_bins.most_common(5))
     if top:
-        parts.append(f"bins that reject most: {top}")
+        parts.append(f"bins that rejected most in the last batch: {top}")
     marks_left = sum(selector.remaining("punct_mark"))
     lines_with_marks = selector.remaining("has_punct")[0]
     if lines_with_marks > marks_left:
@@ -408,6 +411,13 @@ def phase2_loop(run: Run) -> None:
                                                                if deferred else "")
         rate = run_batch(run, 2, batch, docx, note, watch)
         low_in_a_row = low_in_a_row + 1 if rate < run.cfg.phase2_min_yield else 0
+        left = sum(run.selector.remaining("length"))
+        if (run.selector.generated.n_lines == before or low_in_a_row >= PHASE2_LOW_YIELD_BATCHES) \
+                and 0 < left <= UNPLACEABLE_TAIL_SHARE * run.cfg.n_lines:
+            # конец прогона: выход упал, потому что осталась горстка строк в почти закрытых бинах
+            log(f"{left} of {run.cfg.n_lines} lines left in almost full bins: below {UNPLACEABLE_TAIL_SHARE:.1%}, "
+                f"finishing ({stop_diagnostics(run)})")
+            return
         if run.selector.generated.n_lines == before or low_in_a_row >= PHASE2_LOW_YIELD_BATCHES:
             blocked = ", ".join(f"{axis} {n}" for axis, n in run.selector.blocked_by.most_common(4))
             log(f"STOP - phase 2 yield below {run.cfg.phase2_min_yield:.0%} {low_in_a_row} batch(es) in a row "
