@@ -14,6 +14,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from .alphabet import PUNCT
+
 STYLE_KEYS = ("regular", "italic", "bold", "bold_italic")
 LANG_KEYS = ("ru", "en", "none")
 _SHARE_EPS = 1e-6
@@ -43,11 +45,13 @@ class NumbersTarget:
 
 
 def _default_marks() -> Dict[str, float]:
-    """Точка и запятая по 15 %, остальные 20 знаков поровну (3.5 %): редкие
-    знаки выровнены, чтобы модель видела их не реже раза на ~30 знаков."""
-    rare = ":;!?…-–—()[]«»\"'/№%+"
+    """Точка и запятая по 15 %, остальные 33 знака словаря поровну (~2.1 %): редкие
+    знаки выровнены, чтобы модель видела каждый из них."""
+    rare = [m for m in PUNCT if m not in ".,"]
     marks = {".": 0.15, ",": 0.15}
-    marks.update({m: round(0.70 / len(rare), 6) for m in rare})
+    each = round(0.70 / len(rare), 6)
+    marks.update({m: each for m in rare[:-1]})
+    marks[rare[-1]] = round(0.70 - each * (len(rare) - 1), 6)  # остаток округления -- последнему: сумма ровно 1
     return marks
 
 

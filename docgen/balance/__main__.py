@@ -3,7 +3,7 @@
     python -m docgen.balance --config config.yaml --source out/recon --parallel 4 --seed 7
     python -m docgen.balance --config config.yaml --dry-run      # только расчёт до старта
 
-Секция `balancer:` в config.yaml, план -- docs/BALANCER_PLAN.md. Нужен
+Секция `balancer:` в config.yaml, план -- docs/BALANCER.md. Нужен
 LibreOffice (конвертация docx -> PDF) и репозиторий ocr_markup рядом
 (balancer.ocr_markup_path / OCR_MARKUP_PATH); проще всего -- в Docker:
 `docker compose run --rm balancer`.

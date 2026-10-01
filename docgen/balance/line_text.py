@@ -22,7 +22,6 @@ from .roman import ROMAN_WORD, roman_phrase
 _LOCALES = {"ru": "ru_RU", "en": "en_US"}
 _SHORT = {"ru": ["и", "в", "с", "к", "о", "у", "я", "а", "на", "по", "не", "от", "за", "до"],
           "en": ["a", "an", "at", "by", "in", "of", "on", "to", "is", "it", "we"]}  # без «I»: это и римская единица
-_SEPARATORS = [" ", ".", "/", "-", ", ", " — ", ":", " = ", "; ", " × "]
 
 
 # Слова с редкими буквами -- на случай, если в выборке Faker их нет (ё в словаре
@@ -119,33 +118,29 @@ def _letters_line(spec: LineSpec, source: TextSource, rng: random.Random) -> Opt
 
 
 def _numeric_line(spec: LineSpec, digit_shares: Sequence[float], rng: random.Random) -> str:
-    """Строка без букв: числа через разделители, длина в бине. Знаки чисел
-    (№ % +) -- только из spec.marks, по одному на число: иначе их доля не
-    управляется квотами."""
+    """Строка без букв: числа через пробел, длина в бине. Знаки -- только из spec.marks
+    (их расставляет тот же `decorate`, что и в строках с буквами, но числа тоже склеиваются:
+    «12-34», «5/6»): иначе их доля не управляется квотами, а строка «без знаков» по плану
+    оказывалась бы со знаками."""
     lo, hi = spec.length
-    reserve = sum(2 if mark == "№" else 1 for mark in spec.marks)
+    reserve = 2 * len(spec.marks)
     target = rng.randint(lo, hi) - reserve
     lo = max(1, lo - reserve)
     digits_pool = list(range(1, len(digit_shares) + 1))
     numbers: List[str] = []
-    separators: List[str] = []
     used = 0
     while True:
-        separator = rng.choice(_SEPARATORS) if numbers else ""
-        room = target - used - len(separator)
+        room = target - used - (1 if numbers else 0)
         if room < 1:
             break
-        unmarked = max(1, len(spec.marks) - len(numbers))  # числа должны поместиться все, по числу знаков
-        options = [d for d in digits_pool if d <= max(1, room // unmarked - 1)] or [1]
+        options = [d for d in digits_pool if d <= room]
         weights = [digit_shares[d - 1] + 1e-9 for d in options]
         numbers.append(_number(rng.choices(options, weights=weights)[0], rng))
-        separators.append(separator)
-        used += len(separator) + len(numbers[-1])
-        if used >= lo and len(numbers) >= len(spec.marks) and rng.random() < 0.3:
+        used += (1 if len(numbers) > 1 else 0) + len(numbers[-1])
+        if used >= lo and rng.random() < 0.3:
             break
-    for mark, i in zip(spec.marks, rng.sample(range(len(numbers)), min(len(spec.marks), len(numbers)))):
-        numbers[i] = numbers[i] + "%" if mark == "%" else ("№ " if mark == "№" else "+") + numbers[i]
-    return "".join(sep + number for sep, number in zip(separators, numbers))
+    text, _ = decorate(numbers, "none", spec.marks, None, False, rng, numeric=True)
+    return text
 
 
 _ATTEMPTS = 8

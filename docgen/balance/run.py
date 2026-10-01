@@ -127,8 +127,12 @@ def _candidates(run: Run, pdf: Path):
 def _harvest_pdf(run: Run, pdf: Path, phase: int, batch: int, source: str) -> Tuple[int, int]:
     extracted = accepted = 0
     length_bins = len(run.targets.axes["length"].bins)
+    allowed = set(run.alphabet.chars)
     for candidate in _candidates(run, pdf):
         extracted += 1
+        if any(char not in allowed and not char.isspace() for char in candidate.text):
+            run.rejected["out_of_alphabet"] += 1  # символ вне словаря модели: такую строку модель прочесть не должна
+            continue
         located = run.targets.locate(candidate.features)
         if run.selector.offer(located):
             run.writer.add(candidate, phase, batch, source)
@@ -430,7 +434,7 @@ def generate(run: Run) -> None:
     if run.selector.done:
         return
     if not run.soffice:
-        log("STOP - LibreOffice (soffice) not found: run inside the Docker image (docs/BALANCER_PLAN.md)")
+        log("STOP - LibreOffice (soffice) not found: run inside the Docker image (docs/BALANCER.md)")
         return
     if starting_phase(run) == 1 and not phase1_loop(run):
         return

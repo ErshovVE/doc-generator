@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from docgen.balance.alphabet import CharStats, default_alphabet, load_alphabet
+from docgen.balance.alphabet import PUNCT, CharStats, default_alphabet, load_alphabet
 from docgen.balance.config import BalancerConfig
 from docgen.balance.features import text_features
 from docgen.balance.line_plan import LineSpec
@@ -22,7 +22,9 @@ def test_default_alphabet_has_ru_en_both_cases_digits_and_punct():
     assert len(groups["ru_lower"]) == 33 and "ё" in groups["ru_lower"] and "Ъ" in groups["ru_upper"]
     assert len(groups["en_upper"]) == 26
     assert groups["digits"] == "0123456789"
-    assert set("!?…«»\"'") <= set(groups["punct"])
+    assert groups["punct"] == ".,!\"№;%:?()-=@#$_+/\\^&«»*'{}[]±<>~°"  # 35 знаков словаря модели
+    assert not set("…–—") & set(groups["punct"])
+    assert len(default_alphabet().chars) == 33 * 2 + 26 * 2 + 10 + 35
 
 
 def test_load_alphabet_from_file_groups_chars(tmp_path: Path):
@@ -51,7 +53,7 @@ def test_coverage_reports_missing_and_below_floor():
 
 # --- знаки препинания ---------------------------------------------------------
 
-@pytest.mark.parametrize("mark", list(".,:;!?…-–—()[]«»\"'/"))
+@pytest.mark.parametrize("mark", [m for m in PUNCT if m not in "№%+"])  # № % + -- только к числу
 def test_every_mark_finds_a_natural_place(mark):
     rng = random.Random(1)
 
@@ -61,10 +63,10 @@ def test_every_mark_finds_a_natural_place(mark):
     assert mark in text
 
 
-def test_single_word_line_still_gets_comma_dash_and_hyphen():
+def test_single_word_line_still_gets_comma_equals_hyphen_and_affixes():
     rng = random.Random(2)
 
-    for mark in ",—-":
+    for mark in ",=-*#~":
         text, skipped = decorate(["слово"], "ru", [mark], None, False, rng)
         assert skipped == [] and mark in text
 
@@ -145,11 +147,11 @@ def test_punct_axes_count_marks_and_ignore_marks_outside_target():
     targets = build_targets(BalancerConfig())
     axes = targets.axes
 
-    located = targets.locate(text_features("Итак: «да», нет × 2 = 4?"))
+    located = targets.locate(text_features("Итак: «да», нет × 2 — 4?"))
 
     assert located["has_punct"] == [axes["has_punct"].bins.index("yes")]
     marks = [axes["punct_mark"].bins[i] for i in located["punct_mark"]]
-    assert sorted(marks) == sorted([":", "«", ",", "»", "?"])  # × и = вне цели -- не считаются
+    assert sorted(marks) == sorted([":", "«", ",", "»", "?"])  # × и — вне словаря -- не считаются
     assert targets.in_range(located)
 
 
@@ -191,3 +193,49 @@ def test_roman_line_contains_a_roman_numeral(lang):
         assert text is not None and 31 <= len(text) <= 50
         assert any(ROMAN_WORD.fullmatch(w.strip(".,:;!?…()[]«»\"'")) for w in text.split())
         assert text_features(text).lang == lang
+
+
+def test_lines_with_symbols_outside_the_model_alphabet_are_rejected(tmp_path: Path, monkeypatch):
+    """Строка с «—», «…», «×» и т.п. в датасет не попадает: словарь модели их не содержит."""
+    from collections import Counter
+
+    from docgen.balance import run as run_module
+    from docgen.balance.extract import Candidate
+    from docgen.balance.features import text_features as features_of
+
+    class _Run:
+        alphabet = default_alphabet()
+        targets = build_targets(BalancerConfig())
+        rejected: Counter = Counter()
+        length_phase: dict = {}
+
+        class selector:  # принимает всё, что дошло до отбора
+            generated = None
+
+            @staticmethod
+            def offer(located):
+                return False
+
+        class writer:
+            pass
+
+    import numpy as np
+
+    def cand(text):
+        return Candidate(text, features_of(text), "Carlito", np.zeros((4, 4, 3), dtype=np.uint8), 0)
+
+    run = _Run()
+    monkeypatch.setattr(run_module, "_candidates", lambda r, pdf: iter([cand("обычная строка"), cand("тире — тут"),
+                                                                        cand("а … б"), cand("2 × 2")]))
+    extracted, accepted = run_module._harvest_pdf(run, Path("x.pdf"), 2, 0, "x.pdf")
+
+    assert (extracted, accepted) == (4, 0)
+    assert run.rejected["out_of_alphabet"] == 3  # «обычная строка» дошла до отбора, остальные отброшены раньше
+
+
+def test_letterless_line_planned_without_marks_is_digits_and_spaces_only():
+    rng = random.Random(4)
+    spec = LineSpec("Carlito", "regular", 10.0, (51, 70), "none", None, False)
+    for _ in range(100):
+        text = make_text(spec, None, [1.0] * 10, rng)
+        assert text is not None and all(ch.isdigit() or ch == " " for ch in text)

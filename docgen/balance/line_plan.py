@@ -34,7 +34,7 @@ _NUMBER_MARKS = "№%+"  # ставятся только к числу
 _MARKS_PER_LINE_WEIGHTS = ((1, 0.5), (2, 0.35), (3, 0.15))
 _MAX_MARKS_PER_LINE = 4.0  # потолок среднего числа знаков в длинной строке при адаптации
 # Один заказ знака ставит в строку не один символ: скобка/«ёлочки» -- пару («(» и «)»), кавычка -- два символа.
-_PAIR_CLOSERS = {"(": ")", "[": "]", "«": "»"}
+_PAIR_CLOSERS = {"(": ")", "[": "]", "«": "»", "{": "}", "<": ">"}
 _CHARS_PER_ORDER = {'"': 2.0, "'": 1.6}
 _MIN_LENGTH_FOR_COMBO = 5
 _MAX_BOOST_SHARE = 0.8  # не больше 80 % строк с буквами несут «редкое» слово
@@ -170,15 +170,16 @@ def _draw_marks(shares: Sequence[float], labels: Sequence[str], k: int, has_numb
     return first + tuple(rng.choices(values, weights=weights, k=k))
 
 
-def _draw_number_marks(shares: Sequence[float], labels: Sequence[str], hi: int,
-                       rng: random.Random) -> Tuple[str, ...]:
-    """Строка без букв несёт знаки чисел (№ % +) -- по одному на число; сколько
-    чисел поместится, зависит от длины бина."""
+def _draw_numeric_marks(shares: Sequence[float], labels: Sequence[str], hi: int,
+                        rng: random.Random) -> Tuple[str, ...]:
+    """Строка без букв несёт знаки сама -- любые из плана (знаки чисел, разделители, скобки):
+    сколько поместится, зависит от длины бина. Знак берётся по остатку долей, поэтому строки
+    без букв остаются источником знаков и когда остаток по № % + кончился."""
     k = 0 if hi < 4 else 1 if hi < 8 else 2 if hi < 16 else 3
-    numeric = [(m, w) for m, w in zip(labels, shares) if w > 0 and m in _NUMBER_MARKS]
-    if not k or not numeric:
+    options = [(m, w) for m, w in zip(labels, shares) if w > 0 and m not in _PAIR_CLOSERS.values()]
+    if not k or not options:
         return ()
-    values, weights = zip(*numeric)
+    values, weights = zip(*options)
     return tuple(rng.choices(values, weights=weights, k=k))
 
 
@@ -229,7 +230,7 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
 
     # строки «без букв» несут знаки чисел сами; короткие (1-3 символа) -- голые цифры, без знаков,
     # то есть «без знаков препинания»: знаки раздаются остальным строкам с буквами
-    none_marks = {i: _draw_number_marks(mark_shares, labels, lengths[i][1], rng)
+    none_marks = {i: _draw_numeric_marks(mark_shares, labels, lengths[i][1], rng)
                   for i in range(len(cells)) if langs[i] == "none"}
     none_punctuated = sum(1 for marks in none_marks.values() if marks)
     punct_yes = apportion(_shares(selector, "has_punct").tolist(), len(cells))[0]

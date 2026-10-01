@@ -224,9 +224,10 @@ def test_numeric_line_carries_only_ordered_number_marks():
     plain = LineSpec("Carlito", "regular", 10.0, (10, 30), "none", None, False)
     marked = LineSpec("Carlito", "regular", 10.0, (10, 30), "none", None, False, marks=("№", "%"))
     for _ in range(100):
-        assert not set(_numeric_line(plain, [1.0] * 8, rng)) & set("№+%")
+        assert not set(_numeric_line(plain, [1.0] * 8, rng)) - set("0123456789 ")  # без знаков в плане -- без знаков
         text = make_text(marked, None, [1.0] * 8, rng)  # как в фазе 2: с повторными попытками
-        assert text is not None and 10 <= len(text) <= 30 and "№" in text and "%" in text
+        assert text is not None and 10 <= len(text) <= 30
+        assert set(text) <= set("0123456789 №%") and set(text) & set("№%")  # только заказанные знаки, хоть один
 
 
 def test_marks_are_spread_by_target_when_remaining_is_smaller_than_lines():

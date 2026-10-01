@@ -16,7 +16,7 @@ import numpy as np
 from .targets import Targets
 
 # Средняя ширина символа в долях кегля (em), по начертаниям: максимум из ru и
-# en. Замерено на 757 страницах разведки (docs/BALANCER_PLAN.md, этап 0):
+# en. Замерено на 757 страницах разведки (docs/BALANCER.md, этап 0):
 # ширина рамки строки из pdfium / (число символов × кегль), рендер -- Docker,
 # LibreOffice. У кириллицы символ шире латиницы на 10-20 %.
 EM_PER_CHAR: Dict[Tuple[str, str], float] = {
