@@ -10,6 +10,7 @@ from docgen.balance.config import BalancerConfig
 from docgen.balance.features import text_features
 from docgen.balance.line_plan import LineSpec
 from docgen.balance.line_text import TextSource, make_text, rare_word
+from docgen.balance.extract import normalize_text
 from docgen.balance.punctuation import decorate
 from docgen.balance.targets import build_targets
 
@@ -22,9 +23,10 @@ def test_default_alphabet_has_ru_en_both_cases_digits_and_punct():
     assert len(groups["ru_lower"]) == 33 and "ё" in groups["ru_lower"] and "Ъ" in groups["ru_upper"]
     assert len(groups["en_upper"]) == 26
     assert groups["digits"] == "0123456789"
-    assert groups["punct"] == ".,!\"№;%:?()-=@#$_+/\\^&«»*'{}[]±<>~°"  # 35 знаков словаря модели
-    assert not set("…–—") & set(groups["punct"])
-    assert len(default_alphabet().chars) == 33 * 2 + 26 * 2 + 10 + 35
+    assert groups["punct"] == ".,!\"№;%:?()-=@#$_+/\\^&«»*'{}[]±<>~°—"  # 36 знаков словаря модели
+    assert {"-", "—"} <= set(groups["punct"]) and "–" not in groups["punct"]  # дефис и длинное тире; «–» -> «—»
+    assert "…" not in groups["punct"]  # многоточие -- три точки подряд, отдельного символа нет
+    assert len(default_alphabet().chars) == 33 * 2 + 26 * 2 + 10 + 36
 
 
 def test_load_alphabet_from_file_groups_chars(tmp_path: Path):
@@ -60,7 +62,7 @@ def test_every_mark_finds_a_natural_place(mark):
     text, skipped = decorate(["alpha", "beta", "gamma"], "en", [mark], None, False, rng)
 
     assert skipped == []
-    assert mark in text
+    assert mark in normalize_text(text)  # на картинке может быть типографский вариант, в метке -- знак словаря
 
 
 def test_single_word_line_still_gets_comma_equals_hyphen_and_affixes():
@@ -68,7 +70,7 @@ def test_single_word_line_still_gets_comma_equals_hyphen_and_affixes():
 
     for mark in ",=-*#~":
         text, skipped = decorate(["слово"], "ru", [mark], None, False, rng)
-        assert skipped == [] and mark in text
+        assert skipped == [] and mark in normalize_text(text)
 
 
 def test_number_marks_need_a_number():
@@ -151,7 +153,7 @@ def test_punct_axes_count_marks_and_ignore_marks_outside_target():
 
     assert located["has_punct"] == [axes["has_punct"].bins.index("yes")]
     marks = [axes["punct_mark"].bins[i] for i in located["punct_mark"]]
-    assert sorted(marks) == sorted([":", "«", ",", "»", "?"])  # × и — вне словаря -- не считаются
+    assert sorted(marks) == sorted([":", "«", ",", "»", "—", "?"])  # × вне словаря -- не считается
     assert targets.in_range(located)
 
 
@@ -196,7 +198,7 @@ def test_roman_line_contains_a_roman_numeral(lang):
 
 
 def test_lines_with_symbols_outside_the_model_alphabet_are_rejected(tmp_path: Path, monkeypatch):
-    """Строка с «—», «…», «×» и т.п. в датасет не попадает: словарь модели их не содержит."""
+    """Строка с «…», «×», «“» и т.п. в датасет не попадает: словарь модели их не содержит (а «—» и «–» содержит)."""
     from collections import Counter
 
     from docgen.balance import run as run_module
@@ -226,11 +228,12 @@ def test_lines_with_symbols_outside_the_model_alphabet_are_rejected(tmp_path: Pa
 
     run = _Run()
     monkeypatch.setattr(run_module, "_candidates", lambda r, pdf: iter([cand("обычная строка"), cand("тире — тут"),
-                                                                        cand("а … б"), cand("2 × 2")]))
+                                                                        cand("а … б"), cand("2 × 2"),
+                                                                        cand("а “кавычки” б")]))
     extracted, accepted = run_module._harvest_pdf(run, Path("x.pdf"), 2, 0, "x.pdf")
 
-    assert (extracted, accepted) == (4, 0)
-    assert run.rejected["out_of_alphabet"] == 3  # «обычная строка» дошла до отбора, остальные отброшены раньше
+    assert (extracted, accepted) == (5, 0)
+    assert run.rejected["out_of_alphabet"] == 3  # обычная строка и «тире — тут» дошли до отбора, остальные отброшены
 
 
 def test_letterless_line_planned_without_marks_is_digits_and_spaces_only():
@@ -239,3 +242,54 @@ def test_letterless_line_planned_without_marks_is_digits_and_spaces_only():
     for _ in range(100):
         text = make_text(spec, None, [1.0] * 10, rng)
         assert text is not None and all(ch.isdigit() or ch == " " for ch in text)
+
+
+def test_em_dash_is_placed_between_words_at_line_start_and_in_ranges_with_en_dash_glyphs():
+    seen, glyphs = set(), set()
+    for seed in range(300):
+        text, skipped = decorate(["alpha", "12", "beta"], "en", ["—"], None, False, random.Random(seed))
+        label = normalize_text(text)
+        assert skipped == [] and "—" in label and "–" not in label
+        glyphs |= {g for g in "–—" if g in text}
+        seen.add("start" if label.startswith("—") else "range" if "12—" in label else "between")
+    assert seen == {"start", "between", "range"}  # реплика «— Да», «слово — слово», диапазон «12—N» в метке
+    assert glyphs == {"–", "—"}  # на картинке встречаются оба глифа
+
+
+def test_normalize_text_merges_dashes_and_quotes_into_dictionary_symbols():
+    assert normalize_text("а – б — в") == "а — б — в"
+    assert normalize_text("“a” „б“ ”в”") == '"a" "б" "в"'
+    assert normalize_text("don’t ‘x’ ‚y‘") == "don't 'x' 'y'"
+    assert normalize_text("«ёлочки» \"прямые\" 'x'") == "«ёлочки» \"прямые\" 'x'"  # то, что в словаре, не меняется
+    assert normalize_text("а … б") == "а … б"  # «…» не заменяется: строка отбрасывается как не из словаря
+
+
+def test_typographic_quotes_and_apostrophes_appear_on_the_picture_but_not_in_the_label():
+    plain, typo = 0, 0
+    for seed in range(300):
+        text, _ = decorate(["alpha", "beta", "gamma"], "en", ['"'], None, False, random.Random(seed))
+        typo += any(ch in text for ch in "“”„")
+        plain += '"' in text
+        assert normalize_text(text).count('"') == 2
+    assert typo > 50 and plain > 100  # и типографские, и прямые
+
+
+def test_ellipsis_is_three_dots_in_its_own_share_of_lines():
+    from docgen.balance.line_plan import TextPolicy, _pick_combo
+
+    rng = random.Random(8)
+    policy = TextPolicy(ellipsis_share=0.1, combo_share=0.0)
+    picks = [_pick_combo(True, policy, rng) for _ in range(5000)]
+    assert 0.08 < picks.count("...") / len(picks) < 0.12 and set(picks) == {None, "..."}
+    assert _pick_combo(False, policy, rng) is None  # в короткую строку многоточие не помещается
+    text, _ = decorate(["слово", "дальше"], "ru", [], "...", False, random.Random(1))
+    assert "..." in text and "…" not in text
+
+
+def test_unique_counter_counts_lines_with_three_dots():
+    from docgen.balance.unique import UniqueTexts
+
+    unique = UniqueTexts()
+    for text in ("Так... да", "Просто", "Ещё... раз", "Ещё... раз"):
+        unique.add(text)
+    assert unique.summary()["ellipsis_lines"] == 3

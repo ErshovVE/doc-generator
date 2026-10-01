@@ -24,7 +24,7 @@ import numpy as np
 from .alphabet import CAPS_ONLY_UPPER
 from .features import CYRILLIC
 from .planner import JOINT_AXES, ipf
-from .punctuation import COMBOS
+from .punctuation import COMBOS, ELLIPSIS
 from .selector import Selector, apportion
 from .targets import Targets
 
@@ -44,6 +44,7 @@ _BOOST_MARGIN = 2.0  # закрывать дефицит с запасом: ча
 @dataclass(frozen=True)
 class TextPolicy:
     combo_share: float = 0.0
+    ellipsis_share: float = 0.0
     cluster_share: float = 0.0
     caps_share: float = 0.0
     roman_share: float = 0.0
@@ -183,6 +184,16 @@ def _draw_numeric_marks(shares: Sequence[float], labels: Sequence[str], hi: int,
     return tuple(rng.choices(values, weights=weights, k=k))
 
 
+def _pick_combo(long_enough: bool, policy: TextPolicy, rng: random.Random, scale: float = 1.0) -> Optional[str]:
+    """Многоточие -- отдельной долей строк: на «сочетание из списка» его не хватило бы, а модель обязана его уметь.
+    scale -- во сколько раз доли выше, потому что сочетания ставятся только строкам со знаками."""
+    if not long_enough:
+        return None
+    if rng.random() < min(1.0, policy.ellipsis_share * scale):
+        return ELLIPSIS
+    return rng.choice(COMBOS) if rng.random() < min(1.0, policy.combo_share * scale) else None
+
+
 def _boosts(letters: List[int], langs: Dict[int, str], deficits: Dict[str, float],
             rng: random.Random) -> Dict[int, str]:
     """Строкам с буквами -- редкий символ своего языка, по весу дефицита."""
@@ -263,6 +274,9 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
     upper_deficit = any(c in CAPS_ONLY_UPPER for c in policy.deficits)
     caps_share = min(1.0, policy.caps_share * (3 if upper_deficit else 1))
 
+    # сочетания знаков и кучки ставятся только строкам, которым знаки положены по плану: иначе строка,
+    # запланированная «без знаков», выходила бы со знаками и упиралась в квоту has_punct
+    scale = len(cells) / max(1, len(punctuated) + none_punctuated)
     specs = []
     for i, (f, s, z, _) in enumerate(cells):
         digits = None
@@ -276,12 +290,13 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
             k = _draw_k(long_mean, rng) if lengths[i][1] > 10 else 1
             marks = _draw_marks(mark_shares, axes["punct_mark"].bins, k, digits is not None, rng)
         long_enough = lengths[i][1] >= _MIN_LENGTH_FOR_COMBO and langs[i] != "none"
+        with_marks = long_enough and i in punctuated
         specs.append(LineSpec(
             font=axes["font"].bins[f], style=axes["style"].bins[s], size=float(axes["size"].bins[z]),
             length=lengths[i], lang=langs[i], digits=digits, underline=rng.random() < underline_share,
             marks=marks,
-            combo=rng.choice(COMBOS) if long_enough and rng.random() < policy.combo_share else None,
-            cluster=long_enough and rng.random() < policy.cluster_share,
+            combo=_pick_combo(with_marks, policy, rng, scale),
+            cluster=with_marks and rng.random() < min(1.0, policy.cluster_share * scale),
             caps=langs[i] != "none" and rng.random() < caps_share,
             boost=boosts.get(i),
             roman=long_enough and rng.random() < policy.roman_share,

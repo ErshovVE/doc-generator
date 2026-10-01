@@ -22,6 +22,7 @@ class UniqueTexts:
         self._seen = set()
         self.lines = 0
         self.unique = 0
+        self.ellipsis_lines = 0  # строки с многоточием из трёх точек подряд: модель обязана его уметь
         self._by_bin: Dict[int, List[int]] = {}  # бин длины -> [строк, уникальных]
 
     def _bin(self, text: str) -> int:
@@ -30,6 +31,8 @@ class UniqueTexts:
     def add(self, text: str) -> bool:
         """Учитывает строку; True -- такого текста ещё не было."""
         key = hash(text)  # хеш в рамках процесса: множество строится заново при каждом открытии
+        if "..." in text:
+            self.ellipsis_lines += 1
         row = self._by_bin.setdefault(self._bin(text), [0, 0])
         row[0] += 1
         self.lines += 1
@@ -45,11 +48,12 @@ class UniqueTexts:
         return self.unique / self.lines if self.lines else 1.0
 
     def summary(self) -> dict:
-        """{"lines", "unique", "share", "by_length": [{"bin", "lines", "unique", "share"}]}."""
+        """{"lines", "unique", "share", "ellipsis_lines", "by_length": [{"bin", "lines", "unique", "share"}]}."""
         rows = []
         for index in sorted(self._by_bin):
             lines, unique = self._by_bin[index]
             lo = index * self.bin_width + 1
             label = f"{lo}-{lo + self.bin_width - 1}" if index < self.max_bins - 1 else f"{lo}+"
             rows.append({"bin": label, "lines": lines, "unique": unique, "share": round(unique / lines, 4)})
-        return {"lines": self.lines, "unique": self.unique, "share": round(self.share, 4), "by_length": rows}
+        return {"lines": self.lines, "unique": self.unique, "share": round(self.share, 4),
+                "ellipsis_lines": self.ellipsis_lines, "by_length": rows}

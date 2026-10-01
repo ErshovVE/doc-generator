@@ -221,7 +221,8 @@ def _unique_section(unique: Optional[dict]) -> str:
     rows = "".join(f'<tr><td>{escape(r["bin"])}</td><td>{r["lines"]}</td><td>{r["unique"]}</td>'
                    f'<td>{r["share"]:.1%}</td></tr>' for r in unique["by_length"])
     return ('<h2>Уникальность текстов</h2>'
-            f'<p class="note">Уникальных текстов: {unique["unique"]} из {unique["lines"]} ({unique["share"]:.1%}). '
+            f'<p class="note">Строк с многоточием из трёх точек: {unique.get("ellipsis_lines", 0)}. '
+            f'Уникальных текстов: {unique["unique"]} из {unique["lines"]} ({unique["share"]:.1%}). '
             'Считается по точному совпадению текста, шрифт и кегль не учитываются: короткие строки повторяются '
             'чаще всего.</p>'
             f'<table><tr><th>Длина</th><th>Строк</th><th>Уникальных</th><th>Доля</th></tr>{rows}</table>')
