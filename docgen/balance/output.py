@@ -8,6 +8,9 @@ ocr_markup), кропы `crops/N/image_XXXXX.webp` (та же схема пут�
 восстанавливаются по meta.jsonl, уже отобранные PDF повторно не читаются.
 Ничего из накопленного не удаляется.
 
+Быстрый перезапуск: с снапшотом (checkpoint.py) writer читает только хвост
+файлов после сохранённых размеров, а не весь датасет; без него -- полностью.
+
 Запись -- транзакцией на PDF. add() сразу ставит кроп на сжатие в пул потоков
 (сжатие WebP отпускает GIL), но строки в dataset.tsv/meta.jsonl попадают
 только в commit(), когда PDF прочитан целиком и все его кропы на диске.
@@ -21,13 +24,15 @@ import json
 import os
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
-from typing import Dict, Iterator, List, Set, Tuple
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 import numpy as np
 from PIL import Image
 
+from .checkpoint import Checkpoint, tail_hash
 from .extract import Candidate
 from .features import LineFeatures, text_features
+from .unique import UniqueTexts
 
 CROPS_PER_FOLDER = 10000  # как в ocr_markup/backend/config.py
 MAX_PENDING_CROPS = 256  # кропов в очереди на сжатие: дальше add() ждёт, память не растёт
@@ -47,11 +52,25 @@ def crop_path(index: int) -> str:
     return f"crops/{index // CROPS_PER_FOLDER}/image_{index:0{CROP_FILENAME_DIGITS}d}.webp"
 
 
-def _read_lines(path: Path) -> List[str]:
+def _iter_lines(path: Path, offset: int = 0) -> Iterator[str]:
+    """Непустые строки файла начиная с байта offset (граница строки), потоком:
+    meta.jsonl на миллионы строк в память целиком не читается."""
     if not path.exists():
-        return []
-    with open(path, "r", encoding="utf-8") as f:
-        return [line.rstrip("\n") for line in f if line.strip()]
+        return
+    with open(path, "rb") as f:
+        f.seek(offset)
+        for raw in f:  # делится только по \n: текст строки может содержать другие разделители Юникода
+            line = raw.decode("utf-8").rstrip("\n")
+            if line.strip():
+                yield line
+
+
+def _read_lines(path: Path, offset: int = 0) -> List[str]:
+    return list(_iter_lines(path, offset))
+
+
+def _count_lines(path: Path, offset: int = 0) -> int:
+    return sum(1 for _ in _iter_lines(path, offset))
 
 
 def _heal_tail(path: Path) -> None:
@@ -94,7 +113,8 @@ def _text_only_record(path: str, text: str) -> Dict:
 class DatasetWriter:
     """Дописывает строки в датасет; повторное открытие продолжает нумерацию."""
 
-    def __init__(self, out_dir: Path, workers: int = 0):
+    def __init__(self, out_dir: Path, workers: int = 0, checkpoint: Optional[Checkpoint] = None,
+                 length_bin: int = 10):
         self.out_dir = out_dir
         self.dataset_path = out_dir / "dataset.tsv"
         self.meta_path = out_dir / "meta.jsonl"
@@ -103,8 +123,16 @@ class DatasetWriter:
         out_dir.mkdir(parents=True, exist_ok=True)
         for path in (self.dataset_path, self.meta_path, self.harvested_path, self.failed_path):
             _heal_tail(path)
+        # с годным снапшотом всё до сохранённых размеров уже учтено и сверено
+        self.checkpoint = checkpoint
+        self._base_dataset = checkpoint.dataset_bytes if checkpoint else 0
+        self._base_meta = checkpoint.meta_bytes if checkpoint else 0
         self._reconcile()
-        self.count = len(_read_lines(self.dataset_path))
+        self.unique = UniqueTexts(length_bin)
+        self.count = 0
+        for line in _iter_lines(self.dataset_path):  # один проход: число строк и уникальные тексты
+            self.unique.add(_split_dataset_line(line)[1])
+            self.count += 1
         # сбойные PDF (битые, не читаются) тоже не перечитываются -- см. failed_pdfs.txt
         self.harvested: Set[str] = set(_read_lines(self.harvested_path)) | set(_read_lines(self.failed_path))
         self._pending: List[Tuple[Future, Path, str, str]] = []  # (кроп, файл, строка tsv, строка meta)
@@ -116,29 +144,42 @@ class DatasetWriter:
         """Прерванная запись могла оставить строку только в одном из двух
         файлов -- дописываем недостающую сторону, ничего не выбрасывая. Для
         строки без meta признаки PDF неизвестны -- берутся только из текста."""
-        dataset, meta = _read_lines(self.dataset_path), _read_lines(self.meta_path)
-        if len(dataset) > len(meta):
+        n_dataset = _count_lines(self.dataset_path, self._base_dataset)
+        n_meta = _count_lines(self.meta_path, self._base_meta)
+        if n_dataset > n_meta:
             with open(self.meta_path, "a", encoding="utf-8", newline="\n") as f:
-                for line in dataset[len(meta):]:
+                for line in _read_lines(self.dataset_path, self._base_dataset)[n_meta:]:
                     f.write(json.dumps(_text_only_record(*_split_dataset_line(line)), ensure_ascii=False) + "\n")
-        elif len(meta) > len(dataset):
+        elif n_meta > n_dataset:
             with open(self.dataset_path, "a", encoding="utf-8", newline="\n") as f:
-                for line in meta[len(dataset):]:
+                for line in _read_lines(self.meta_path, self._base_meta)[n_dataset:]:
                     try:
                         record = json.loads(line)
                     except json.JSONDecodeError:
                         continue  # оборванная запись meta без пары в dataset -- ей нечего дописать
                     f.write(f"{record['path']}\t{record['text']}\n")
 
-    def meta_records(self) -> Iterator[Dict]:
-        """Записи meta.jsonl; оборванная (не JSON) -- по строке dataset.tsv с тем же номером."""
-        dataset = _read_lines(self.dataset_path)
-        for i, line in enumerate(_read_lines(self.meta_path)):
+    def meta_records(self, tail_only: bool = False) -> Iterator[Dict]:
+        """Записи meta.jsonl; оборванная (не JSON) -- по строке dataset.tsv с тем же номером.
+        tail_only -- только записи после снапшота (остальное уже в его счётчиках)."""
+        dataset = _iter_lines(self.dataset_path, self._base_dataset if tail_only else 0)
+        for line in _iter_lines(self.meta_path, self._base_meta if tail_only else 0):
+            paired = next(dataset, None)
             try:
                 yield json.loads(line)
             except json.JSONDecodeError:
-                if i < len(dataset):
-                    yield _text_only_record(*_split_dataset_line(dataset[i]))
+                if paired is not None:
+                    yield _text_only_record(*_split_dataset_line(paired))
+
+    def position(self) -> Tuple[int, int, int, str, str]:
+        """(строк, байт dataset.tsv, байт meta.jsonl, хвосты) по записанному и сброшенному:
+        строки PDF, который ещё читается, сюда не входят."""
+        if not self._dataset.closed:  # в конце прогона writer уже закрыт: всё сброшено при закрытии
+            self._dataset.flush()
+            self._meta.flush()
+        dataset_size, meta_size = self.dataset_path.stat().st_size, self.meta_path.stat().st_size
+        return (self.count - len(self._pending), dataset_size, meta_size,
+                tail_hash(self.dataset_path, dataset_size), tail_hash(self.meta_path, meta_size))
 
     def add(self, candidate: Candidate, phase: int, batch: int, source: str) -> str:
         """Ставит кроп на сжатие; строка попадёт в датасет при commit()."""
@@ -179,6 +220,7 @@ class DatasetWriter:
         for _, _, dataset_line, meta_line in self._pending:
             self._meta.write(meta_line)
             self._dataset.write(dataset_line)
+            self.unique.add(dataset_line.rstrip("\n").partition("\t")[2])
         self._pending = []
         self._meta.flush()
         self._dataset.flush()

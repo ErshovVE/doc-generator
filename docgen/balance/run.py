@@ -13,6 +13,7 @@ import json
 import math
 import random
 from collections import Counter
+from concurrent.futures import Executor
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -24,7 +25,8 @@ from ..config import AppConfig
 from ..convert import find_soffice
 from .config import BalancerConfig
 from .alphabet import Alphabet, CharStats, load_alphabet
-from .extract import pdf_candidates
+from .checkpoint import Checkpoint, load_checkpoint, save_checkpoint
+from .extract import make_pool, ocr_markup_root, pdf_candidates, pdf_candidates_parallel
 from .html_report import write_html
 from .timing import Progress, Stopwatch, fmt_duration
 from .feasibility import feasibility_mask
@@ -69,6 +71,10 @@ class Run:
     rejected: Counter = field(default_factory=Counter)
     alphabet: Alphabet = field(default_factory=lambda: load_alphabet(None))
     progress: Optional[Progress] = None
+    # принятые строки по бинам длины с разбивкой по фазам ("0" готовые документы, "1", "2",
+    # "restored" -- строки без признаков PDF) -- график длины в отчёте
+    length_phase: Dict[str, List[int]] = field(default_factory=dict)
+    pool: Optional[Executor] = None  # процессы разбора страниц PDF (--parallel > 1), создаются при первом PDF
 
     @property
     def out_dir(self) -> Path:
@@ -106,21 +112,42 @@ def check_plan(cfg: BalancerConfig, targets: Targets, reference: BalanceState) -
     return True
 
 
+def _candidates(run: Run, pdf: Path):
+    """Кандидаты PDF по страницам: в процессах пула (--parallel > 1) или здесь же.
+    Порядок и состав те же; отличаются только случайные поля кропа."""
+    if run.parallel > 1 and run.pdf_extract is not None:
+        if run.pool is None:
+            run.pool = make_pool(run.parallel, ocr_markup_root())
+        yield from pdf_candidates_parallel(pdf, run.pool, run.cfg.fonts, run.rng.getrandbits(32), run.rejected,
+                                           window=2 * run.parallel)
+    else:
+        yield from pdf_candidates(pdf, run.pdf_extract, run.cfg.fonts, run.rng, run.rejected)
+
+
 def _harvest_pdf(run: Run, pdf: Path, phase: int, batch: int, source: str) -> Tuple[int, int]:
     extracted = accepted = 0
-    for candidate in pdf_candidates(pdf, run.pdf_extract, run.cfg.fonts, run.rng, run.rejected):
+    length_bins = len(run.targets.axes["length"].bins)
+    for candidate in _candidates(run, pdf):
         extracted += 1
-        if run.selector.offer(run.targets.locate(candidate.features)):
+        located = run.targets.locate(candidate.features)
+        if run.selector.offer(located):
             run.writer.add(candidate, phase, batch, source)
             count_chars(run.selector.generated, candidate.text)
+            add_length(run.length_phase, str(phase), located["length"], length_bins)
             accepted += 1
     return extracted, accepted
 
 
-def _undo_pdf(run: Run, snapshot: BalanceState) -> None:
+def add_length(by_phase: Dict[str, List[int]], phase: str, indices: List[int], n_bins: int) -> None:
+    if indices and indices[0] >= 0:
+        by_phase.setdefault(phase, [0] * n_bins)[indices[0]] += 1
+
+
+def _undo_pdf(run: Run, snapshot: BalanceState, length_phase: Dict[str, List[int]]) -> None:
     """Откат недочитанного PDF: кропы удаляются, счётчики отбора -- как до него."""
     run.writer.rollback()
     run.selector.generated = snapshot
+    run.length_phase = length_phase
 
 
 def harvest(run: Run, pdfs: List[Path], phase: int, batch: int) -> Tuple[int, int]:
@@ -131,17 +158,18 @@ def harvest(run: Run, pdfs: List[Path], phase: int, batch: int) -> Tuple[int, in
     for k, pdf in enumerate(todo, start=1):
         source = source_id(pdf)
         snapshot = run.selector.generated.copy()
+        length_snapshot = {phase: list(counts) for phase, counts in run.length_phase.items()}
         try:
             pdf_extracted, pdf_accepted = _harvest_pdf(run, pdf, phase, batch, source)
             run.writer.commit(source)
         except Exception as exc:  # битый PDF / ошибка извлечения -- пропускаем его, прогон идёт дальше
-            _undo_pdf(run, snapshot)
+            _undo_pdf(run, snapshot, length_snapshot)
             run.writer.mark_failed(source)
             run.rejected["bad_pdf"] += 1
             log(f"WARNING: {pdf.name} skipped ({type(exc).__name__}: {exc}); listed in failed_pdfs.txt")
             continue
         except BaseException:  # Ctrl-C / остановка контейнера: PDF не засчитан, при перезапуске -- заново
-            _undo_pdf(run, snapshot)
+            _undo_pdf(run, snapshot, length_snapshot)
             raise
         extracted += pdf_extracted
         accepted += pdf_accepted
@@ -156,6 +184,12 @@ def harvest(run: Run, pdfs: List[Path], phase: int, batch: int) -> Tuple[int, in
 def write_state(run: Run) -> BalanceState:
     total = run.reference.combined(run.selector.generated)
     total.write(run.out_dir / "balance_state.json", run.targets)
+    lines, dataset_bytes, meta_bytes, dataset_tail, meta_tail = run.writer.position()
+    if lines == run.selector.generated.n_lines:  # иначе файлы и счётчики разошлись -- снапшот не пишем
+        save_checkpoint(run.out_dir, run.targets, Checkpoint(
+            lines, dataset_bytes, meta_bytes, dataset_tail, meta_tail, run.selector.generated.copy(),
+            {phase: list(counts) for phase, counts in run.length_phase.items()},
+        ))
     return total
 
 
@@ -200,6 +234,10 @@ def write_report(run: Run, total: BalanceState, timing: Optional[dict] = None) -
         log(f"  {r.axis:14s} {r.status:5s} max dev {r.max_dev_pp:5.2f} pp, TV {r.tv:.3f}{note}")
     chars, chars_ok = char_report(run, total)
     data["chars"] = chars
+    data["unique"] = run.writer.unique.summary()
+    log(f"  unique texts {data['unique']['unique']}/{data['unique']['lines']} ({data['unique']['share']:.1%}); "
+        f"lowest by length: " + ", ".join(
+            f"{r['bin']} {r['share']:.0%}" for r in sorted(data["unique"]["by_length"], key=lambda r: r["share"])[:3]))
     if timing:
         data["timing"] = timing
         stages = ", ".join(f"{k} {fmt_duration(v)}" for k, v in timing["stage_seconds"].items())
@@ -217,14 +255,9 @@ def length_by_phase(run: Run) -> Dict[str, List[int]]:
     """Строки по бинам длины с разбивкой по источнику: входной датасет,
     готовые документы (фаза 0), фаза 1, фаза 2 -- для графика длины."""
     n_bins = len(run.targets.axes["length"].bins)
-    result: Dict[str, List[int]] = {}
+    result: Dict[str, List[int]] = dict(run.length_phase)
     if run.reference.known("length"):
         result["input"] = list(run.reference.counts["length"][:n_bins])
-    for record in run.writer.meta_records():
-        indices = run.targets.locate(meta_features(record))["length"]
-        if indices and indices[0] >= 0:
-            phase = "restored" if record.get("phase") is None else str(record["phase"])
-            result.setdefault(phase, [0] * n_bins)[indices[0]] += 1
     return {phase: result[phase] for phase in ("input", "0", "1", "2", "restored") if phase in result}
 
 
@@ -395,12 +428,23 @@ def generate(run: Run) -> None:
 
 
 def restore_generated(run: Run) -> None:
-    for record in run.writer.meta_records():
-        run.selector.restore(run.targets.locate(meta_features(record)))
+    """Принятые строки прошлых запусков -- в счётчики: из снапшота плюс хвост
+    meta.jsonl после него, а без снапшота -- чтением всего meta.jsonl."""
+    n_bins = len(run.targets.axes["length"].bins)
+    checkpoint = run.writer.checkpoint
+    if checkpoint:
+        run.selector.generated = checkpoint.state.copy()
+        run.length_phase = {phase: list(counts) for phase, counts in checkpoint.length_by_phase.items()}
+    for record in run.writer.meta_records(tail_only=bool(checkpoint)):
+        located = run.targets.locate(meta_features(record))
+        run.selector.restore(located)
         count_chars(run.selector.generated, record["text"])
+        add_length(run.length_phase, "restored" if record.get("phase") is None else str(record["phase"]),
+                   located["length"], n_bins)
     run.progress = Progress(run.cfg.n_lines, run.selector.generated.n_lines)
     if run.selector.generated.n_lines:
-        log(f"continuing: {run.selector.generated.n_lines} lines already accepted in {run.out_dir}")
+        how = "from snapshot" if checkpoint else "read from meta.jsonl"
+        log(f"continuing: {run.selector.generated.n_lines} lines already accepted in {run.out_dir} ({how})")
 
 
 def load_start(cfg: BalancerConfig, targets: Targets) -> BalanceState:
@@ -413,8 +457,10 @@ def load_start(cfg: BalancerConfig, targets: Targets) -> BalanceState:
 
 
 def make_run(cfg: BalancerConfig, app: AppConfig, targets: Targets, reference: BalanceState,
-             pdf_extract: ModuleType, parallel: int, seed: Optional[int]) -> Run:
-    writer = DatasetWriter(Path(cfg.output_dir))
+             pdf_extract: ModuleType, parallel: int, seed: Optional[int], use_snapshot: bool = True) -> Run:
+    out_dir = Path(cfg.output_dir)
+    writer = DatasetWriter(out_dir, checkpoint=load_checkpoint(out_dir, targets) if use_snapshot else None,
+                           length_bin=cfg.length.bin)
     selector = Selector(targets, reference, cfg.n_lines, cfg.tolerance_pp)
     return Run(cfg, app, targets, reference, selector, writer, pdf_extract, find_soffice(), parallel, seed,
                random.Random(seed), alphabet=load_alphabet(cfg.alphabet.file))

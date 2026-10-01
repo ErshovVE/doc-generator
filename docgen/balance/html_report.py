@@ -215,6 +215,18 @@ def _summary_table(axes: dict, chars: dict) -> str:
             + "".join(rows) + "</table>")
 
 
+def _unique_section(unique: Optional[dict]) -> str:
+    if not unique or not unique["lines"]:
+        return ""
+    rows = "".join(f'<tr><td>{escape(r["bin"])}</td><td>{r["lines"]}</td><td>{r["unique"]}</td>'
+                   f'<td>{r["share"]:.1%}</td></tr>' for r in unique["by_length"])
+    return ('<h2>Уникальность текстов</h2>'
+            f'<p class="note">Уникальных текстов: {unique["unique"]} из {unique["lines"]} ({unique["share"]:.1%}). '
+            'Считается по точному совпадению текста, шрифт и кегль не учитываются: короткие строки повторяются '
+            'чаще всего.</p>'
+            f'<table><tr><th>Длина</th><th>Строк</th><th>Уникальных</th><th>Доля</th></tr>{rows}</table>')
+
+
 _STAGE_NAMES = {"generate": "генерация docx", "convert": "конвертация в PDF", "harvest": "отбор строк и кропы"}
 
 
@@ -258,6 +270,7 @@ def render(report: dict, length_by_phase: Dict[str, List[int]], length_floor: fl
             body.append(_axis_section(name, axis))
     if chars:
         body.append(_chars_section(chars))
+    body.append(_unique_section(report.get("unique")))
     body.append("</main>")
     return (f'<!doctype html><html lang="ru"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(title)}</title>'

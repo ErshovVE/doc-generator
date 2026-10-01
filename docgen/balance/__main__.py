@@ -42,6 +42,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--out", type=Path, default=None, help="override balancer.output_dir")
     parser.add_argument("--parallel", type=_positive_int, default=1)
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--no-snapshot", action="store_true",
+                        help="ignore snapshot.json: read all of meta.jsonl on start (it is rewritten after each batch)")
     parser.add_argument("--dry-run", action="store_true", help="only the pre-start check, generate nothing")
     parser.add_argument("--report-only", action="store_true",
                         help="recompute balance_state.json / balance_report.yaml for the lines already in output_dir "
@@ -65,7 +67,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     pdf_extract = None if args.report_only else load_pdf_extract(cfg.ocr_markup_path)
-    run = make_run(cfg, load_config(args.config), targets, reference, pdf_extract, args.parallel, args.seed)
+    run = make_run(cfg, load_config(args.config), targets, reference, pdf_extract, args.parallel, args.seed,
+                   use_snapshot=not args.no_snapshot)
     started, clock = datetime.now(), time.monotonic()
     lines_before = 0
     try:
@@ -78,11 +81,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         try:
             run.writer.close()  # незавершённый PDF откатывается до записи состояния
         finally:
+            if run.pool is not None:
+                run.pool.shutdown(wait=False, cancel_futures=True)
             total = write_state(run)
     elapsed = time.monotonic() - clock
     added = run.selector.generated.n_lines - lines_before
     log(f"done: {run.selector.generated.n_lines}/{cfg.n_lines} lines in {run.out_dir / 'dataset.tsv'} "
-        f"(+{added} in {fmt_duration(elapsed)})")
+        f"(+{added} in {fmt_duration(elapsed)}); unique texts {run.writer.unique.unique}/{run.writer.unique.lines} "
+        f"({run.writer.unique.share:.1%})")
     timing = timing_report(run.out_dir, None if args.report_only else elapsed, 0 if args.report_only else added)
     balanced = write_report(run, total, timing)
     append_run(run.out_dir, started, elapsed, lines_before, run.selector.generated.n_lines,

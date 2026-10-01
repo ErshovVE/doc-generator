@@ -7,15 +7,17 @@
 from __future__ import annotations
 
 import importlib
+import multiprocessing
 import os
 import random
 import re
 import sys
-from collections import Counter
+from collections import Counter, deque
+from concurrent.futures import Executor, ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Iterator, List, Sequence
+from typing import Deque, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -30,7 +32,17 @@ _CONTROL = re.compile(r"[\t\r\n]")
 _GARBAGE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd\ue000-\uf8ff\ud800-\udfff]")
 
 
+_LOADED_ROOT: Optional[str] = None  # откуда импортирован pdf_extract: процессы пула импортируют его оттуда же
+
+
+def ocr_markup_root() -> str:
+    if _LOADED_ROOT is None:
+        raise RuntimeError("load_pdf_extract() has not been called")
+    return _LOADED_ROOT
+
+
 def load_pdf_extract(ocr_markup_path: str) -> ModuleType:
+    global _LOADED_ROOT
     root = Path(os.environ.get("OCR_MARKUP_PATH") or ocr_markup_path).resolve()
     if not (root / "backend" / "pdf_extract.py").is_file():
         raise FileNotFoundError(
@@ -42,6 +54,7 @@ def load_pdf_extract(ocr_markup_path: str) -> ModuleType:
     module = importlib.import_module("backend.pdf_extract")
     if not hasattr(module, "extract_page_text_lines"):
         raise ImportError(f"{root}: ocr_markup is too old -- pdf_extract.extract_page_text_lines is required")
+    _LOADED_ROOT = str(root)
     return module
 
 
@@ -109,3 +122,67 @@ def pdf_candidates(
                 page.close()
     finally:
         pdf.close()
+
+
+# --- разбор страниц в процессах ------------------------------------------------
+# Отрисовка страницы и извлечение строк с кропами -- основное время этапа отбора
+# (на 20 тыс. строк около 1 мин 50 с из 3 мин 10 с). Отбор по квотам остаётся
+# последовательным и в том же порядке, а страницы одного PDF разбираются
+# параллельно: в фазе 2 пакет -- один PDF, так что параллелить по PDF нечего.
+
+_worker_module: Optional[ModuleType] = None
+_worker_pdf: Optional[Tuple[str, object]] = None  # открытый PDF процесса: следующие страницы того же файла не открывают его заново
+
+
+def _worker_init(root: str) -> None:
+    global _worker_module
+    _worker_module = load_pdf_extract(root)
+
+
+def _page_job(pdf_path: str, index: int, families: Sequence[str], seed: int) -> Tuple[List[Candidate], Counter]:
+    global _worker_pdf
+    import pypdfium2 as pdfium
+
+    if _worker_pdf is None or _worker_pdf[0] != pdf_path:
+        if _worker_pdf is not None:
+            _worker_pdf[1].close()
+        _worker_pdf = (pdf_path, pdfium.PdfDocument(pdf_path))
+    rejected: Counter = Counter()
+    page = _worker_pdf[1][index]
+    try:
+        return page_candidates(page, index, _worker_module, families, random.Random(seed), rejected), rejected
+    finally:
+        page.close()
+
+
+def make_pool(workers: int, root: str) -> Executor:
+    # spawn: переносится на Windows и не наследует потоки/состояние pdfium родителя
+    return ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
+                               initializer=_worker_init, initargs=(root,))
+
+
+def pdf_candidates_parallel(
+    pdf_path: Path, pool: Executor, families: Sequence[str], base_seed: int, rejected: Counter, window: int = 4,
+) -> Iterator[Candidate]:
+    """Те же кандидаты, что pdf_candidates, в том же порядке; страницы разбирают процессы пула.
+    Вперёд отправляется не больше `window` страниц -- в памяти кропы только этих страниц."""
+    import pypdfium2 as pdfium
+
+    doc = pdfium.PdfDocument(str(pdf_path))
+    try:
+        n_pages = len(doc)
+    finally:
+        doc.close()
+    queue: Deque = deque()
+    next_page = 0
+    try:
+        while next_page < n_pages or queue:
+            while next_page < n_pages and len(queue) < max(1, window):
+                queue.append(pool.submit(_page_job, str(pdf_path), next_page, list(families), base_seed + next_page))
+                next_page += 1
+            candidates, page_rejected = queue.popleft().result()
+            rejected.update(page_rejected)
+            yield from candidates
+    finally:
+        for future in queue:  # отбор закончился раньше PDF или ошибка -- лишнее не дожидаемся
+            future.cancel()
