@@ -293,3 +293,12 @@ def test_unique_counter_counts_lines_with_three_dots():
     for text in ("Так... да", "Просто", "Ещё... раз", "Ещё... раз"):
         unique.add(text)
     assert unique.summary()["ellipsis_lines"] == 3
+
+
+def test_alphabet_file_in_docs_is_the_built_in_dictionary():
+    """docs/alphabet.txt -- словарь модели одним символом на строку; должен совпадать со встроенным."""
+    path = Path(__file__).resolve().parents[1] / "docs" / "alphabet.txt"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert all(len(line) == 1 for line in lines) and len(lines) == len(set(lines))
+    built_in, from_file = default_alphabet(), load_alphabet(str(path))
+    assert {g: set(c) for g, c in from_file.groups.items()} == {g: set(c) for g, c in built_in.groups.items()}
