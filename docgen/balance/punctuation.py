@@ -22,11 +22,12 @@ AFTER_WORD = ",;:"
 PAIRS = {"(": ")", ")": "(", "[": "]", "]": "[", "«": "»", "»": "«", "{": "}", "}": "{", "<": ">", ">": "<"}
 OPENERS = "([«{<"
 JOIN_MARKS = "/\\@_^"  # внутри пары слов: путь, почта, snake_case, степень
-SPACED_MARKS = "=&"  # отдельным знаком между словами
+SPACED_MARKS = "=&–—"  # отдельным знаком между словами (тире -- ещё в начале реплики и между числами)
 SUFFIX_MARKS = "*°"  # после слова или числа
 PREFIX_MARKS = "#$±~"  # перед словом или числом
 # Сочетания знаков; закрывающая скобка/кавычка в начале -- открывающая ставится раньше.
-COMBOS = ("...", "?!", "!?", "!!", "?..", "!..", "»!", "»?", "»,", ").", "),", "?»", "!»", ".»", "\".")
+COMBOS = ("?!", "!?", "!!", "?..", "!..", ":—", ",—", "»!", "»?", "»,", ").", "),", "?»", "!»", ".»", "\".")
+ELLIPSIS = "..."  # три точки подряд: модель должна уметь их выдать; символа «…» в словаре нет
 CLUSTER_CHARS = PUNCT  # кучка -- любые знаки алфавита
 
 
@@ -88,8 +89,13 @@ def _place(words: List[str], mark: str, lang: str, rng: random.Random, numeric: 
                 words[i] += rng.choice(["'s", "'t", "'ll", "'re"])
                 return True
         return _wrap(words, "'", "'", rng)
+    if mark == "–" and numbers and rng.random() < 0.5:
+        words[numbers[0]] += "–" + str(rng.randint(1, 99))  # диапазон: «5–12»
+        return True
     if mark in SPACED_MARKS:
-        words.insert(rng.randint(1, last) if last else 0, mark)  # «a = b», «A & B»
+        # «a = b», «слово — слово»; тире иногда -- реплика в начале строки («— Да»)
+        dialogue = mark in "–—" and rng.random() < 0.25
+        words.insert(0 if dialogue or not last else rng.randint(1, last), mark)
         return True
     if mark in SUFFIX_MARKS:
         i = rng.choice(numbers) if numbers and rng.random() < 0.5 else rng.randint(0, last)

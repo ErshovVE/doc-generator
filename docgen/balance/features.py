@@ -15,6 +15,8 @@ from typing import Iterable, Optional, Tuple
 
 from .roman import ROMAN_WORD
 
+_DOT_RUN = re.compile(r"\.{2,}")
+
 CYRILLIC = re.compile(r"[а-яёА-ЯЁ]")
 
 _LATIN = re.compile(r"[A-Za-z]")
@@ -66,7 +68,9 @@ def text_features(text: str) -> LineFeatures:
         length=len(text),
         lang=detect_lang(text),
         number_digits=tuple(len(m) for m in _NUMBER.findall(text)),
-        punct_marks=tuple(ch for ch in text if unicodedata.category(ch)[0] in "PS"),
+        # многоточие (две и более точки подряд) в знаки не входит: оно не точка, и квота точки (15 %) не должна
+        # решать, сколько строк с «...» попадёт в датасет -- их доля задаётся отдельно (punctuation.ellipsis_share)
+        punct_marks=tuple(ch for ch in _DOT_RUN.sub("", text) if unicodedata.category(ch)[0] in "PS"),
     )
 
 

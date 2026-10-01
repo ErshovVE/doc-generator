@@ -239,6 +239,13 @@ def write_report(run: Run, total: BalanceState, timing: Optional[dict] = None) -
     chars, chars_ok = char_report(run, total)
     data["chars"] = chars
     data["unique"] = run.writer.unique.summary()
+    # многоточие из трёх точек модель обязана уметь: не меньше половины запланированной доли строк
+    ellipsis_min = math.ceil(0.5 * run.cfg.punctuation.ellipsis_share * total.n_lines)
+    ellipsis_ok = data["unique"]["ellipsis_lines"] >= ellipsis_min
+    data["ellipsis"] = {"status": "ok" if ellipsis_ok else "fail", "lines": data["unique"]["ellipsis_lines"],
+                        "min_lines": ellipsis_min}
+    log(f"  ellipsis '...' {data['ellipsis']['status']:5s} lines {data['unique']['ellipsis_lines']}, "
+        f"min {ellipsis_min}")
     log(f"  unique texts {data['unique']['unique']}/{data['unique']['lines']} ({data['unique']['share']:.1%}); "
         f"lowest by length: " + ", ".join(
             f"{r['bin']} {r['share']:.0%}" for r in sorted(data["unique"]["by_length"], key=lambda r: r["share"])[:3]))
@@ -247,7 +254,7 @@ def write_report(run: Run, total: BalanceState, timing: Optional[dict] = None) -
         stages = ", ".join(f"{k} {fmt_duration(v)}" for k, v in timing["stage_seconds"].items())
         log(f"  time: {timing['duration']} over {timing['runs']} run(s), {timing['lines_added']} lines added, "
             f"{timing['lines_per_minute'] or 0:.0f} lines/min; batch stages: {stages}")
-    data["balanced"] = chars_ok and all(r.status in ("ok", "empty") for r in reports if r.axis != "underline")
+    data["balanced"] = chars_ok and ellipsis_ok and all(r.status in ("ok", "empty") for r in reports if r.axis != "underline")
     with open(run.out_dir / "balance_report.yaml", "w", encoding="utf-8") as f:
         yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
     write_html(run.out_dir / "balance_report.html", data, length_by_phase(run), run.cfg.length.tail_floor)
@@ -349,7 +356,7 @@ def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> Li
     total = run.reference.combined(run.selector.generated)
     punct, alphabet = run.cfg.punctuation, run.cfg.alphabet
     policy = TextPolicy(
-        combo_share=punct.combo_share, cluster_share=punct.cluster_share, caps_share=alphabet.caps_line_share,
+        combo_share=punct.combo_share, ellipsis_share=punct.ellipsis_share, cluster_share=punct.cluster_share, caps_share=alphabet.caps_line_share,
         roman_share=run.cfg.numbers.roman_share,
         deficits=CharStats(total.chars).deficits(run.alphabet, alphabet.char_floor * CHAR_FLOOR_MARGIN),
     )
