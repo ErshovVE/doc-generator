@@ -53,6 +53,7 @@ class Selector:
         self.generated = BalanceState.empty(targets)
         self.rejections: Counter = Counter()
         self.blocked_by: Counter = Counter()  # ось, чья квота отказала строке
+        self.blocked_bins: Counter = Counter()  # (ось, бин), чья квота отказала строке
         self._quota: Dict[str, List[int]] = {}
         for name, axis in targets.axes.items():
             extra = n_lines * axis.items_per_line
@@ -114,6 +115,9 @@ class Selector:
             if not self._fits(axis, indices):
                 self.rejections["quota"] += 1
                 self.blocked_by[axis] += 1
+                for i in set(indices):
+                    if not self._fits(axis, [i]):
+                        self.blocked_bins[(axis, self.targets.axes[axis].bins[i])] += 1
                 return False
         self.generated.add(located)
         return True

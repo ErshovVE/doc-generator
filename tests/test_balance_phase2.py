@@ -253,3 +253,21 @@ def test_marks_are_spread_by_target_when_remaining_is_smaller_than_lines():
                                  random.Random(5))
     drawn = Counter(m for spec in specs for m in spec.marks)
     assert len(drawn) > 10 and max(drawn.values()) < 0.5 * sum(drawn.values())
+
+
+def test_selector_remembers_bins_that_reject_lines_and_stop_diagnostics_names_them():
+    from docgen.balance.config import BalancerConfig
+    from docgen.balance.run import stop_diagnostics
+    from docgen.balance.selector import Selector
+    from docgen.balance.state import BalanceState
+    from docgen.balance.targets import build_targets
+
+    cfg = BalancerConfig(n_lines=100)
+    targets = build_targets(cfg)
+    selector = Selector(targets, BalanceState.empty(targets), cfg.n_lines, cfg.tolerance_pp)
+    located = {axis: [0] for axis in targets.axes}
+    located["font"], located["size"], located["style"] = [0], [0], [0]
+    while selector.offer(located):
+        pass
+    assert selector.blocked_bins
+    assert "bins that reject most" in stop_diagnostics(type("R", (), {"selector": selector})())

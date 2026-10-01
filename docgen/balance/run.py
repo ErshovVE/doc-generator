@@ -46,6 +46,7 @@ INGEST_PHASE = 0
 BATCH_SEED_OFFSET = 1_000_000
 LINES_PER_PAGE = 32  # фаза 2: строк на лист A3 альбомный (297 мм по высоте) при среднем кегле цели
 PHASE2_OVERSAMPLE = 1.15  # часть строк теряется (не собрался текст, подмена шрифта)
+UNPLACEABLE_TAIL_SHARE = 0.001  # доля строк, которой разрешено остаться в клетках вне маски достижимости
 CHAR_FLOOR_MARGIN = 1.25  # фаза 2 закрывает дефицит символов до пола с запасом: часть строк не пройдёт отбор
 # В самом конце квоты почти заполнены и выход падает сам по себе -- поэтому
 # стоп не по одному слабому пакету, а по нескольким подряд (или по пустому).
@@ -326,6 +327,22 @@ def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> Li
     return lines
 
 
+def stop_diagnostics(run: Run) -> str:
+    """Почему фаза 2 перестала принимать строки: сколько осталось, какие бины
+    отказывают чаще всего и не разошлись ли остатки осей между собой."""
+    selector = run.selector
+    parts = [f"{sum(selector.remaining('length'))} lines left"]
+    top = ", ".join(f"{axis}={label} x{n}" for (axis, label), n in selector.blocked_bins.most_common(5))
+    if top:
+        parts.append(f"bins that reject most: {top}")
+    marks_left = sum(selector.remaining("punct_mark"))
+    lines_with_marks = selector.remaining("has_punct")[0]
+    if lines_with_marks > marks_left:
+        parts.append(f"{lines_with_marks} lines still need a punctuation mark but the punct_mark quota "
+                     f"has {marks_left} left")
+    return "; ".join(parts)
+
+
 def phase2_loop(run: Run) -> None:
     per_batch = run.cfg.pages_per_batch * LINES_PER_PAGE
     low_in_a_row = 0
@@ -342,6 +359,13 @@ def phase2_loop(run: Run) -> None:
                 run.app.style.paragraph.color_palette, rng, run.cfg.pages_per_batch)
         run.rejected["does_not_fit_page"] += skipped
         if not docx:
+            left = sum(run.selector.remaining("length"))
+            if left <= UNPLACEABLE_TAIL_SHARE * run.cfg.n_lines:
+                # остаток лежит в клетках, которые физически не помещаются на лист (маска достижимости):
+                # доля меньше допуска, строки некуда ставить -- прогон закончен, а не «остановлен»
+                log(f"{left} of {run.cfg.n_lines} lines left in font x style x size x length cells that do not "
+                    f"fit on {run.cfg.max_page}: below {UNPLACEABLE_TAIL_SHARE:.1%}, finishing")
+                return
             remaining = {axis: sum(run.selector.remaining(axis)) for axis in ("font", "style", "size", "length")}
             log(f"STOP - phase 2 cannot plan the remaining lines: the remaining quotas {remaining} fall only in "
                 f"font x style x size x length cells that do not fit on {run.cfg.max_page} (feasibility mask)")
@@ -355,7 +379,7 @@ def phase2_loop(run: Run) -> None:
             blocked = ", ".join(f"{axis} {n}" for axis, n in run.selector.blocked_by.most_common(4))
             log(f"STOP - phase 2 yield below {run.cfg.phase2_min_yield:.0%} {low_in_a_row} batch(es) in a row "
                 f"or nothing accepted; quota blocked by: {blocked or '-'}; "
-                f"rejections: {dict(run.selector.rejections + run.rejected)}")
+                f"rejections: {dict(run.selector.rejections + run.rejected)}; {stop_diagnostics(run)}")
             return
 
 
