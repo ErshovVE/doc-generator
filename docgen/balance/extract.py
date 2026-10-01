@@ -78,6 +78,21 @@ class Candidate:
     page: int
 
 
+# Символы, которые на картинке остаются как есть, а в метке заменяются на символ словаря:
+# среднее тире (в русском Word пробел-дефис-пробел автозаменяется именно на него) -> длинное;
+# все двойные типографские кавычки -> «"»; одинарные и апостроф ’ -> «'» (иначе «don’t» стало бы «don"t»).
+# Ёлочки «» -- в словаре, остаются.
+_NORMALIZE = str.maketrans({
+    "\u2013": "\u2014",
+    "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"',
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
+})
+
+
+def normalize_text(text: str) -> str:
+    return text.translate(_NORMALIZE)
+
+
 def _crop(image: np.ndarray, box: Sequence[Sequence[float]]) -> np.ndarray:
     (x0, y0), (x1, y1) = box[0], box[2]
     return image[int(y0):int(y1), int(x0):int(x1)]
@@ -91,7 +106,8 @@ def page_candidates(
     height, width = image.shape[:2]
     candidates = []
     for line in pdf_extract.extract_page_text_lines(page, width, height, rng=rng):
-        reason = reject_reason(line.text)
+        text = normalize_text(line.text)
+        reason = reject_reason(text)
         crop = _crop(image, line.box)
         if not reason and crop.size == 0:
             reason = "empty_crop"
@@ -100,9 +116,9 @@ def page_candidates(
             continue
         style = line.style
         features = with_style(
-            text_features(line.text), style.font_name, style.font_size, style.bold, style.italic, families
+            text_features(text), style.font_name, style.font_size, style.bold, style.italic, families
         )
-        candidates.append(Candidate(line.text, features, style.font_name, crop, page_index))
+        candidates.append(Candidate(text, features, style.font_name, crop, page_index))
     return candidates
 
 

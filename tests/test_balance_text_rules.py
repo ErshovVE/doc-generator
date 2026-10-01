@@ -10,6 +10,7 @@ from docgen.balance.config import BalancerConfig
 from docgen.balance.features import text_features
 from docgen.balance.line_plan import LineSpec
 from docgen.balance.line_text import TextSource, make_text, rare_word
+from docgen.balance.extract import normalize_text
 from docgen.balance.punctuation import decorate
 from docgen.balance.targets import build_targets
 
@@ -22,10 +23,10 @@ def test_default_alphabet_has_ru_en_both_cases_digits_and_punct():
     assert len(groups["ru_lower"]) == 33 and "ё" in groups["ru_lower"] and "Ъ" in groups["ru_upper"]
     assert len(groups["en_upper"]) == 26
     assert groups["digits"] == "0123456789"
-    assert groups["punct"] == ".,!\"№;%:?()-=@#$_+/\\^&«»*'{}[]±<>~°–—"  # 37 знаков словаря модели
-    assert {"-", "–", "—"} <= set(groups["punct"])  # дефис, среднее и длинное тире -- разные символы
+    assert groups["punct"] == ".,!\"№;%:?()-=@#$_+/\\^&«»*'{}[]±<>~°—"  # 36 знаков словаря модели
+    assert {"-", "—"} <= set(groups["punct"]) and "–" not in groups["punct"]  # дефис и длинное тире; «–» -> «—»
     assert "…" not in groups["punct"]  # многоточие -- три точки подряд, отдельного символа нет
-    assert len(default_alphabet().chars) == 33 * 2 + 26 * 2 + 10 + 37
+    assert len(default_alphabet().chars) == 33 * 2 + 26 * 2 + 10 + 36
 
 
 def test_load_alphabet_from_file_groups_chars(tmp_path: Path):
@@ -61,7 +62,7 @@ def test_every_mark_finds_a_natural_place(mark):
     text, skipped = decorate(["alpha", "beta", "gamma"], "en", [mark], None, False, rng)
 
     assert skipped == []
-    assert mark in text
+    assert mark in normalize_text(text)  # на картинке может быть типографский вариант, в метке -- знак словаря
 
 
 def test_single_word_line_still_gets_comma_equals_hyphen_and_affixes():
@@ -69,7 +70,7 @@ def test_single_word_line_still_gets_comma_equals_hyphen_and_affixes():
 
     for mark in ",=-*#~":
         text, skipped = decorate(["слово"], "ru", [mark], None, False, rng)
-        assert skipped == [] and mark in text
+        assert skipped == [] and mark in normalize_text(text)
 
 
 def test_number_marks_need_a_number():
@@ -243,15 +244,34 @@ def test_letterless_line_planned_without_marks_is_digits_and_spaces_only():
         assert text is not None and all(ch.isdigit() or ch == " " for ch in text)
 
 
-@pytest.mark.parametrize("dash", ["–", "—"])
-def test_dashes_are_placed_between_words_at_line_start_and_in_ranges(dash):
-    seen = set()
-    for seed in range(200):
-        text, skipped = decorate(["alpha", "12", "beta"], "en", [dash], None, False, random.Random(seed))
-        assert skipped == [] and dash in text
-        seen.add("start" if text.startswith(dash) else "range" if f"12{dash}" in text else "between")
-    assert {"start", "between"} <= seen  # реплика в начале строки и «слово — слово»; диапазон «12–N» -- только у «–»
-    assert ("range" in seen) == (dash == "–")
+def test_em_dash_is_placed_between_words_at_line_start_and_in_ranges_with_en_dash_glyphs():
+    seen, glyphs = set(), set()
+    for seed in range(300):
+        text, skipped = decorate(["alpha", "12", "beta"], "en", ["—"], None, False, random.Random(seed))
+        label = normalize_text(text)
+        assert skipped == [] and "—" in label and "–" not in label
+        glyphs |= {g for g in "–—" if g in text}
+        seen.add("start" if label.startswith("—") else "range" if "12—" in label else "between")
+    assert seen == {"start", "between", "range"}  # реплика «— Да», «слово — слово», диапазон «12—N» в метке
+    assert glyphs == {"–", "—"}  # на картинке встречаются оба глифа
+
+
+def test_normalize_text_merges_dashes_and_quotes_into_dictionary_symbols():
+    assert normalize_text("а – б — в") == "а — б — в"
+    assert normalize_text("“a” „б“ ”в”") == '"a" "б" "в"'
+    assert normalize_text("don’t ‘x’ ‚y‘") == "don't 'x' 'y'"
+    assert normalize_text("«ёлочки» \"прямые\" 'x'") == "«ёлочки» \"прямые\" 'x'"  # то, что в словаре, не меняется
+    assert normalize_text("а … б") == "а … б"  # «…» не заменяется: строка отбрасывается как не из словаря
+
+
+def test_typographic_quotes_and_apostrophes_appear_on_the_picture_but_not_in_the_label():
+    plain, typo = 0, 0
+    for seed in range(300):
+        text, _ = decorate(["alpha", "beta", "gamma"], "en", ['"'], None, False, random.Random(seed))
+        typo += any(ch in text for ch in "“”„")
+        plain += '"' in text
+        assert normalize_text(text).count('"') == 2
+    assert typo > 50 and plain > 100  # и типографские, и прямые
 
 
 def test_ellipsis_is_three_dots_in_its_own_share_of_lines():

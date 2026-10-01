@@ -22,7 +22,12 @@ AFTER_WORD = ",;:"
 PAIRS = {"(": ")", ")": "(", "[": "]", "]": "[", "«": "»", "»": "«", "{": "}", "}": "{", "<": ">", ">": "<"}
 OPENERS = "([«{<"
 JOIN_MARKS = "/\\@_^"  # внутри пары слов: путь, почта, snake_case, степень
-SPACED_MARKS = "=&–—"  # отдельным знаком между словами (тире -- ещё в начале реплики и между числами)
+SPACED_MARKS = "=&—"  # отдельным знаком между словами (тире -- ещё в начале реплики и между числами)
+# Типографские кавычки на картинке, прямые в метке (extract.normalize_text): так выглядят автозамены Word
+TYPO_QUOTE_SHARE = 0.4
+DOUBLE_QUOTE_VARIANTS = (("\u201c", "\u201d"), ("\u201e", "\u201c"), ("\u201d", "\u201d"))  # “…”, „…“, ”…”
+SINGLE_QUOTE_VARIANTS = (("\u2018", "\u2019"), ("\u201a", "\u2018"))  # ‘…’, ‚…‘
+EN_DASH_SHARE = 0.4  # доля тире, нарисованных средним «–»: на картинке «–», в метке «—» (extract.normalize_text)
 SUFFIX_MARKS = "*°"  # после слова или числа
 PREFIX_MARKS = "#$±~"  # перед словом или числом
 # Сочетания знаков; закрывающая скобка/кавычка в начале -- открывающая ставится раньше.
@@ -81,21 +86,25 @@ def _place(words: List[str], mark: str, lang: str, rng: random.Random, numeric: 
         opener = mark if mark in OPENERS else PAIRS[mark]
         return _wrap(words, opener, PAIRS[opener], rng)
     if mark == '"':
-        return _wrap(words, '"', '"', rng)
+        opener, closer = rng.choice(DOUBLE_QUOTE_VARIANTS) if rng.random() < TYPO_QUOTE_SHARE else ('"', '"')
+        return _wrap(words, opener, closer, rng)
     if mark == "'":
         if lang == "en" and rng.random() < 0.6:
             i = rng.randint(0, last)
             if not _is_number(words[i]):
-                words[i] += rng.choice(["'s", "'t", "'ll", "'re"])
+                apostrophe = "\u2019" if rng.random() < TYPO_QUOTE_SHARE else "'"
+                words[i] += apostrophe + rng.choice(["s", "t", "ll", "re"])
                 return True
-        return _wrap(words, "'", "'", rng)
-    if mark == "–" and numbers and rng.random() < 0.5:
-        words[numbers[0]] += "–" + str(rng.randint(1, 99))  # диапазон: «5–12»
+        opener, closer = rng.choice(SINGLE_QUOTE_VARIANTS) if rng.random() < TYPO_QUOTE_SHARE else ("'", "'")
+        return _wrap(words, opener, closer, rng)
+    if mark == "—" and numbers and rng.random() < 0.3:
+        words[numbers[0]] += "–" + str(rng.randint(1, 99))  # диапазон «5–12»: на картинке среднее, в метке «—»
         return True
     if mark in SPACED_MARKS:
         # «a = b», «слово — слово»; тире иногда -- реплика в начале строки («— Да»)
-        dialogue = mark in "–—" and rng.random() < 0.25
-        words.insert(0 if dialogue or not last else rng.randint(1, last), mark)
+        dialogue = mark == "—" and rng.random() < 0.25
+        glyph = "–" if mark == "—" and rng.random() < EN_DASH_SHARE else mark
+        words.insert(0 if dialogue or not last else rng.randint(1, last), glyph)
         return True
     if mark in SUFFIX_MARKS:
         i = rng.choice(numbers) if numbers and rng.random() < 0.5 else rng.randint(0, last)
