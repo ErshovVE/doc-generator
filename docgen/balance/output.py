@@ -1,6 +1,7 @@
 """
 Выход балансировщика: `dataset.tsv` (`path\\ttext`, как good.txt в
-ocr_markup), кропы `crops/N/image_XXXXX.webp` (та же схема путей),
+ocr_markup; с append_crop_size -- `path\\ttext\\tw\\th`, ширина и высота кропа
+в пикселях), кропы `crops/N/image_XXXXX.webp` (та же схема путей),
 `meta.jsonl` -- признаки каждой принятой строки, `harvested.txt` -- PDF,
 которые уже прошли отбор.
 
@@ -22,6 +23,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import re
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Set, Tuple
@@ -88,10 +90,30 @@ def _heal_tail(path: Path) -> None:
                 f.write(b"\n")
 
 
+# Необязательный хвост строки датасета "\t{w}\t{h}" -- размер кропа в пикселях
+# (append_crop_size; тот же формат, что у ocr_markup).
+_CROP_SIZE_SUFFIX = re.compile(r"^(.*)\t(\d+)\t(\d+)$", re.DOTALL)
+
+
+def split_crop_size(rest: str) -> Tuple[str, Optional[Tuple[int, int]]]:
+    """Текст строки датасета без хвоста "\\t{w}\\t{h}" и сам размер (или None)."""
+    match = _CROP_SIZE_SUFFIX.match(rest)
+    if not match:
+        return rest, None
+    return match.group(1), (int(match.group(2)), int(match.group(3)))
+
+
+def dataset_line(path: str, text: str, size: Optional[Tuple[int, int]]) -> str:
+    """Строка dataset.tsv с переводом строки; size=(w, h) -- с размером кропа."""
+    if size is None:
+        return f"{path}\t{text}\n"
+    return f"{path}\t{text}\t{size[0]}\t{size[1]}\n"
+
+
 def _split_dataset_line(line: str) -> Tuple[str, str]:
-    """(путь, текст); оборванная строка без таба -- путь без текста."""
-    path, _, text = line.partition("\t")
-    return path, text
+    """(путь, текст); оборванная строка без таба -- путь без текста; хвост с размером кропа отбрасывается."""
+    path, _, rest = line.partition("\t")
+    return path, split_crop_size(rest)[0]
 
 
 def meta_features(record: Dict) -> LineFeatures:
@@ -116,8 +138,9 @@ class DatasetWriter:
     """Дописывает строки в датасет; повторное открытие продолжает нумерацию."""
 
     def __init__(self, out_dir: Path, workers: int = 0, checkpoint: Optional[Checkpoint] = None,
-                 length_bin: int = 10):
+                 length_bin: int = 10, append_crop_size: bool = False):
         self.out_dir = out_dir
+        self.append_crop_size = append_crop_size
         self.dataset_path = out_dir / "dataset.tsv"
         self.meta_path = out_dir / "meta.jsonl"
         self.harvested_path = out_dir / "harvested.txt"
@@ -125,6 +148,7 @@ class DatasetWriter:
         out_dir.mkdir(parents=True, exist_ok=True)
         for path in (self.dataset_path, self.meta_path, self.harvested_path, self.failed_path):
             _heal_tail(path)
+        self._check_format()
         # с годным снапшотом всё до сохранённых размеров уже учтено и сверено
         self.checkpoint = checkpoint
         self._base_dataset = checkpoint.dataset_bytes if checkpoint else 0
@@ -141,6 +165,29 @@ class DatasetWriter:
         self._dataset = open(self.dataset_path, "a", encoding="utf-8", newline="\n")
         self._meta = open(self.meta_path, "a", encoding="utf-8", newline="\n")
         self._pool = ThreadPoolExecutor(max_workers=workers or os.cpu_count() or 4)
+
+    def _check_format(self) -> None:
+        """Один датасет -- один формат строк: дописывать строки с размером кропа к
+        датасету без него (и наоборот) нельзя -- загрузчик PaddleOCR ждёт одинаковые колонки."""
+        first = next(_iter_lines(self.dataset_path), None)
+        if first is None:
+            return
+        has_size = split_crop_size(first.partition("\t")[2])[1] is not None
+        if has_size != self.append_crop_size:
+            raise ValueError(
+                f"{self.dataset_path} was written {'with' if has_size else 'without'} crop sizes, "
+                f"but balancer.append_crop_size is {str(self.append_crop_size).lower()}: "
+                "use the same setting or another output_dir"
+            )
+
+    def _meta_size(self, record: Dict) -> Optional[Tuple[int, int]]:
+        """Размер кропа строки для dataset.tsv: из meta, а у старых записей -- из файла кропа."""
+        if not self.append_crop_size:
+            return None
+        if record.get("width") and record.get("height"):
+            return int(record["width"]), int(record["height"])
+        with Image.open(self.out_dir / record["path"]) as image:
+            return image.size
 
     def _reconcile(self) -> None:
         """Прерванная запись могла оставить строку только в одном из двух
@@ -159,7 +206,7 @@ class DatasetWriter:
                         record = json.loads(line)
                     except json.JSONDecodeError:
                         continue  # оборванная запись meta без пары в dataset -- ей нечего дописать
-                    f.write(f"{record['path']}\t{record['text']}\n")
+                    f.write(dataset_line(record["path"], record["text"], self._meta_size(record)))
 
     def meta_records(self, tail_only: bool = False) -> Iterator[Dict]:
         """Записи meta.jsonl; оборванная (не JSON) -- по строке dataset.tsv с тем же номером.
@@ -191,13 +238,15 @@ class DatasetWriter:
         # копия: срез держал бы в памяти всю отрисованную страницу, пока кроп ждёт сжатия
         future = self._pool.submit(save_crop, np.array(candidate.crop, copy=True), absolute)
         f = candidate.features
+        height, width = candidate.crop.shape[:2]
         record = {
             "path": relative, "text": candidate.text, "font": f.font, "pdf_font": candidate.pdf_font,
             "size": f.size, "style": f.style, "length": f.length, "lang": f.lang,
             "number_digits": list(f.number_digits), "phase": phase, "batch": batch,
-            "source": source, "page": candidate.page,
+            "source": source, "page": candidate.page, "width": width, "height": height,
         }
-        self._pending.append((future, absolute, f"{relative}\t{candidate.text}\n",
+        size = (width, height) if self.append_crop_size else None
+        self._pending.append((future, absolute, dataset_line(relative, candidate.text, size),
                               json.dumps(record, ensure_ascii=False) + "\n"))
         self.count += 1
         return relative
@@ -222,7 +271,7 @@ class DatasetWriter:
         for _, _, dataset_line, meta_line in self._pending:
             self._meta.write(meta_line)
             self._dataset.write(dataset_line)
-            self.unique.add(dataset_line.rstrip("\n").partition("\t")[2])
+            self.unique.add(_split_dataset_line(dataset_line.rstrip("\n"))[1])
         self._pending = []
         self._meta.flush()
         self._dataset.flush()

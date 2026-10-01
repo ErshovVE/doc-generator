@@ -80,6 +80,10 @@ class BalancerConfig:
     sources: List[str] = field(default_factory=list)
     ocr_markup_path: str = "../ocr_markup"
     output_dir: str = "out/balance"
+    # Дописывать в строку dataset.tsv ширину и высоту кропа в пикселях
+    # ("path\ttext\tw\th") -- формат MultiScaleDataSet с ds_width в PaddleOCR,
+    # как append_crop_size в ocr_markup /run.
+    append_crop_size: bool = False
     pages_per_document: int = 10
     pages_per_batch: int = 50
     phase_switch_yield: float = 0.10
@@ -160,6 +164,8 @@ def validate_balancer_config(cfg: BalancerConfig) -> None:
         errors.append("balancer.phase_switch_yield must be > 0 (at 0 phase 1 would never end)")
     if not all(isinstance(src, str) and src for src in cfg.sources):
         errors.append(f"balancer.sources must be a list of paths, got {cfg.sources!r}")
+    if not isinstance(cfg.append_crop_size, bool):
+        errors.append(f"balancer.append_crop_size must be true or false, got {cfg.append_crop_size!r}")
     if cfg.max_page not in ("A4", "A3"):
         errors.append(f"balancer.max_page must be 'A4' or 'A3', got {cfg.max_page!r}")
 

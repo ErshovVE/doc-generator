@@ -343,6 +343,7 @@ balancer:
   sources: []                      # готовые docx/PDF (файлы или папки) -- их строки отбираются до новой генерации
   ocr_markup_path: ../ocr_markup   # откуда импортируется backend/pdf_extract.py
   output_dir: out/balance
+  append_crop_size: false          # true -- dataset.tsv пишется как path\ttext\tw\th (размер кропа, px), как MultiScaleDataSet в PaddleOCR
   pages_per_document: 10
   pages_per_batch: 50              # пересчёт баланса после каждых N страниц
   phase_switch_yield: 0.10         # доля принятых строк за пакет ниже этой -> целевая генерация строк
@@ -380,9 +381,12 @@ balancer:
 ### Выход (`output_dir`)
 
 ```
-dataset.tsv            crops/N/image_XXXXX.webp\ttext — только принятые строки
+dataset.tsv            crops/N/image_XXXXX.webp\ttext — только принятые строки; с append_crop_size (или
+                       флагом --append-crop-size) — ...\ttext\tширина\tвысота кропа в пикселях, как good.txt
+                       у ocr_markup с append_crop_size и разметка MultiScaleDataSet (ds_width) в PaddleOCR.
+                       Формат один на output_dir: продолжить датасет с другим значением нельзя (ошибка при старте)
 crops/                 кропы, WebP без потерь, та же схема путей, что в ocr_markup
-meta.jsonl             по строке на кроп: шрифт, кегль, стиль, длина, язык, числа, фаза, пакет
+meta.jsonl             по строке на кроп: шрифт, кегль, стиль, длина, язык, числа, фаза, пакет, ширина и высота кропа
 balance_state.json     счётчики по осям + цель + параметры; вход для продолжения/следующего прогона
 balance_report.yaml    цель / факт / отклонение по каждой оси, покрытие символов, уникальные тексты, время,
                        итог «выровнено / нет»

@@ -42,6 +42,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--out", type=Path, default=None, help="override balancer.output_dir")
     parser.add_argument("--parallel", type=_positive_int, default=1)
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--append-crop-size", action="store_true",
+                        help="override balancer.append_crop_size: write 'path<TAB>text<TAB>w<TAB>h' to dataset.tsv")
     parser.add_argument("--no-snapshot", action="store_true",
                         help="ignore snapshot.json: read all of meta.jsonl on start (it is rewritten after each batch)")
     parser.add_argument("--dry-run", action="store_true", help="only the pre-start check, generate nothing")
@@ -56,6 +58,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         overrides["n_lines"] = args.n_lines
     if args.out is not None:
         overrides["output_dir"] = str(args.out)
+    if args.append_crop_size:
+        overrides["append_crop_size"] = True
     cfg = dataclasses.replace(cfg, **overrides)
     validate_balancer_config(cfg)  # --n-lines 0 и т.п. -- та же проверка, что у config.yaml
     targets = build_targets(cfg)
