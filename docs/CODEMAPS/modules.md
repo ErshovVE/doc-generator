@@ -10,6 +10,7 @@ docgen.samples.compare_to_source  compare_fill_to_source (one loop iteration)
 docgen.samples.layout_metric    measure_layout_fidelity | --details block_table | --corpus run_corpus
 docgen.generate                 assemble_document_blocks → build_docx; multiprocessing --parallel
 docgen.convert                  convert_batch → soffice --convert-to pdf
+docgen.balance                  balance/__main__.main → run.generate (phase 1 batches → phase 2 line pages) → write_report
 ```
 
 ## extract/
@@ -53,6 +54,17 @@ render_via_libreoffice.py   rasterize_pdf_pages, stack_pages_png
 preview.py                  mammoth+Chromium preview (optional)
 llm_judge.py                --judge verdict (billed)
 templates.py                built-in sample block sets
+
+## balance/ (OCR line dataset balancer; docs/BALANCER.md)
+config.py targets.py   BalancerConfig (section `balancer:`), Axis/Targets: bins + target shares, Targets.locate
+features.py state.py   text → LineFeatures; BalanceState counters, evaluate → AxisReport; reference.py (tsv / state in)
+feasibility.py planner.py  width mask (font×style×size×length), IPF joint target, N_min
+selector.py            Selector.offer: accept a line only if no axis quota overflows; blocked_bins diagnostics
+line_plan.py           plan_specs → LineSpec[] (cells, lang, numbers, marks, rare chars); punctuation.py placement
+line_text.py line_pages.py  spec → text; one-line paragraphs → docx (A3 landscape); alphabet.py roman.py
+sources.py extract.py  docx/PDF discovery + batches; pdf_extract wrapper, page candidates (process pool)
+output.py checkpoint.py unique.py  DatasetWriter (tsv/meta/webp, per-PDF transaction), snapshot.json, UniqueTexts
+run.py html_report.py timing.py    phase loop, harvest, report; balance_report.html; stage timing, runs.jsonl
 
 ## other
 generate.py, config.py (AppConfig, load_config), estimate.py, stats.py (DocumentStats, CorpusStats), convert.py

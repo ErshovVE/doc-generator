@@ -81,3 +81,42 @@ def test_fill_style_config_margins_default_to_uniform_2cm():
 
     sampler = StyleSampler(config, seed=1)
     assert sampler.margin_top_cm() == sampler.margin_bottom_cm() == sampler.margin_left_cm() == sampler.margin_right_cm() == 2.0
+
+
+def test_font_size_step_one_keeps_whole_points_and_same_draws():
+    import random
+
+    from docgen.style import RandomStyleConfig
+
+    sampler = StyleSampler(RandomStyleConfig(), seed=11)
+    reference = random.Random(11)
+
+    sizes = [sampler.body_font_size() for _ in range(50)]
+
+    assert sizes == [reference.randint(9, 13) for _ in range(50)]
+    assert all(isinstance(s, int) for s in sizes)
+
+
+def test_font_size_step_half_point_covers_half_sizes_in_range():
+    from docgen.style import ParagraphStyleConfig, RandomStyleConfig
+
+    config = RandomStyleConfig(
+        paragraph=ParagraphStyleConfig(body_font_size_pt_range=(8, 10), font_size_step_pt=0.5)
+    )
+    sampler = StyleSampler(config, seed=3)
+
+    sizes = {sampler.body_font_size() for _ in range(300)}
+
+    assert sizes == {8.0, 8.5, 9.0, 9.5, 10.0}
+
+
+def test_a3_page_size_is_available(tmp_path):
+    from docx import Document
+
+    from docgen.oxml_extras import configure_page
+
+    section = Document().sections[0]
+    configure_page(section, "A3", "landscape")
+
+    assert round(section.page_width.mm) == 420 and round(section.page_height.mm) == 297
+    assert section.orientation == WD_ORIENT.LANDSCAPE

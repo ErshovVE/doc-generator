@@ -1,0 +1,480 @@
+"""
+Цикл балансировщика: расчёт до старта -> отбор строк из уже готовых
+документов -> пакеты фазы 1 (обычные документы) -> итоговый отчёт.
+
+Всё, что уже есть в output_dir (принятые строки, docx/PDF прошлых пакетов),
+и всё из balancer.sources -- стартовая точка, а не мусор: счётчики
+восстанавливаются, неотобранные PDF отбираются, docx без PDF конвертируются,
+и только потом генерируется новое.
+"""
+from __future__ import annotations
+
+import json
+import math
+import random
+from collections import Counter
+from concurrent.futures import Executor
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import Dict, List, Optional, Tuple
+
+import yaml
+
+from ..config import AppConfig
+from ..convert import find_soffice
+from .config import BalancerConfig
+from .alphabet import Alphabet, CharStats, load_alphabet
+from .checkpoint import Checkpoint, load_checkpoint, save_checkpoint
+from .extract import make_pool, ocr_markup_root, pdf_candidates, pdf_candidates_parallel
+from .html_report import write_html
+from .timing import Progress, Stopwatch, fmt_duration
+from .feasibility import feasibility_mask
+from .line_pages import build_line_docs
+from .line_plan import TextPolicy, plan_specs
+from .line_text import TextSource, make_text
+from .output import DatasetWriter, meta_features
+from .planner import generation_shares, plan_joint, required_lines
+from .reference import load_reference
+from .selector import Selector
+from .sources import batch_dir, batch_sources, discover, ensure_pdfs, generate_batch, next_batch, phase1_app_config
+from .state import BalanceState, evaluate, write_atomic
+from .targets import Targets
+
+INGEST_BATCH = -1  # строки из уже готовых документов
+INGEST_PHASE = 0
+# Сдвиг сида пакетов: иначе пакет 0 с --seed 42 повторял бы тексты документов,
+# сгенерированных обычным docgen.generate с тем же сидом (например, разведки).
+BATCH_SEED_OFFSET = 1_000_000
+LINES_PER_PAGE = 32  # фаза 2: строк на лист A3 альбомный (297 мм по высоте) при среднем кегле цели
+PHASE2_OVERSAMPLE = 1.15  # часть строк теряется (не собрался текст, подмена шрифта)
+UNPLACEABLE_TAIL_SHARE = 0.001  # доля строк, которой разрешено остаться в клетках вне маски достижимости
+CHAR_FLOOR_MARGIN = 1.25  # фаза 2 закрывает дефицит символов до пола с запасом: часть строк не пройдёт отбор
+# В самом конце квоты почти заполнены и выход падает сам по себе -- поэтому
+# стоп не по одному слабому пакету, а по нескольким подряд (или по пустому).
+PHASE2_LOW_YIELD_BATCHES = 3
+
+
+@dataclass
+class Run:
+    cfg: BalancerConfig
+    app: AppConfig
+    targets: Targets
+    reference: BalanceState
+    selector: Selector
+    writer: DatasetWriter
+    pdf_extract: ModuleType
+    soffice: Optional[str]
+    parallel: int
+    seed: Optional[int]
+    rng: random.Random
+    rejected: Counter = field(default_factory=Counter)
+    alphabet: Alphabet = field(default_factory=lambda: load_alphabet(None))
+    progress: Optional[Progress] = None
+    # принятые строки по бинам длины с разбивкой по фазам ("0" готовые документы, "1", "2",
+    # "restored" -- строки без признаков PDF) -- график длины в отчёте
+    length_phase: Dict[str, List[int]] = field(default_factory=dict)
+    pool: Optional[Executor] = None  # процессы разбора страниц PDF (--parallel > 1), создаются при первом PDF
+
+    @property
+    def out_dir(self) -> Path:
+        return Path(self.cfg.output_dir)
+
+
+def log(message: str) -> None:
+    print(f"balancer: {message}", flush=True)
+
+
+def source_id(path: Path) -> str:
+    resolved = path.resolve()
+    try:
+        return resolved.relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError:
+        return resolved.as_posix()
+
+
+def check_plan(cfg: BalancerConfig, targets: Targets, reference: BalanceState) -> bool:
+    """Пишет в лог расчёт до старта; False -- генерировать нельзя."""
+    requirement = required_lines(reference, targets, cfg.tolerance_pp)
+    mask = feasibility_mask(targets, cfg.max_page)
+    plan = plan_joint(generation_shares(reference, targets, cfg.n_lines), targets, mask)
+    log(f"target tolerance {cfg.tolerance_pp} pp (hard limit {cfg.hard_limit_pp} pp), page up to {cfg.max_page} landscape")
+    log(f"feasibility: masked {int((~mask).sum())} of {mask.size} font x style x size x length cells, "
+        f"joint plan error {plan.max_error_pp:.3f} pp")
+    if plan.unreachable or plan.max_error_pp > cfg.tolerance_pp:
+        log(f"ABORT - target unreachable on {cfg.max_page}: {', '.join(plan.unreachable) or 'IPF did not converge'}")
+        return False
+    where = f" (bottleneck: {requirement.bottleneck})" if requirement.bottleneck else ""
+    log(f"requested n_lines={cfg.n_lines}, required >= {requirement.n_min}{where}")
+    if cfg.n_lines < requirement.n_min:
+        log("ABORT - requested n_lines below required")
+        return False
+    return True
+
+
+def _candidates(run: Run, pdf: Path):
+    """Кандидаты PDF по страницам: в процессах пула (--parallel > 1) или здесь же.
+    Порядок и состав те же; отличаются только случайные поля кропа."""
+    if run.parallel > 1 and run.pdf_extract is not None:
+        if run.pool is None:
+            run.pool = make_pool(run.parallel, ocr_markup_root())
+        yield from pdf_candidates_parallel(pdf, run.pool, run.cfg.fonts, run.rng.getrandbits(32), run.rejected,
+                                           window=2 * run.parallel)
+    else:
+        yield from pdf_candidates(pdf, run.pdf_extract, run.cfg.fonts, run.rng, run.rejected)
+
+
+def _harvest_pdf(run: Run, pdf: Path, phase: int, batch: int, source: str) -> Tuple[int, int]:
+    extracted = accepted = 0
+    length_bins = len(run.targets.axes["length"].bins)
+    allowed = set(run.alphabet.chars)
+    for candidate in _candidates(run, pdf):
+        extracted += 1
+        if any(char not in allowed and not char.isspace() for char in candidate.text):
+            run.rejected["out_of_alphabet"] += 1  # символ вне словаря модели: такую строку модель прочесть не должна
+            continue
+        located = run.targets.locate(candidate.features)
+        if run.selector.offer(located):
+            run.writer.add(candidate, phase, batch, source)
+            count_chars(run.selector.generated, candidate.text)
+            add_length(run.length_phase, str(phase), located["length"], length_bins)
+            accepted += 1
+    return extracted, accepted
+
+
+def add_length(by_phase: Dict[str, List[int]], phase: str, indices: List[int], n_bins: int) -> None:
+    if indices and indices[0] >= 0:
+        by_phase.setdefault(phase, [0] * n_bins)[indices[0]] += 1
+
+
+def _undo_pdf(run: Run, snapshot: BalanceState, length_phase: Dict[str, List[int]]) -> None:
+    """Откат недочитанного PDF: кропы удаляются, счётчики отбора -- как до него."""
+    run.writer.rollback()
+    run.selector.generated = snapshot
+    run.length_phase = length_phase
+
+
+def harvest(run: Run, pdfs: List[Path], phase: int, batch: int) -> Tuple[int, int]:
+    """Отбор строк из PDF, ещё не прошедших отбор. (извлечено, принято).
+    После каждого PDF -- строка прогресса: сколько принято, скорость, сколько осталось."""
+    todo = [pdf for pdf in pdfs if source_id(pdf) not in run.writer.harvested]
+    extracted = accepted = 0
+    for k, pdf in enumerate(todo, start=1):
+        source = source_id(pdf)
+        snapshot = run.selector.generated.copy()
+        length_snapshot = {phase: list(counts) for phase, counts in run.length_phase.items()}
+        try:
+            pdf_extracted, pdf_accepted = _harvest_pdf(run, pdf, phase, batch, source)
+            run.writer.commit(source)
+        except Exception as exc:  # битый PDF / ошибка извлечения -- пропускаем его, прогон идёт дальше
+            _undo_pdf(run, snapshot, length_snapshot)
+            run.writer.mark_failed(source)
+            run.rejected["bad_pdf"] += 1
+            log(f"WARNING: {pdf.name} skipped ({type(exc).__name__}: {exc}); listed in failed_pdfs.txt")
+            continue
+        except BaseException:  # Ctrl-C / остановка контейнера: PDF не засчитан, при перезапуске -- заново
+            _undo_pdf(run, snapshot, length_snapshot)
+            raise
+        extracted += pdf_extracted
+        accepted += pdf_accepted
+        if run.progress:
+            log(f"  pdf {k}/{len(todo)} {pdf.name}: +{pdf_accepted} of {pdf_extracted} | "
+                + run.progress.line(run.selector.generated.n_lines))
+        if run.selector.done:
+            break
+    return extracted, accepted
+
+
+def write_state(run: Run) -> BalanceState:
+    total = run.reference.combined(run.selector.generated)
+    total.write(run.out_dir / "balance_state.json", run.targets)
+    lines, dataset_bytes, meta_bytes, dataset_tail, meta_tail = run.writer.position()
+    if lines == run.selector.generated.n_lines:  # иначе файлы и счётчики разошлись -- снапшот не пишем
+        save_checkpoint(run.out_dir, run.targets, Checkpoint(
+            lines, dataset_bytes, meta_bytes, dataset_tail, meta_tail, run.selector.generated.copy(),
+            {phase: list(counts) for phase, counts in run.length_phase.items()},
+        ))
+    return total
+
+
+def count_chars(state: BalanceState, text: str) -> None:
+    for char in text:
+        if not char.isspace():
+            state.chars[char] = state.chars.get(char, 0) + 1
+
+
+def char_report(run: Run, total: BalanceState) -> Tuple[dict, bool]:
+    coverage = CharStats(total.chars).coverage(run.alphabet, run.cfg.alphabet.char_floor)
+    for cov in coverage:
+        low = " ".join(f"{c}:{n}" for c, n in cov.below)
+        status = "ok" if cov.ok else "fail"
+        log(f"  chars {cov.group:9s} {status:5s} floor {cov.floor:.0f}"
+            + (f"; missing: {cov.missing}" if cov.missing else "") + (f"; below floor: {low}" if low else ""))
+    data = {
+        cov.group: {"status": "ok" if cov.ok else "fail", "floor": round(cov.floor, 1), "total": cov.total,
+                    "missing": cov.missing, "below_floor": dict(cov.below),
+                    "counts": {c: total.chars.get(c, 0) for c in run.alphabet.groups[cov.group]}}
+        for cov in coverage
+    }
+    return data, all(cov.ok for cov in coverage)
+
+
+def write_report(run: Run, total: BalanceState, timing: Optional[dict] = None) -> bool:
+    reports = evaluate(total, run.targets, run.cfg.tolerance_pp, run.cfg.hard_limit_pp)
+    data = {
+        "n_lines_generated": run.selector.generated.n_lines,
+        "n_lines_total": total.n_lines,
+        "rejections": dict(run.selector.rejections + run.rejected),
+        "axes": {
+            r.axis: {
+                "status": r.status, "max_dev_pp": round(r.max_dev_pp, 3), "tv": round(r.tv, 4), "note": r.note,
+                "bins": {label: {"target": round(t, 4), "actual": round(a, 4)} for label, t, a in r.rows},
+            }
+            for r in reports
+        },
+    }
+    for r in reports:
+        note = f" -- {r.note}" if r.note else ""
+        log(f"  {r.axis:14s} {r.status:5s} max dev {r.max_dev_pp:5.2f} pp, TV {r.tv:.3f}{note}")
+    chars, chars_ok = char_report(run, total)
+    data["chars"] = chars
+    data["unique"] = run.writer.unique.summary()
+    log(f"  unique texts {data['unique']['unique']}/{data['unique']['lines']} ({data['unique']['share']:.1%}); "
+        f"lowest by length: " + ", ".join(
+            f"{r['bin']} {r['share']:.0%}" for r in sorted(data["unique"]["by_length"], key=lambda r: r["share"])[:3]))
+    if timing:
+        data["timing"] = timing
+        stages = ", ".join(f"{k} {fmt_duration(v)}" for k, v in timing["stage_seconds"].items())
+        log(f"  time: {timing['duration']} over {timing['runs']} run(s), {timing['lines_added']} lines added, "
+            f"{timing['lines_per_minute'] or 0:.0f} lines/min; batch stages: {stages}")
+    data["balanced"] = chars_ok and all(r.status in ("ok", "empty") for r in reports if r.axis != "underline")
+    with open(run.out_dir / "balance_report.yaml", "w", encoding="utf-8") as f:
+        yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
+    write_html(run.out_dir / "balance_report.html", data, length_by_phase(run), run.cfg.length.tail_floor)
+    log(f"report: {run.out_dir / 'balance_report.html'}")
+    return data["balanced"]
+
+
+def length_by_phase(run: Run) -> Dict[str, List[int]]:
+    """Строки по бинам длины с разбивкой по источнику: входной датасет,
+    готовые документы (фаза 0), фаза 1, фаза 2 -- для графика длины."""
+    n_bins = len(run.targets.axes["length"].bins)
+    result: Dict[str, List[int]] = dict(run.length_phase)
+    if run.reference.known("length"):
+        result["input"] = list(run.reference.counts["length"][:n_bins])
+    return {phase: result[phase] for phase in ("input", "0", "1", "2", "restored") if phase in result}
+
+
+def ingest_existing(run: Run) -> None:
+    """Уже готовые документы: balancer.sources и прошлые пакеты."""
+    for source in run.cfg.sources:
+        if not Path(source).exists():
+            log(f"WARNING: source {source} does not exist -- skipped")
+    paths = [Path(p) for p in run.cfg.sources] + batch_sources(run.out_dir)
+    docs = discover(paths)
+    if not docs:
+        return
+    watch = Stopwatch()
+    with watch.stage("convert"):
+        pdfs, errors = ensure_pdfs(docs, run.out_dir / "sources_pdf", run.soffice, run.parallel)
+    for error in errors:
+        log(f"WARNING: {error}")
+    with watch.stage("harvest"):
+        extracted, accepted = harvest(run, pdfs, phase=INGEST_PHASE, batch=INGEST_BATCH)
+    log(f"existing documents: {len(docs)} ({len(pdfs)} PDF), extracted {extracted} new lines, accepted {accepted} "
+        f"[{watch.summary()}]; total accepted {run.selector.generated.n_lines}/{run.cfg.n_lines}")
+
+
+def write_summary(folder: Path, phase: int, extracted: int, accepted: int, watch: Stopwatch) -> None:
+    seconds = {name: round(sec, 1) for name, sec in watch.seconds.items()}
+    data = {"phase": phase, "extracted": extracted, "accepted": accepted, "seconds": seconds}
+    write_atomic(folder / "summary.json", json.dumps(data))
+
+
+def starting_phase(run: Run) -> int:
+    """Фаза по последнему завершённому пакету: после пакета фазы 2 или пакета
+    фазы 1 с выходом ниже порога -- сразу фаза 2, без лишнего пакета фазы 1."""
+    last = None
+    for path in sorted((run.out_dir / "batches").glob("*/summary.json"), reverse=True):
+        try:
+            last = json.loads(path.read_text(encoding="utf-8"))
+            last["phase"], last["extracted"], last["accepted"]
+            break
+        except (ValueError, KeyError, TypeError):
+            log(f"WARNING: {path} is unreadable -- ignored")
+            last = None
+    if last is None:
+        return 1
+    rate = last["accepted"] / last["extracted"] if last["extracted"] else 0.0
+    return 2 if last["phase"] == 2 or rate < run.cfg.phase_switch_yield else 1
+
+
+def run_batch(run: Run, phase: int, batch: int, docx: List[Path], note: str, watch: Stopwatch) -> float:
+    # причины отказов -- за последний пакет: накопленные за весь прогон тонут в фазе 1, где отказов тысячи
+    run.selector.blocked_by.clear()
+    run.selector.blocked_bins.clear()
+    folder = batch_dir(run.out_dir, batch)
+    with watch.stage("convert"):
+        pdfs, errors = ensure_pdfs(discover(docx), folder / "pdf", run.soffice, run.parallel)
+    for error in errors:
+        log(f"WARNING: {error}")
+    with watch.stage("harvest"):
+        extracted, accepted = harvest(run, pdfs, phase=phase, batch=batch)
+    write_summary(folder, phase, extracted, accepted, watch)
+    write_state(run)
+    rate = accepted / extracted if extracted else 0.0
+    log(f"phase {phase} batch {batch:04d}: {len(docx)} docs{note}, extracted {extracted}, accepted {accepted} "
+        f"(yield {rate:.1%}) [{watch.summary()}]; " + run.progress.line(run.selector.generated.n_lines))
+    return rate
+
+
+def phase1_loop(run: Run) -> bool:
+    """True -- пора в фазу 2."""
+    while not run.selector.done:
+        batch = next_batch(run.out_dir)
+        seed = None if run.seed is None else run.seed + BATCH_SEED_OFFSET + batch * 1000
+        watch = Stopwatch()
+        with watch.stage("generate"):
+            docx = generate_batch(phase1_app_config(run.app, run.cfg, seed),
+                                  batch_dir(run.out_dir, batch) / "docx", batch, run.parallel)
+        before = run.selector.generated.n_lines
+        rate = run_batch(run, 1, batch, docx, "", watch)
+        if rate < run.cfg.phase_switch_yield or run.selector.generated.n_lines == before:
+            log(f"yield {rate:.1%} (threshold {run.cfg.phase_switch_yield:.0%}) -> phase 2 (targeted line pages)")
+            return True
+    return False
+
+
+def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> List[tuple]:
+    total = run.reference.combined(run.selector.generated)
+    punct, alphabet = run.cfg.punctuation, run.cfg.alphabet
+    policy = TextPolicy(
+        combo_share=punct.combo_share, cluster_share=punct.cluster_share, caps_share=alphabet.caps_line_share,
+        roman_share=run.cfg.numbers.roman_share,
+        deficits=CharStats(total.chars).deficits(run.alphabet, alphabet.char_floor * CHAR_FLOOR_MARGIN),
+    )
+    specs = plan_specs(run.selector, run.targets, feasibility_mask(run.targets, run.cfg.max_page), n,
+                       run.cfg.underline, rng, policy)
+    remaining = run.selector.remaining("number_digits")
+    digit_shares = [r / sum(remaining) if sum(remaining) else 1.0 for r in remaining]
+    lines = []
+    for spec in specs:
+        text = make_text(spec, source, digit_shares, rng)
+        if text is None:
+            run.rejected["no_text_for_spec"] += 1
+        else:
+            lines.append((spec, text))
+    return lines
+
+
+def stop_diagnostics(run: Run) -> str:
+    """Почему фаза 2 перестала принимать строки: сколько осталось, какие бины
+    отказывают чаще всего и не разошлись ли остатки осей между собой."""
+    selector = run.selector
+    parts = [f"{sum(selector.remaining('length'))} lines left"]
+    top = ", ".join(f"{axis}={label} x{n}" for (axis, label), n in selector.blocked_bins.most_common(5))
+    if top:
+        parts.append(f"bins that rejected most in the last batch: {top}")
+    marks_left = sum(selector.remaining("punct_mark"))
+    lines_with_marks = selector.remaining("has_punct")[0]
+    if lines_with_marks > marks_left:
+        parts.append(f"{lines_with_marks} lines still need a punctuation mark but the punct_mark quota "
+                     f"has {marks_left} left")
+    return "; ".join(parts)
+
+
+def phase2_loop(run: Run) -> None:
+    per_batch = run.cfg.pages_per_batch * LINES_PER_PAGE
+    low_in_a_row = 0
+    while not run.selector.done:
+        batch = next_batch(run.out_dir)
+        seed = None if run.seed is None else run.seed + BATCH_SEED_OFFSET + batch * 1000
+        rng = random.Random(seed)
+        n = math.ceil(min(sum(run.selector.remaining("length")), per_batch) * PHASE2_OVERSAMPLE)
+        watch = Stopwatch()
+        with watch.stage("generate"):
+            lines = phase2_texts(run, n, rng, TextSource(seed))
+            docx, skipped, deferred = build_line_docs(
+                lines, batch_dir(run.out_dir, batch) / "docx", batch, run.cfg.max_page,
+                run.app.style.paragraph.color_palette, rng, run.cfg.pages_per_batch)
+        run.rejected["does_not_fit_page"] += skipped
+        if not docx:
+            left = sum(run.selector.remaining("length"))
+            if left <= UNPLACEABLE_TAIL_SHARE * run.cfg.n_lines:
+                # остаток лежит в клетках, которые физически не помещаются на лист (маска достижимости):
+                # доля меньше допуска, строки некуда ставить -- прогон закончен, а не «остановлен»
+                log(f"{left} of {run.cfg.n_lines} lines left in font x style x size x length cells that do not "
+                    f"fit on {run.cfg.max_page}: below {UNPLACEABLE_TAIL_SHARE:.1%}, finishing")
+                return
+            remaining = {axis: sum(run.selector.remaining(axis)) for axis in ("font", "style", "size", "length")}
+            log(f"STOP - phase 2 cannot plan the remaining lines: the remaining quotas {remaining} fall only in "
+                f"font x style x size x length cells that do not fit on {run.cfg.max_page} (feasibility mask)")
+            return
+        before = run.selector.generated.n_lines
+        note = f", {len(lines) - skipped - deferred} lines" + (f" ({deferred} over the page limit -> next batch)"
+                                                               if deferred else "")
+        rate = run_batch(run, 2, batch, docx, note, watch)
+        low_in_a_row = low_in_a_row + 1 if rate < run.cfg.phase2_min_yield else 0
+        left = sum(run.selector.remaining("length"))
+        if (run.selector.generated.n_lines == before or low_in_a_row >= PHASE2_LOW_YIELD_BATCHES) \
+                and 0 < left <= UNPLACEABLE_TAIL_SHARE * run.cfg.n_lines:
+            # конец прогона: выход упал, потому что осталась горстка строк в почти закрытых бинах
+            log(f"{left} of {run.cfg.n_lines} lines left in almost full bins: below {UNPLACEABLE_TAIL_SHARE:.1%}, "
+                f"finishing ({stop_diagnostics(run)})")
+            return
+        if run.selector.generated.n_lines == before or low_in_a_row >= PHASE2_LOW_YIELD_BATCHES:
+            blocked = ", ".join(f"{axis} {n}" for axis, n in run.selector.blocked_by.most_common(4))
+            log(f"STOP - phase 2 yield below {run.cfg.phase2_min_yield:.0%} {low_in_a_row} batch(es) in a row "
+                f"or nothing accepted; quota blocked by: {blocked or '-'}; "
+                f"rejections: {dict(run.selector.rejections + run.rejected)}; {stop_diagnostics(run)}")
+            return
+
+
+def generate(run: Run) -> None:
+    if run.selector.done:
+        return
+    if not run.soffice:
+        log("STOP - LibreOffice (soffice) not found: run inside the Docker image (docs/BALANCER.md)")
+        return
+    if starting_phase(run) == 1 and not phase1_loop(run):
+        return
+    phase2_loop(run)
+
+
+def restore_generated(run: Run) -> None:
+    """Принятые строки прошлых запусков -- в счётчики: из снапшота плюс хвост
+    meta.jsonl после него, а без снапшота -- чтением всего meta.jsonl."""
+    n_bins = len(run.targets.axes["length"].bins)
+    checkpoint = run.writer.checkpoint
+    if checkpoint:
+        run.selector.generated = checkpoint.state.copy()
+        run.length_phase = {phase: list(counts) for phase, counts in checkpoint.length_by_phase.items()}
+    for record in run.writer.meta_records(tail_only=bool(checkpoint)):
+        located = run.targets.locate(meta_features(record))
+        run.selector.restore(located)
+        count_chars(run.selector.generated, record["text"])
+        add_length(run.length_phase, "restored" if record.get("phase") is None else str(record["phase"]),
+                   located["length"], n_bins)
+    run.progress = Progress(run.cfg.n_lines, run.selector.generated.n_lines)
+    if run.selector.generated.n_lines:
+        how = "from snapshot" if checkpoint else "read from meta.jsonl"
+        log(f"continuing: {run.selector.generated.n_lines} lines already accepted in {run.out_dir} ({how})")
+
+
+def load_start(cfg: BalancerConfig, targets: Targets) -> BalanceState:
+    if not cfg.reference:
+        return BalanceState.empty(targets)
+    reference = load_reference(Path(cfg.reference), targets)
+    known = [name for name in targets.axes if reference.known(name)]
+    log(f"reference={cfg.reference} (N0={reference.n_lines} lines; known axes: {', '.join(known)})")
+    return reference
+
+
+def make_run(cfg: BalancerConfig, app: AppConfig, targets: Targets, reference: BalanceState,
+             pdf_extract: ModuleType, parallel: int, seed: Optional[int], use_snapshot: bool = True) -> Run:
+    out_dir = Path(cfg.output_dir)
+    writer = DatasetWriter(out_dir, checkpoint=load_checkpoint(out_dir, targets) if use_snapshot else None,
+                           length_bin=cfg.length.bin)
+    selector = Selector(targets, reference, cfg.n_lines, cfg.tolerance_pp)
+    return Run(cfg, app, targets, reference, selector, writer, pdf_extract, find_soffice(), parallel, seed,
+               random.Random(seed), alphabet=load_alphabet(cfg.alphabet.file))

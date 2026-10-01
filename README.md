@@ -92,6 +92,7 @@ mammoth + playwright (они нужны только для HTML-превью `-
 | `python -m docgen.samples --kind letter --out out --n-documents 3 --seed 1` | Встроенные образцы: `letter`, `bank_statement`, `receipt`, `delivery_note`, `contract`, `service_act`, `rental_agreement`. `--preview` рисует PNG |
 | `python -m docgen.generate --config config.yaml` | Генерация с нуля ([подробно](docs/RANDOM_GENERATION.md)). Переопределения: `--seed`, `--n-documents`, `--source wikipedia\|fake`, `--out`, `--parallel N`, `--stats-report` |
 | `python -m docgen.convert --input out --output out_pdf` | Конвертирует `.docx` → PDF через LibreOffice |
+| `python -m docgen.balance --config config.yaml --n-lines 20000 --parallel 4 --seed 1` | Балансировщик датасета строк для OCR: `path\ttext` + кропы с заданным распределением по шрифту, кеглю, стилю, длине, языку, числам, знакам и символам алфавита ([подробно](docs/BALANCER.md)). Нужны LibreOffice и репозиторий `ocr_markup`; в Docker — `docker compose --profile balancer run --rm balancer ...` |
 | `python -m pytest -q` | Тесты |
 | `docker compose run --rm agent run_compare_fill_coddy.sh <pdf> [out] [seed] [locale]` | Агентный цикл Coddy `/compare-fill` (репозиторий смонтирован только для чтения, запись разрешена только в `out/`) |
 | `docker compose run --rm sandbox run_compare_fill.sh <pdf> [out] [seed] [locale] [vision-backend]` | Однократный `compare_to_source` в песочнице |
@@ -131,12 +132,13 @@ docgen/
   style.py    StyleSampler: случайные стили (generate) / фиксированный фолбэк (fill)
   content/    источники контента (wikipedia, fake), реестр генераторов полей kinds.py
   samples/    compare_to_source, layout_metric, diagnostics, overflow, template_runs, встроенные образцы
+  balance/    балансировщик датасета строк для OCR (цели по осям, отбор строк из PDF, фаза 2 — целевые строки)
   generate.py генерация с нуля по config.yaml
   convert.py  docx → pdf через LibreOffice
 docker/       образ песочницы, скрипты запуска, конфиг Coddy
 .coddy/skills/compare-fill/SKILL.md   инструкция агента (правит только YAML)
 .claude/commands/compare-fill.md      разработческий цикл (правит код docgen)
-docs/         TEMPLATE_PIPELINE.md, RANDOM_GENERATION.md, CODEMAPS/, исследование
+docs/         TEMPLATE_PIPELINE.md, RANDOM_GENERATION.md, BALANCER.md, CODEMAPS/, исследование
 tests/        pytest
 ```
 

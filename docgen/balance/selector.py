@@ -1,0 +1,124 @@
+"""
+Отбор извлечённых строк в датасет по квотам.
+
+Квота бина -- сколько строк этого бина ещё нужно, чтобы вход + принятое
+пришли к цели: цель × (известно во входе + n_lines), округлённая методом
+наибольших остатков (сумма по оси сходится точно), минус есть во входе.
+Строка принимается, только если ни по одной оси не переполняет квоту --
+поэтому итог сходится к цели сверху вниз, без перелива.
+
+Исключение -- оси «по вхождениям» (number_digits, punct_mark): сколько всего
+чисел/знаков будет в датасете, заранее не известно (телефон «325-934-4559»
+-- три числа в одной строке), и жёсткая квота кончалась раньше, чем строки.
+Там бин ограничен долей от max(запланировано вхождений, есть сейчас) плюс
+половина допуска: в начале есть место даже строке с тремя запятыми, а если
+вхождений окажется больше плана, потолок растёт вместе с ними.
+"""
+from __future__ import annotations
+
+import math
+from collections import Counter
+from typing import Dict, List, Sequence
+
+from .state import BalanceState
+from .targets import Located, Targets
+
+# Без этих признаков строка не годится: их нет у текста без PDF-оформления
+# или шрифт не из списка (подмена/символьный шрифт LibreOffice).
+REQUIRED_AXES = ("font", "size", "style")
+# Оси, где у каждой строки ровно одно значение: пока хоть у одной квота
+# исчерпана целиком, больше ни одной строки принять нельзя.
+_ONE_PER_LINE = ("font", "size", "style", "length", "lang", "has_number")
+
+
+def apportion(shares: Sequence[float], total: int) -> List[int]:
+    """Целые количества по долям с суммой ровно total (наибольшие остатки):
+    поштучное округление при малом total обнуляло бы все мелкие бины."""
+    if total <= 0 or sum(shares) <= 0:
+        return [0] * len(shares)  # делить нечего -- а не «по единице каждому»
+    exact = [share * total for share in shares]
+    counts = [math.floor(x) for x in exact]
+    by_remainder = sorted(range(len(exact)), key=lambda i: exact[i] - counts[i], reverse=True)
+    for i in by_remainder[: max(0, total - sum(counts))]:
+        counts[i] += 1
+    return counts
+
+
+class Selector:
+    def __init__(self, targets: Targets, reference: BalanceState, n_lines: int, tolerance_pp: float = 1.0):
+        self.targets = targets
+        self.reference = reference
+        self.n_lines = n_lines
+        self.tolerance_pp = tolerance_pp
+        self.generated = BalanceState.empty(targets)
+        self.rejections: Counter = Counter()
+        self.blocked_by: Counter = Counter()  # ось, чья квота отказала строке
+        self.blocked_bins: Counter = Counter()  # (ось, бин), чья квота отказала строке
+        self._quota: Dict[str, List[int]] = {}
+        for name, axis in targets.axes.items():
+            extra = n_lines * axis.items_per_line
+            total = round(reference.known(name) + extra)
+            self._quota[name] = [
+                max(0, count - reference.counts[name][i])
+                for i, count in enumerate(apportion(axis.shares, total))
+            ]
+
+    def quota(self, axis: str) -> List[int]:
+        return list(self._quota[axis])
+
+    def _item_total(self, axis: str, adding: int = 0) -> int:
+        """Объём оси «по вхождениям»: max(план, есть сейчас + добавляемое)."""
+        now = self.reference.known(axis) + self.generated.known(axis) + adding
+        return max(sum(self._quota[axis]) + self.reference.known(axis), now)
+
+    def remaining(self, axis: str) -> List[int]:
+        if self.targets.axes[axis].per == "item":
+            planned = self._item_total(axis)
+            have = [r + g for r, g in zip(self.reference.counts[axis], self.generated.counts[axis])]
+            return [max(0, round(t * planned) - h) for t, h in zip(self.targets.axes[axis].shares, have)]
+        return [max(0, q - c) for q, c in zip(self._quota[axis], self.generated.counts[axis])]
+
+    def _fits(self, axis: str, indices: List[int]) -> bool:
+        need = Counter(indices)
+        generated = self.generated.counts[axis]
+        if self.targets.axes[axis].per != "item":
+            return all(generated[i] + k <= self._quota[axis][i] for i, k in need.items())
+        total = self._item_total(axis, len(indices))
+        slack = max(1.0, 0.5 * self.tolerance_pp / 100 * total)
+        shares = self.targets.axes[axis].shares
+        return all(self.reference.counts[axis][i] + generated[i] + k <= shares[i] * total + slack
+                   for i, k in need.items())
+
+    @property
+    def done(self) -> bool:
+        if self.generated.n_lines >= self.n_lines:
+            return True
+        return any(sum(self.remaining(axis)) == 0 for axis in _ONE_PER_LINE)
+
+    def restore(self, located: Located) -> None:
+        """Строка, принятая в прошлом запуске: засчитывается без проверки
+        квот -- уже собранное не выбрасывается, даже если цель поменялась."""
+        self.generated.add(located)
+
+    def offer(self, located: Located) -> bool:
+        """Принять строку, если она закрывает дефицит; иначе запомнить причину отказа."""
+        if any(not located[axis] for axis in REQUIRED_AXES):
+            self.rejections["unknown"] += 1
+            return False
+        if not self.targets.in_range(located):
+            self.rejections["out_of_range"] += 1
+            return False
+        if self.generated.n_lines >= self.n_lines:
+            self.rejections["full"] += 1
+            return False
+        for axis, indices in located.items():
+            if not self._fits(axis, indices):
+                self.rejections["quota"] += 1
+                self.blocked_by[axis] += 1
+                for i in set(indices):
+                    if not self._fits(axis, [i]):
+                        self.blocked_bins[(axis, self.targets.axes[axis].bins[i])] += 1
+                return False
+        self.generated.add(located)
+        return True
+
