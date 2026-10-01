@@ -32,6 +32,10 @@ from .targets import Targets
 _ROOM_AROUND_NUMBER = 2
 _NUMBER_MARKS = "№%+"  # ставятся только к числу
 _MARKS_PER_LINE_WEIGHTS = ((1, 0.5), (2, 0.35), (3, 0.15))
+_MAX_MARKS_PER_LINE = 4.0  # потолок среднего числа знаков в длинной строке при адаптации
+# Один заказ знака ставит в строку не один символ: скобка/«ёлочки» -- пару («(» и «)»), кавычка -- два символа.
+_PAIR_CLOSERS = {"(": ")", "[": "]", "«": "»"}
+_CHARS_PER_ORDER = {'"': 2.0, "'": 1.6}
 _MIN_LENGTH_FOR_COMBO = 5
 _MAX_BOOST_SHARE = 0.8  # не больше 80 % строк с буквами несут «редкое» слово
 _BOOST_MARGIN = 2.0  # закрывать дефицит с запасом: часть строк не пройдёт отбор
@@ -107,12 +111,70 @@ def _pick_digits(shares: Sequence[float], labels: Sequence[str], max_digits: int
     return rng.choices(values, weights=weights)[0]
 
 
+def _order_weights(remaining: Sequence[float], labels: Sequence[str]) -> List[float]:
+    """Вес заказа знака = сколько раз его надо заказать, чтобы закрыть остаток.
+    Пара «(» + «)» заказывается одним знаком-открывающим: вес -- среднее остатков
+    обоих (иначе обе скобки заказывались бы по отдельности и пар было бы вдвое
+    больше цели); кавычка ставится по два символа за заказ."""
+    by_mark = dict(zip(labels, remaining))
+    weights = []
+    for mark, rest in zip(labels, remaining):
+        if mark in _PAIR_CLOSERS:
+            weights.append((rest + by_mark.get(_PAIR_CLOSERS[mark], rest)) / 2)
+        elif mark in _PAIR_CLOSERS.values():
+            weights.append(0.0)
+        else:
+            weights.append(rest / _CHARS_PER_ORDER.get(mark, 1.0))
+    return weights
+
+
+def _marks_per_long_line(orders: float, punctuated: Sequence[int], lengths: Sequence[Tuple[int, int]]) -> Optional[float]:
+    """Сколько заказов знаков нести длинной строке (длиннее 10), чтобы закрыть
+    остаток: короткие строки несут по одному. None -- остатка нет, берутся
+    веса по умолчанию."""
+    if orders <= 0:
+        return None
+    long_lines = sum(1 for i in punctuated if lengths[i][1] > 10)
+    if not long_lines:
+        return None
+    short_lines = len(punctuated) - long_lines
+    return min(_MAX_MARKS_PER_LINE, max(1.0, (orders - short_lines) / long_lines))
+
+
+def _draw_k(mean: Optional[float], rng: random.Random) -> int:
+    if mean is None:
+        return rng.choices(*zip(*_MARKS_PER_LINE_WEIGHTS))[0]
+    whole = int(mean)
+    return whole + (1 if rng.random() < mean - whole else 0)
+
+
 def _draw_marks(shares: Sequence[float], labels: Sequence[str], k: int, has_number: bool,
                 rng: random.Random) -> Tuple[str, ...]:
-    options = [(m, w) for m, w in zip(labels, shares) if w > 0 and (has_number or m not in _NUMBER_MARKS)]
-    if not options:
+    """k знаков по долям. В строке с числом первым идёт знак числа (№ % +), если
+    остаток по ним есть; остальные -- обычные знаки: строкам без числа знак числа
+    не ставится, и его остаток не должен раздувать долю остальных."""
+    plain = [(m, w) for m, w in zip(labels, shares) if w > 0 and m not in _NUMBER_MARKS]
+    numeric = [(m, w) for m, w in zip(labels, shares) if w > 0 and m in _NUMBER_MARKS]
+    first: Tuple[str, ...] = ()
+    if has_number and numeric:
+        values, weights = zip(*numeric)
+        first = tuple(rng.choices(values, weights=weights))
+        k -= 1
+    if not plain or k <= 0:
+        return first
+    values, weights = zip(*plain)
+    return first + tuple(rng.choices(values, weights=weights, k=k))
+
+
+def _draw_number_marks(shares: Sequence[float], labels: Sequence[str], hi: int,
+                       rng: random.Random) -> Tuple[str, ...]:
+    """Строка без букв несёт знаки чисел (№ % +) -- по одному на число; сколько
+    чисел поместится, зависит от длины бина."""
+    k = 0 if hi < 4 else 1 if hi < 8 else 2 if hi < 16 else 3
+    numeric = [(m, w) for m, w in zip(labels, shares) if w > 0 and m in _NUMBER_MARKS]
+    if not k or not numeric:
         return ()
-    values, weights = zip(*options)
+    values, weights = zip(*numeric)
     return tuple(rng.choices(values, weights=weights, k=k))
 
 
@@ -155,10 +217,30 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
     numbered = set(rng.sample(with_room, max(0, min(yes - lang_counts["none"], len(with_room)))))
     digit_shares = _shares(selector, "number_digits").tolist()
 
-    # строки «без букв» сами состоят из чисел и знаков -- знаки раздаются строкам с буквами
+    remaining_marks = selector.remaining("punct_mark")
+    labels = axes["punct_mark"].bins
+    order_weights = _order_weights(remaining_marks, labels) if sum(remaining_marks) > 0 else None
+    mark_shares = (np.array(order_weights) / sum(order_weights) if order_weights
+                   else _shares(selector, "punct_mark")).tolist()
+
+    # строки «без букв» несут знаки чисел сами; короткие (1-3 символа) -- голые цифры, без знаков,
+    # то есть «без знаков препинания»: знаки раздаются остальным строкам с буквами
+    none_marks = {i: _draw_number_marks(mark_shares, labels, lengths[i][1], rng)
+                  for i in range(len(cells)) if langs[i] == "none"}
+    none_punctuated = sum(1 for marks in none_marks.values() if marks)
     punct_yes = apportion(_shares(selector, "has_punct").tolist(), len(cells))[0]
-    punctuated = set(rng.sample(letters, max(0, min(punct_yes - lang_counts["none"], len(letters)))))
-    mark_shares = _shares(selector, "punct_mark").tolist()
+    # со знаками: сначала строки с числом (им достаются № % +), потом случайные строки с буквами
+    punct_lines = max(0, min(punct_yes - none_punctuated, len(letters)))
+    numbered_first = sorted(numbered)
+    rng.shuffle(numbered_first)
+    others = [i for i in letters if i not in numbered]
+    punctuated = set(numbered_first[:punct_lines]) | set(rng.sample(others, min(len(others), max(0, punct_lines - len(numbered_first)))))
+    long_mean = None
+    if order_weights:
+        plain_orders = sum(w for m, w in zip(labels, order_weights) if m not in _NUMBER_MARKS)
+        number_orders = sum(w for m, w in zip(labels, order_weights) if m in _NUMBER_MARKS)
+        carriers = sum(1 for i in punctuated if i in numbered)
+        long_mean = _marks_per_long_line(plain_orders + min(number_orders, carriers), punctuated, lengths)
     boosts = _boosts(letters, langs, policy.deficits, rng)
     upper_deficit = any(c in CAPS_ONLY_UPPER for c in policy.deficits)
     caps_share = min(1.0, policy.caps_share * (3 if upper_deficit else 1))
@@ -170,8 +252,10 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
             digits = _pick_digits(digit_shares, axes["number_digits"].bins,
                                   lengths[i][1] - _ROOM_AROUND_NUMBER, rng)
         marks: Tuple[str, ...] = ()
-        if i in punctuated:
-            k = rng.choices(*zip(*_MARKS_PER_LINE_WEIGHTS))[0] if lengths[i][1] > 10 else 1
+        if langs[i] == "none":
+            marks = none_marks[i]
+        elif i in punctuated:
+            k = _draw_k(long_mean, rng) if lengths[i][1] > 10 else 1
             marks = _draw_marks(mark_shares, axes["punct_mark"].bins, k, digits is not None, rng)
         long_enough = lengths[i][1] >= _MIN_LENGTH_FOR_COMBO and langs[i] != "none"
         specs.append(LineSpec(

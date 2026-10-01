@@ -46,6 +46,7 @@ INGEST_PHASE = 0
 BATCH_SEED_OFFSET = 1_000_000
 LINES_PER_PAGE = 32  # фаза 2: строк на лист A3 альбомный (297 мм по высоте) при среднем кегле цели
 PHASE2_OVERSAMPLE = 1.15  # часть строк теряется (не собрался текст, подмена шрифта)
+CHAR_FLOOR_MARGIN = 1.25  # фаза 2 закрывает дефицит символов до пола с запасом: часть строк не пройдёт отбор
 # В самом конце квоты почти заполнены и выход падает сам по себе -- поэтому
 # стоп не по одному слабому пакету, а по нескольким подряд (или по пустому).
 PHASE2_LOW_YIELD_BATCHES = 3
@@ -309,7 +310,7 @@ def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> Li
     policy = TextPolicy(
         combo_share=punct.combo_share, cluster_share=punct.cluster_share, caps_share=alphabet.caps_line_share,
         roman_share=run.cfg.numbers.roman_share,
-        deficits=CharStats(total.chars).deficits(run.alphabet, alphabet.char_floor),
+        deficits=CharStats(total.chars).deficits(run.alphabet, alphabet.char_floor * CHAR_FLOOR_MARGIN),
     )
     specs = plan_specs(run.selector, run.targets, feasibility_mask(run.targets, run.cfg.max_page), n,
                        run.cfg.underline, rng, policy)

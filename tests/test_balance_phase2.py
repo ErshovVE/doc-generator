@@ -192,3 +192,38 @@ def test_build_line_docs_uses_a4_landscape_when_a3_not_allowed(tmp_path: Path):
     paths, _, _ = build_line_docs([(_spec(), "Строка")], tmp_path, 3, "A4", [], random.Random(0), max_pages=50)
 
     assert paths[0].name == "0003_lines_A4_landscape.docx"
+
+
+def test_pair_marks_are_ordered_once_and_quotes_count_double():
+    from docgen.balance.line_plan import _order_weights
+
+    labels = ("(", ")", '"', ",")
+    weights = _order_weights([100, 120, 100, 100], labels)
+    assert weights == [110.0, 0.0, 50.0, 100.0]  # пара -- один заказ, кавычка -- два символа
+
+
+def test_number_marks_only_go_to_lines_with_a_number():
+    import random
+
+    from docgen.balance.line_plan import _draw_marks
+
+    labels = (",", "№", "%")
+    rng = random.Random(1)
+    for _ in range(50):
+        assert not set(_draw_marks([1, 1, 1], labels, 3, False, rng)) & {"№", "%"}
+    assert _draw_marks([1, 1, 1], labels, 2, True, rng)[0] in ("№", "%")
+
+
+def test_numeric_line_carries_only_ordered_number_marks():
+    import random
+
+    from docgen.balance.line_plan import LineSpec
+    from docgen.balance.line_text import _numeric_line, make_text
+
+    rng = random.Random(3)
+    plain = LineSpec("Carlito", "regular", 10.0, (10, 30), "none", None, False)
+    marked = LineSpec("Carlito", "regular", 10.0, (10, 30), "none", None, False, marks=("№", "%"))
+    for _ in range(100):
+        assert not set(_numeric_line(plain, [1.0] * 8, rng)) & set("№+%")
+        text = make_text(marked, None, [1.0] * 8, rng)  # как в фазе 2: с повторными попытками
+        assert text is not None and 10 <= len(text) <= 30 and "№" in text and "%" in text

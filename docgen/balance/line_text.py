@@ -22,8 +22,7 @@ from .roman import ROMAN_WORD, roman_phrase
 _LOCALES = {"ru": "ru_RU", "en": "en_US"}
 _SHORT = {"ru": ["и", "в", "с", "к", "о", "у", "я", "а", "на", "по", "не", "от", "за", "до"],
           "en": ["a", "an", "at", "by", "in", "of", "on", "to", "is", "it", "we"]}  # без «I»: это и римская единица
-_SEPARATORS = [" ", ".", "/", "-", ", ", " — ", ":", " № ", " + ", " = ", "; ", " × "]
-_WRAPS = [("", ""), ("(", ")"), ("№ ", ""), ("", "%"), ("+", ""), ("[", "]"), ("", ".")]
+_SEPARATORS = [" ", ".", "/", "-", ", ", " — ", ":", " = ", "; ", " × "]
 
 
 # Слова с редкими буквами -- на случай, если в выборке Faker их нет (ё в словаре
@@ -120,25 +119,33 @@ def _letters_line(spec: LineSpec, source: TextSource, rng: random.Random) -> Opt
 
 
 def _numeric_line(spec: LineSpec, digit_shares: Sequence[float], rng: random.Random) -> str:
-    """Строка без букв: числа через разделители, длина в бине."""
+    """Строка без букв: числа через разделители, длина в бине. Знаки чисел
+    (№ % +) -- только из spec.marks, по одному на число: иначе их доля не
+    управляется квотами."""
     lo, hi = spec.length
-    target = rng.randint(lo, hi)
+    reserve = sum(2 if mark == "№" else 1 for mark in spec.marks)
+    target = rng.randint(lo, hi) - reserve
+    lo = max(1, lo - reserve)
     digits_pool = list(range(1, len(digit_shares) + 1))
-    prefix, suffix = rng.choice(_WRAPS)
-    if len(prefix) + len(suffix) + 1 > target:
-        prefix, suffix = "", ""
-    text = ""
+    numbers: List[str] = []
+    separators: List[str] = []
+    used = 0
     while True:
-        separator = rng.choice(_SEPARATORS) if text else ""
-        room = target - len(prefix) - len(suffix) - len(text) - len(separator)
+        separator = rng.choice(_SEPARATORS) if numbers else ""
+        room = target - used - len(separator)
         if room < 1:
             break
-        options = [d for d in digits_pool if d <= room]
+        unmarked = max(1, len(spec.marks) - len(numbers))  # числа должны поместиться все, по числу знаков
+        options = [d for d in digits_pool if d <= max(1, room // unmarked - 1)] or [1]
         weights = [digit_shares[d - 1] + 1e-9 for d in options]
-        text += separator + _number(rng.choices(options, weights=weights)[0], rng)
-        if len(prefix) + len(text) + len(suffix) >= lo and rng.random() < 0.3:
+        numbers.append(_number(rng.choices(options, weights=weights)[0], rng))
+        separators.append(separator)
+        used += len(separator) + len(numbers[-1])
+        if used >= lo and len(numbers) >= len(spec.marks) and rng.random() < 0.3:
             break
-    return prefix + text + suffix
+    for mark, i in zip(spec.marks, rng.sample(range(len(numbers)), min(len(spec.marks), len(numbers)))):
+        numbers[i] = numbers[i] + "%" if mark == "%" else ("№ " if mark == "№" else "+") + numbers[i]
+    return "".join(sep + number for sep, number in zip(separators, numbers))
 
 
 _ATTEMPTS = 8
