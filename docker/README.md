@@ -238,3 +238,10 @@ docker compose run --rm sandbox python -m pytest -q
   live at `.coddy/skills/` in the repo root instead, which IS bind-mounted
   -- editing `.coddy/skills/compare-fill/SKILL.md` takes effect on the
   next `docker compose run`, same as `docgen` itself.
+
+## OCR line balancer (`balancer` service)
+
+`docker compose --profile balancer run --rm balancer --n-lines 20000 --parallel 4` runs
+`python -m docgen.balance` in the same image (LibreOffice Writer + Liberation/Carlito/PT fonts). The sibling
+`ocr_markup` checkout is mounted read-only at `/ocr_markup` (`OCR_MARKUP_PATH`), the balancer imports its
+`backend/pdf_extract.py`; output goes to `./out/balance` on the host. See `docs/BALANCER.md`.

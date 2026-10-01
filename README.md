@@ -79,6 +79,9 @@ python -m venv .venv
 `requirements-dev.txt` включает `requirements.txt`, а также pytest, pdfminer.six и опциональные
 mammoth + playwright (они нужны только для HTML-превью `--preview` / `--renderer mammoth`).
 
+Балансировщику (`docgen.balance`) локально дополнительно нужны LibreOffice Writer, шрифты Liberation, Carlito и
+PT Serif (список `balancer.fonts`) и соседний репозиторий `ocr_markup`; в Docker всё это уже есть.
+
 <!-- AUTO-GENERATED:commands -->
 ## Команды
 
@@ -92,7 +95,8 @@ mammoth + playwright (они нужны только для HTML-превью `-
 | `python -m docgen.samples --kind letter --out out --n-documents 3 --seed 1` | Встроенные образцы: `letter`, `bank_statement`, `receipt`, `delivery_note`, `contract`, `service_act`, `rental_agreement`. `--preview` рисует PNG |
 | `python -m docgen.generate --config config.yaml` | Генерация с нуля ([подробно](docs/RANDOM_GENERATION.md)). Переопределения: `--seed`, `--n-documents`, `--source wikipedia\|fake`, `--out`, `--parallel N`, `--stats-report` |
 | `python -m docgen.convert --input out --output out_pdf` | Конвертирует `.docx` → PDF через LibreOffice |
-| `python -m docgen.balance --config config.yaml --n-lines 20000 --parallel 4 --seed 1` | Балансировщик датасета строк для OCR: `path\ttext` + кропы с заданным распределением по шрифту, кеглю, стилю, длине, языку, числам, знакам и символам алфавита ([подробно](docs/BALANCER.md)). Нужны LibreOffice и репозиторий `ocr_markup`; в Docker — `docker compose --profile balancer run --rm balancer ...` |
+| `python -m docgen.balance --config config.yaml --n-lines 20000 --parallel 4 --seed 1` | Балансировщик датасета строк для OCR: `dataset.tsv` (`path\ttext`) + кропы с заданным распределением по шрифту, кеглю, стилю, длине, языку, числам, знакам и символам алфавита ([подробно](docs/BALANCER.md)). Флаги: `--source` (готовые docx/PDF, повторяемый), `--n-lines`, `--out`, `--parallel N` (процессы конвертации, генерации и разбора страниц), `--seed`, `--dry-run` (только расчёт до старта), `--report-only` (пересчитать отчёты), `--no-snapshot`. Нужны LibreOffice, шрифты из `balancer.fonts` и репозиторий `ocr_markup` (`OCR_MARKUP_PATH`) |
+| `docker compose --profile balancer run --rm balancer --n-lines 20000 --parallel 4` | Балансировщик в песочнице: `ocr_markup` монтируется из `../ocr_markup` (только чтение), результат в `./out/balance` |
 | `python -m pytest -q` | Тесты |
 | `docker compose run --rm agent run_compare_fill_coddy.sh <pdf> [out] [seed] [locale]` | Агентный цикл Coddy `/compare-fill` (репозиторий смонтирован только для чтения, запись разрешена только в `out/`) |
 | `docker compose run --rm sandbox run_compare_fill.sh <pdf> [out] [seed] [locale] [vision-backend]` | Однократный `compare_to_source` в песочнице |
@@ -102,9 +106,9 @@ mammoth + playwright (они нужны только для HTML-превью `-
 <!-- AUTO-GENERATED:env -->
 ## Переменные окружения
 
-Значения задаются в `.env` рядом с `docker-compose.yml` (файл в `.gitignore`). Все переменные
-нужны только для `--vision-backend llm_vision`, `--judge` и агентного цикла. Обычное извлечение
-PDF с текстовым слоем работает без них.
+Значения задаются в `.env` рядом с `docker-compose.yml` (файл в `.gitignore`). Все переменные,
+кроме `SOFFICE_PATH` и `OCR_MARKUP_PATH`, нужны только для `--vision-backend llm_vision`, `--judge` и
+агентного цикла. Обычное извлечение PDF с текстовым слоем работает без них.
 
 | Переменная | Обязательна | Описание |
 |---|---|---|
@@ -120,6 +124,7 @@ PDF с текстовым слоем работает без них.
 | `LLM_MAX_TOKENS` | нет | Бюджет выходных токенов на вызов `llm_vision`, по умолчанию 4096 |
 | `G4F_MODEL`, `G4F_PROVIDER`, `G4F_API_KEY`, `G4F_BASE_URL`, `G4F_PROXY` | нет | Настройки провайдера `g4f`. Запросы уходят на сторонние сайты, конфиденциальные документы туда не отправляйте |
 | `SOFFICE_PATH` | нет | Путь к `soffice`. В образе задан `/usr/bin/soffice`, локально определяется автоматически |
+| `OCR_MARKUP_PATH` | для балансировщика | Путь к репозиторию `ocr_markup` (нужен `backend/pdf_extract.py`); перекрывает `balancer.ocr_markup_path`. В сервисе `balancer` задан `/ocr_markup` |
 <!-- /AUTO-GENERATED:env -->
 
 ## Структура репозитория
@@ -173,5 +178,9 @@ tests/        pytest
 | `ERROR: … template.yaml has edits` | Шаблон уже редактировали. Пересоберите его с `--template <out>/template.yaml` или сбросьте правки через `--reextract` |
 | `page N: the source text layer is unreadable` / `is a scan` | Повторите извлечение с `--vision-backend llm_vision` |
 | `--renderer libreoffice requires LibreOffice` | Установите LibreOffice или задайте `SOFFICE_PATH` |
+| `source file could not be loaded` / `LibreOffice conversion did not produce a usable PDF` | В LibreOffice нет модуля Writer (`libreoffice-writer`). Поставьте его или запускайте в Docker |
+| `ocr_markup not found at …` (балансировщик) | Укажите путь к репозиторию `ocr_markup` в `OCR_MARKUP_PATH` или `balancer.ocr_markup_path` |
+| `STOP - phase 2 yield below 50 % …` (балансировщик) | В сообщении есть число оставшихся строк и бины, которые чаще всего отказывали в последнем пакете; разбор — в [docs/BALANCER.md](docs/BALANCER.md#12-риски-и-открытые-вопросы). Остаток не больше 0.1 % от `n_lines` прогон не останавливает |
+| Балансировщик: «not balanced yet» | Откройте `balance_report.html` (или `.yaml`): ось со статусом `warn`/`fail`, покрытие символов и число строк с `...` |
 | Агент завершился с кодом 0, но ничего не изменил | Слабая или lite-модель «замолкает» на длинных цепочках правок. Возьмите модель сильнее (см. [docker/README.md](docker/README.md)) |
 | 429 или дневная квота на бесплатном тарифе | Настройте пейсинг в `docker/coddy/config.yaml` или переключите `OPENAI_MODEL` на модель, у которой ещё осталась квота |

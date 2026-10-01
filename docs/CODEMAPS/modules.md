@@ -1,4 +1,4 @@
-<!-- Generated: 2026-09-29 | Files scanned: 41 | Token estimate: ~950 -->
+<!-- Generated: 2026-10-01 | Files scanned: 69 py (docgen, 24 in balance/) | Token estimate: ~1250 -->
 # Modules (backend map; no frontend in this repo)
 
 ## CLIs (python -m ...)
