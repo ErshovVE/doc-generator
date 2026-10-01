@@ -63,7 +63,7 @@ services:
       - "127.0.0.1:1337:1337"
     profiles: ["g4f"]
 
-  # OCR line balancer (python -m docgen.balance, docs/BALANCER_PLAN.md):
+  # OCR line balancer (python -m docgen.balance, docs/BALANCER.md):
   # same image (LibreOffice + Liberation/Carlito/PT fonts), plus the sibling
   # ocr_markup checkout read-only -- the balancer imports its
   # backend/pdf_extract.py. Output lands in ./out/balance on the host.
