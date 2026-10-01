@@ -38,8 +38,10 @@ CROPS_PER_FOLDER = 10000  # как в ocr_markup/backend/config.py
 MAX_PENDING_CROPS = 256  # кропов в очереди на сжатие: дальше add() ждёт, память не растёт
 CROP_FILENAME_DIGITS = len(str(CROPS_PER_FOLDER))
 # WebP без потерь: пиксели одинаковы при любом quality, это лишь усилие
-# сжатия. 50 -- вдвое быстрее 100 (как в ocr_markup) при том же размере файла.
-WEBP_EFFORT = 50
+# сжатия. 20 -- в 1.7 раза быстрее 50 при файле на 7 % больше (замер на 300 кропах:
+# 5.1 против 8.8 мс, 11.5 против 10.7 КБ); дальше (усилие 0, method=0) файл растёт на
+# 45 % -- на хранение датасета такой цены не берём.
+WEBP_EFFORT = 20
 
 
 def save_crop(crop: np.ndarray, path: Path, effort: int = WEBP_EFFORT) -> None:
