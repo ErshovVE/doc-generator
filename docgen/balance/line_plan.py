@@ -85,6 +85,9 @@ def _joint_cells(selector: Selector, targets: Targets, mask: np.ndarray, n: int,
     """n клеток систематической выборкой по совместной цели: точки
     (u + k) / n на накопленной сумме в порядке font, style, size, length --
     шрифт и стиль выходят точно (±1), остальные оси -- без смещения."""
+    pairs = selector.pair_remaining()
+    if pairs is not None:
+        mask = mask & (pairs > 0)[:, :, None, None]  # шрифт × стиль с исчерпанной совместной квотой не заказываем
     joint, _ = ipf([_shares(selector, axis) for axis in JOINT_AXES], mask)
     total = joint.sum()
     if not np.isfinite(total) or total <= 0 or n <= 0:

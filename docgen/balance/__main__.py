@@ -20,7 +20,9 @@ from typing import List, Optional
 
 from ..config import load_config
 from .config import load_balancer_config, validate_balancer_config
+from .alphabet import load_alphabet
 from .extract import load_pdf_extract
+from .fonts import font_summary, probe_fonts
 from .run import check_plan, generate, ingest_existing, load_start, log, make_run, restore_generated, write_report, write_state
 from .targets import build_targets
 from .timing import append_run, fmt_duration, timing_report
@@ -62,17 +64,27 @@ def main(argv: Optional[List[str]] = None) -> int:
         overrides["append_crop_size"] = True
     cfg = dataclasses.replace(cfg, **overrides)
     validate_balancer_config(cfg)  # --n-lines 0 и т.п. -- та же проверка, что у config.yaml
+    alphabet = load_alphabet(cfg.alphabet.file).chars
+    fonts = probe_fonts(cfg.fonts, alphabet)
+    for info in fonts.values():
+        log("font " + font_summary(info, alphabet))
+    usable = [family for family, info in fonts.items() if info.usable]
+    if not usable:
+        log("ABORT - none of balancer.fonts is usable")
+        return 2
+    fonts = {family: fonts[family] for family in usable}
+    cfg = dataclasses.replace(cfg, fonts=usable)
     targets = build_targets(cfg)
 
     reference = load_start(cfg, targets)
-    if not check_plan(cfg, targets, reference):
+    if not check_plan(cfg, targets, reference, fonts):
         return 2
     if args.dry_run:
         return 0
 
     pdf_extract = None if args.report_only else load_pdf_extract(cfg.ocr_markup_path)
     run = make_run(cfg, load_config(args.config), targets, reference, pdf_extract, args.parallel, args.seed,
-                   use_snapshot=not args.no_snapshot)
+                   use_snapshot=not args.no_snapshot, fonts=fonts)
     started, clock = datetime.now(), time.monotonic()
     lines_before = 0
     try:

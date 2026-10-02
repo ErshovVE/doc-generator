@@ -97,7 +97,18 @@ balancer:
   tolerance_pp: 1.0                # допуск по бину, п.п.
   hard_limit_pp: 3.0               # жёсткий предел, п.п.
   max_page: A3                     # A4 | A3 (альбомная допускается)
-  fonts: ["Liberation Sans", "Liberation Serif", "Liberation Mono", "Carlito", "PT Serif"]   # рендер в Docker
+  # Семейства, которыми рисуются строки (образ balancer + data/fonts). Начертания и символы каждого
+  # балансировщик узнаёт сам через fontconfig (docgen/balance/fonts.py): у шрифта без жирного/курсива
+  # эти клетки не заказываются, строки с символами, которых в шрифте нет, ему не отдаются.
+  fonts: [
+    "Liberation Sans", "Liberation Serif", "Liberation Mono", "Carlito", "PT Serif", "PT Sans",
+    "DejaVu Sans", "DejaVu Serif", "DejaVu Sans Mono", "FreeSerif", "FreeSans", "FreeMono",
+    "Noto Sans", "Noto Serif", "IBM Plex Sans", "IBM Plex Serif", "IBM Plex Mono",
+    "Open Sans", "Roboto", "Roboto Condensed", "CMU Serif", "CMU Sans Serif",
+    "Amstelvar", "Tenada", "Jun", "Pastry Chef Cyrillic", "TUPIK",
+    "BUSE letters 16х8", "Glanz", "Grach", "Inra", "KS Bistra", "MM2", "Renaissance", "Seenonim",
+    "Structura", "Tristan", "Bim", "Buira", "GNF", "Singfried-01", "Special Elite", "Tsap_tsarap",
+  ]
   size: { range: [8.0, 24.0], step: 0.5, plateau: [8.0, 14.0], tail_end_weight: 0.2 }
   style: { regular: 0.40, italic: 0.25, bold: 0.25, bold_italic: 0.10 }
   underline: 0.02

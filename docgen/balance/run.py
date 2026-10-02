@@ -30,6 +30,7 @@ from .extract import make_pool, ocr_markup_root, pdf_candidates, pdf_candidates_
 from .html_report import write_html
 from .timing import Progress, Stopwatch, fmt_duration
 from .feasibility import feasibility_mask
+from .fonts import FontInfo, phase1_fonts, styles_of
 from .line_pages import build_line_docs
 from .line_plan import TextPolicy, plan_specs
 from .line_text import TextSource, make_text
@@ -53,6 +54,7 @@ CHAR_FLOOR_MARGIN = 1.25  # фаза 2 закрывает дефицит сим�
 # В самом конце квоты почти заполнены и выход падает сам по себе -- поэтому
 # стоп не по одному слабому пакету, а по нескольким подряд (или по пустому).
 PHASE2_LOW_YIELD_BATCHES = 3
+FONT_TEXT_ATTEMPTS = 5  # фаза 2: попыток собрать текст без символов, которых нет в шрифте строки
 
 
 @dataclass
@@ -75,6 +77,15 @@ class Run:
     # "restored" -- строки без признаков PDF) -- график длины в отчёте
     length_phase: Dict[str, List[int]] = field(default_factory=dict)
     pool: Optional[Executor] = None  # процессы разбора страниц PDF (--parallel > 1), создаются при первом PDF
+    # начертания и символы шрифтов (fonts.probe_fonts); пусто -- все начертания и символы доступны
+    fonts: Dict[str, FontInfo] = field(default_factory=dict)
+
+    @property
+    def phase1_fonts(self) -> List[str]:
+        return phase1_fonts(self.fonts, self.alphabet.chars) if self.fonts else list(self.cfg.fonts)
+
+    def mask(self):
+        return feasibility_mask(self.targets, self.cfg.max_page, styles=styles_of(self.fonts) if self.fonts else None)
 
     @property
     def out_dir(self) -> Path:
@@ -93,10 +104,11 @@ def source_id(path: Path) -> str:
         return resolved.as_posix()
 
 
-def check_plan(cfg: BalancerConfig, targets: Targets, reference: BalanceState) -> bool:
+def check_plan(cfg: BalancerConfig, targets: Targets, reference: BalanceState,
+               fonts: Optional[Dict[str, FontInfo]] = None) -> bool:
     """Пишет в лог расчёт до старта; False -- генерировать нельзя."""
     requirement = required_lines(reference, targets, cfg.tolerance_pp)
-    mask = feasibility_mask(targets, cfg.max_page)
+    mask = feasibility_mask(targets, cfg.max_page, styles=styles_of(fonts) if fonts else None)
     plan = plan_joint(generation_shares(reference, targets, cfg.n_lines), targets, mask)
     log(f"target tolerance {cfg.tolerance_pp} pp (hard limit {cfg.hard_limit_pp} pp), page up to {cfg.max_page} landscape")
     log(f"feasibility: masked {int((~mask).sum())} of {mask.size} font x style x size x length cells, "
@@ -132,6 +144,10 @@ def _harvest_pdf(run: Run, pdf: Path, phase: int, batch: int, source: str) -> Tu
         extracted += 1
         if any(char not in allowed and not char.isspace() for char in candidate.text):
             run.rejected["out_of_alphabet"] += 1  # символ вне словаря модели: такую строку модель прочесть не должна
+            continue
+        info = run.fonts.get(candidate.features.font)
+        if info is not None and info.missing(candidate.text):
+            run.rejected["font_lacks_chars"] += 1  # символ нарисован подменным шрифтом, а не шрифтом строки
             continue
         located = run.targets.locate(candidate.features)
         if run.selector.offer(located):
@@ -342,7 +358,7 @@ def phase1_loop(run: Run) -> bool:
         seed = None if run.seed is None else run.seed + BATCH_SEED_OFFSET + batch * 1000
         watch = Stopwatch()
         with watch.stage("generate"):
-            docx = generate_batch(phase1_app_config(run.app, run.cfg, seed),
+            docx = generate_batch(phase1_app_config(run.app, run.cfg, seed, run.phase1_fonts),
                                   batch_dir(run.out_dir, batch) / "docx", batch, run.parallel)
         before = run.selector.generated.n_lines
         rate = run_batch(run, 1, batch, docx, "", watch)
@@ -360,18 +376,30 @@ def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> Li
         roman_share=run.cfg.numbers.roman_share,
         deficits=CharStats(total.chars).deficits(run.alphabet, alphabet.char_floor * CHAR_FLOOR_MARGIN),
     )
-    specs = plan_specs(run.selector, run.targets, feasibility_mask(run.targets, run.cfg.max_page), n,
-                       run.cfg.underline, rng, policy)
+    specs = plan_specs(run.selector, run.targets, run.mask(), n, run.cfg.underline, rng, policy)
     remaining = run.selector.remaining("number_digits")
     digit_shares = [r / sum(remaining) if sum(remaining) else 1.0 for r in remaining]
     lines = []
     for spec in specs:
+        text = _text_in_font(run, spec, source, digit_shares, rng)
+        if text is not None:
+            lines.append((spec, text))
+    return lines
+
+
+def _text_in_font(run: Run, spec, source: TextSource, digit_shares: List[float], rng: random.Random) -> Optional[str]:
+    """Текст под спецификацию из символов, которые есть в шрифте строки: у шрифта
+    с неполным алфавитом -- несколько попыток, потом строка пропускается."""
+    info = run.fonts.get(spec.font)
+    for _ in range(FONT_TEXT_ATTEMPTS):
         text = make_text(spec, source, digit_shares, rng)
         if text is None:
             run.rejected["no_text_for_spec"] += 1
-        else:
-            lines.append((spec, text))
-    return lines
+            return None
+        if info is None or not info.missing(text):
+            return text
+    run.rejected["font_lacks_chars"] += 1
+    return None
 
 
 def stop_diagnostics(run: Run) -> str:
@@ -478,10 +506,14 @@ def load_start(cfg: BalancerConfig, targets: Targets) -> BalanceState:
 
 
 def make_run(cfg: BalancerConfig, app: AppConfig, targets: Targets, reference: BalanceState,
-             pdf_extract: ModuleType, parallel: int, seed: Optional[int], use_snapshot: bool = True) -> Run:
+             pdf_extract: ModuleType, parallel: int, seed: Optional[int], use_snapshot: bool = True,
+             fonts: Optional[Dict[str, FontInfo]] = None) -> Run:
     out_dir = Path(cfg.output_dir)
     writer = DatasetWriter(out_dir, checkpoint=load_checkpoint(out_dir, targets) if use_snapshot else None,
                            length_bin=cfg.length.bin, append_crop_size=cfg.append_crop_size)
-    selector = Selector(targets, reference, cfg.n_lines, cfg.tolerance_pp)
+    mask = feasibility_mask(targets, cfg.max_page, styles=styles_of(fonts) if fonts else None)
+    plan = plan_joint(generation_shares(reference, targets, cfg.n_lines), targets, mask)
+    selector = Selector(targets, reference, cfg.n_lines, cfg.tolerance_pp,
+                        font_style_plan=plan.joint.sum(axis=(2, 3)))
     return Run(cfg, app, targets, reference, selector, writer, pdf_extract, find_soffice(), parallel, seed,
-               random.Random(seed), alphabet=load_alphabet(cfg.alphabet.file))
+               random.Random(seed), alphabet=load_alphabet(cfg.alphabet.file), fonts=dict(fonts or {}))

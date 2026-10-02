@@ -210,6 +210,7 @@ def test_lines_with_symbols_outside_the_model_alphabet_are_rejected(tmp_path: Pa
         targets = build_targets(BalancerConfig())
         rejected: Counter = Counter()
         length_phase: dict = {}
+        fonts: dict = {}
 
         class selector:  # принимает всё, что дошло до отбора
             generated = None
