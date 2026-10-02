@@ -37,6 +37,9 @@ _REQUEST = {
     "bold": ":weight=bold:slant=roman",
     "bold_italic": ":weight=bold:slant=italic",
 }
+# Символы, которые fontconfig в строке шаблона читает как разделители
+# ("Singfried-01" иначе -- семейство "Singfried" размером 01).
+_PATTERN_SPECIAL = re.compile(r"([\\\-:,])")
 _FORMAT = "%{family}\t%{postscriptname}\t%{file}\t%{charset}"
 _TIMEOUT_S = 30
 _BLANK_PROBE_PX = 48
@@ -89,6 +92,11 @@ def parse_face(line: str) -> Optional[Face]:
         return None
     families, postscript, file, charset = parts
     return Face(tuple(f.strip() for f in families.split(",")), postscript, file, parse_charset(charset))
+
+
+def fc_family(family: str) -> str:
+    """Имя семейства, экранированное для шаблона fc-match."""
+    return _PATTERN_SPECIAL.sub(r"\\\1", family)
 
 
 def _fc_match(pattern: str) -> Optional[Face]:
@@ -149,7 +157,7 @@ def probe_fonts(families: Sequence[str], alphabet: Sequence[str] = ()) -> Dict[s
     начертания и символы считаются доступными, как было до проверки."""
     if shutil.which("fc-match") is None:
         return {f: FontInfo(f, frozenset(STYLES), None) for f in families}
-    return {f: without_blanks(describe(f, {s: _fc_match(f + q) for s, q in _REQUEST.items()}), alphabet)
+    return {f: without_blanks(describe(f, {s: _fc_match(fc_family(f) + q) for s, q in _REQUEST.items()}), alphabet)
             for f in families}
 
 

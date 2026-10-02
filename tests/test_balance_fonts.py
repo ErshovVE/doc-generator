@@ -8,7 +8,7 @@ import pytest
 from docgen.balance.config import BalancerConfig
 from docgen.balance.feasibility import feasibility_mask
 from docgen.balance.features import match_family
-from docgen.balance.fonts import Face, FontInfo, describe, parse_charset, parse_face, phase1_fonts
+from docgen.balance.fonts import Face, FontInfo, describe, fc_family, parse_charset, parse_face, phase1_fonts
 from docgen.balance.targets import build_targets
 
 LATIN = frozenset(range(0x20, 0x7F))
@@ -29,6 +29,13 @@ def test_fc_match_line_is_split_into_families_name_file_charset():
 
     assert parsed == Face(("Tenada", "태나다체"), "Tenada", "/fonts/Tenada.ttf", frozenset({0x41, 0x42}))
     assert parse_face("garbage") is None
+
+
+def test_family_name_is_escaped_for_fontconfig_pattern():
+    # без экранирования "Singfried-01" -- семейство "Singfried" размером 01
+    assert fc_family("Singfried-01") == r"Singfried\-01"
+    assert fc_family(r"A:B,C\D") == r"A\:B\,C\\D"
+    assert fc_family("BUSE letters 16х8") == "BUSE letters 16х8"
 
 
 def test_family_with_four_faces_has_all_styles():

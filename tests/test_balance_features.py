@@ -71,6 +71,14 @@ def test_match_family_does_not_confuse_prefix_families():
     assert match_family("PTSerif-Italic", families) == "PT Serif"
 
 
+def test_match_family_keeps_dash_inside_family_name():
+    families = ["Singfried-01", "Liberation Sans"]
+
+    assert match_family("Singfried-01-Regular", families) == "Singfried-01"
+    assert match_family("Singfried-01", families) == "Singfried-01"
+    assert match_family("Singfried-Regular", families) is None
+
+
 @pytest.mark.parametrize(
     "bold, italic, label",
     [(False, False, "regular"), (False, True, "italic"), (True, False, "bold"), (True, True, "bold_italic")],
