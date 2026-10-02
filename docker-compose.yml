@@ -82,7 +82,7 @@ services:
     volumes:
       - .:/app
       - ../ocr_markup:/ocr_markup:ro
-      # Extra font files (not in git, see config.yaml balancer.fonts); fontconfig
+      # Extra font files (see config.yaml balancer.fonts); fontconfig
       # scans /usr/local/share/fonts, so LibreOffice finds them by family name.
       - ./data/fonts:/usr/local/share/fonts/docgen:ro
     entrypoint: ["python", "-m", "docgen.balance"]

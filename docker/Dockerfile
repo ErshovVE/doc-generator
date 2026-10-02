@@ -93,7 +93,7 @@ CMD ["/bin/bash"]
 # Apache) Cyrillic font families with real regular/italic/bold/bold-italic
 # faces, so the OCR line dataset is not limited to five fonts. Kept out of the
 # sandbox so compare-fill renders and their layout baselines do not shift.
-# Extra font files (data/fonts, not in git) are mounted by docker-compose.
+# Extra font files (data/fonts, licenses in data/fonts/licenses) are mounted by docker-compose.
 FROM sandbox AS balancer
 RUN apt-get update && apt-get install -y --no-install-recommends \
         fonts-dejavu-extra \
