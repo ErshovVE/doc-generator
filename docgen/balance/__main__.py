@@ -22,7 +22,7 @@ from ..config import load_config
 from .config import load_balancer_config, validate_balancer_config
 from .alphabet import load_alphabet
 from .extract import load_pdf_extract
-from .fonts import font_summary, probe_fonts
+from .fonts import font_summary, probe_fonts, skip_sparse
 from .run import check_plan, generate, ingest_existing, load_start, log, make_run, restore_generated, write_report, write_state
 from .targets import build_targets
 from .timing import append_run, fmt_duration, timing_report
@@ -65,7 +65,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     cfg = dataclasses.replace(cfg, **overrides)
     validate_balancer_config(cfg)  # --n-lines 0 и т.п. -- та же проверка, что у config.yaml
     alphabet = load_alphabet(cfg.alphabet.file).chars
-    fonts = probe_fonts(cfg.fonts, alphabet)
+    fonts = skip_sparse(probe_fonts(cfg.fonts, alphabet), cfg)
     for info in fonts.values():
         log("font " + font_summary(info, alphabet))
     usable = [family for family, info in fonts.items() if info.usable]

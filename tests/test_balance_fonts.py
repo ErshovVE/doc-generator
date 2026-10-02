@@ -5,10 +5,13 @@ from collections import Counter
 
 import pytest
 
+from docgen.balance.alphabet import DIGITS, EN_LOWER, PUNCT, RU_LOWER
 from docgen.balance.config import BalancerConfig
 from docgen.balance.feasibility import feasibility_mask
 from docgen.balance.features import match_family
-from docgen.balance.fonts import Face, FontInfo, describe, fc_family, parse_charset, parse_face, phase1_fonts
+from docgen.balance.fonts import (
+    Face, FontInfo, describe, fc_family, parse_charset, parse_face, phase1_fonts, skip_sparse, unrenderable_share,
+)
 from docgen.balance.targets import build_targets
 
 LATIN = frozenset(range(0x20, 0x7F))
@@ -35,7 +38,7 @@ def test_family_name_is_escaped_for_fontconfig_pattern():
     # без экранирования "Singfried-01" -- семейство "Singfried" размером 01
     assert fc_family("Singfried-01") == r"Singfried\-01"
     assert fc_family(r"A:B,C\D") == r"A\:B\,C\\D"
-    assert fc_family("BUSE letters 16х8") == "BUSE letters 16х8"
+    assert fc_family("KS Bistra") == "KS Bistra"
 
 
 def test_family_with_four_faces_has_all_styles():
@@ -109,6 +112,42 @@ def test_phase1_uses_only_complete_fonts_with_whole_alphabet():
     }
 
     assert phase1_fonts(fonts, "ab~") == ["Full"]
+
+
+ALPHABET = frozenset(ord(c) for c in RU_LOWER + RU_LOWER.upper() + EN_LOWER + EN_LOWER.upper() + DIGITS + PUNCT)
+
+
+def regular(family: str, charset) -> FontInfo:
+    return FontInfo(family, frozenset({"regular"}), frozenset(charset))
+
+
+def test_font_with_whole_alphabet_draws_every_line():
+    assert unrenderable_share(regular("Full", ALPHABET), BalancerConfig()) == 0.0
+    assert unrenderable_share(FontInfo("X", frozenset({"regular"}), None), BalancerConfig()) == 0.0
+
+
+def test_unrenderable_share_counts_digits_marks_and_letters():
+    cfg = BalancerConfig()
+    no_digits = unrenderable_share(regular("NoDigits", ALPHABET - {ord("7")}), cfg)
+    no_tilde = unrenderable_share(regular("NoTilde", ALPHABET - {ord("~")}), cfg)
+    no_cyrillic = unrenderable_share(regular("NoRu", ALPHABET - {ord("ж")}), cfg)
+
+    assert no_digits == pytest.approx(cfg.numbers.line_share)
+    assert 0 < no_tilde < 0.05  # один редкий знак из 36 -- малая доля строк
+    assert no_cyrillic == pytest.approx(cfg.lang["ru"])
+
+
+def test_font_without_digits_and_most_marks_is_skipped():
+    cfg = BalancerConfig(fonts=["Full", "Sparse", "NoTilde"])
+    sparse = ALPHABET - {ord(c) for c in DIGITS + PUNCT if c not in ".,"}  # как Inra: только точка и запятая
+    fonts = skip_sparse({
+        "Full": regular("Full", ALPHABET),
+        "Sparse": regular("Sparse", sparse),
+        "NoTilde": regular("NoTilde", ALPHABET - {ord("~")}),
+    }, cfg)
+
+    assert [f for f, info in fonts.items() if info.usable] == ["Full", "NoTilde"]
+    assert "cannot draw" in fonts["Sparse"].problem
 
 
 def test_mask_drops_styles_the_font_does_not_have():

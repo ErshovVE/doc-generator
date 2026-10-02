@@ -14,6 +14,11 @@
 разъедется на куски с разными шрифтами. Символ, который в шрифте есть, но
 нарисован пустым местом (MM2: «&»), тоже считается отсутствующим: на картинке
 его нет, а в метке был бы.
+
+Шрифт, которому нечем нарисовать большую долю строк (Inra: ни цифр, ни
+скобок, ни двоеточия), исключается до старта: такие строки ему не отдаются,
+его квота к концу прогона остаётся только в строках, которых нет в остатках
+других осей, и баланс по шрифту не сходится.
 """
 from __future__ import annotations
 
@@ -24,8 +29,10 @@ import subprocess
 from dataclasses import dataclass
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
-from .config import STYLE_KEYS as STYLES
+from .alphabet import DIGITS, EN_LOWER, RU_LOWER
+from .config import STYLE_KEYS as STYLES, BalancerConfig
 from .features import match_family, style_label
+from .line_plan import MARKS_PER_LINE_WEIGHTS
 
 # Как ocr_markup/backend/pdf_extract.py определяет начертание по имени шрифта в PDF.
 _BOLD_NAME = re.compile(r"bold|black|heavy|semibold|demi", re.IGNORECASE)
@@ -159,6 +166,41 @@ def probe_fonts(families: Sequence[str], alphabet: Sequence[str] = ()) -> Dict[s
         return {f: FontInfo(f, frozenset(STYLES), None) for f in families}
     return {f: without_blanks(describe(f, {s: _fc_match(fc_family(f) + q) for s, q in _REQUEST.items()}), alphabet)
             for f in families}
+
+
+def unrenderable_share(info: FontInfo, cfg: BalancerConfig) -> float:
+    """Оценка доли строк датасета, которые шрифт не нарисует: строки с числом,
+    если нет хоть одной цифры; ru/en-строки, если нет хоть одной буквы языка;
+    строки со знаками -- по долям знаков из конфига и числу знаков в строке
+    фазы 2 (1-3). Оценка снизу: редкие символы алфавита, сочетания и кучки знаков не учтены."""
+    if info.charset is None:
+        return 0.0
+    marks = cfg.punctuation.marks
+    total = sum(marks.values())
+    lacking = sum(w for m, w in marks.items() if info.missing(m)) / total if total else 0.0
+    line_has_lacking = sum(w * (1.0 - (1.0 - lacking) ** n) for n, w in MARKS_PER_LINE_WEIGHTS)
+    parts = [
+        cfg.numbers.line_share if info.missing(DIGITS) else 0.0,
+        cfg.punctuation.line_share * line_has_lacking,
+        cfg.lang["ru"] if info.missing(RU_LOWER + RU_LOWER.upper()) else 0.0,
+        cfg.lang["en"] if info.missing(EN_LOWER + EN_LOWER.upper()) else 0.0,
+    ]
+    renderable = 1.0
+    for share in parts:
+        renderable *= 1.0 - share
+    return 1.0 - renderable
+
+
+def skip_sparse(fonts: Dict[str, FontInfo], cfg: BalancerConfig) -> Dict[str, FontInfo]:
+    """Шрифты, которые не нарисуют больше font_max_unrenderable строк, -- с problem (SKIPPED в логе)."""
+    out = {}
+    for family, info in fonts.items():
+        share = unrenderable_share(info, cfg) if info.usable else 0.0
+        if share > cfg.font_max_unrenderable:
+            info = dataclasses.replace(info, problem=(
+                f"cannot draw ~{share:.0%} of lines (limit {cfg.font_max_unrenderable:.0%}): too few digits/marks/letters"))
+        out[family] = info
+    return out
 
 
 def font_summary(info: FontInfo, alphabet: Iterable[str]) -> str:
