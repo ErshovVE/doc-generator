@@ -407,6 +407,10 @@ def stop_diagnostics(run: Run) -> str:
     отказывают чаще всего и не разошлись ли остатки осей между собой."""
     selector = run.selector
     parts = [f"{sum(selector.remaining('length'))} lines left"]
+    for axis in ("font", "style"):
+        left = [(label, n) for label, n in zip(selector.targets.axes[axis].bins, selector.remaining(axis)) if n]
+        if left:
+            parts.append(f"{axis} left: " + ", ".join(f"{label} {n}" for label, n in sorted(left, key=lambda x: -x[1])[:6]))
     top = ", ".join(f"{axis}={label} x{n}" for (axis, label), n in selector.blocked_bins.most_common(5))
     if top:
         parts.append(f"bins that rejected most in the last batch: {top}")
@@ -436,14 +440,16 @@ def phase2_loop(run: Run) -> None:
         if not docx:
             left = sum(run.selector.remaining("length"))
             if left <= UNPLACEABLE_TAIL_SHARE * run.cfg.n_lines:
-                # остаток лежит в клетках, которые физически не помещаются на лист (маска достижимости):
-                # доля меньше допуска, строки некуда ставить -- прогон закончен, а не «остановлен»
-                log(f"{left} of {run.cfg.n_lines} lines left in font x style x size x length cells that do not "
-                    f"fit on {run.cfg.max_page}: below {UNPLACEABLE_TAIL_SHARE:.1%}, finishing")
+                # для остатка квот нет открытой клетки (лист, начертания шрифта, исчерпанная квота
+                # шрифт x стиль) или текста, который шрифт может нарисовать: доля меньше допуска --
+                # прогон закончен, а не «остановлен»
+                log(f"{left} of {run.cfg.n_lines} lines left that phase 2 cannot plan: below "
+                    f"{UNPLACEABLE_TAIL_SHARE:.1%}, finishing ({stop_diagnostics(run)})")
                 return
             remaining = {axis: sum(run.selector.remaining(axis)) for axis in ("font", "style", "size", "length")}
-            log(f"STOP - phase 2 cannot plan the remaining lines: the remaining quotas {remaining} fall only in "
-                f"font x style x size x length cells that do not fit on {run.cfg.max_page} (feasibility mask)")
+            log(f"STOP - phase 2 cannot plan the remaining lines {remaining}: no open font x style x size x length "
+                f"cell (fits on {run.cfg.max_page}, real font style, font x style quota left) and text the font "
+                f"can draw; rejections: {dict(run.selector.rejections + run.rejected)}; {stop_diagnostics(run)}")
             return
         before = run.selector.generated.n_lines
         note = f", {len(lines) - skipped - deferred} lines" + (f" ({deferred} over the page limit -> next batch)"
