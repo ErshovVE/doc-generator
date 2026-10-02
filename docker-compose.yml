@@ -3,6 +3,7 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile
+      target: sandbox
     environment:
       # Which provider docgen/extract/llm_clients.py builds a client for.
       # "anthropic" (default) or "openai" (any OpenAI-compatible endpoint).
@@ -70,11 +71,20 @@ services:
   #   docker compose run --rm balancer --source out/recon --parallel 4
   balancer:
     extends: sandbox
+    # Own Dockerfile stage: the sandbox plus extra Cyrillic font families
+    # (see the balancer stage in docker/Dockerfile).
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: balancer
     environment:
       OCR_MARKUP_PATH: /ocr_markup
     volumes:
       - .:/app
       - ../ocr_markup:/ocr_markup:ro
+      # Extra font files (not in git, see config.yaml balancer.fonts); fontconfig
+      # scans /usr/local/share/fonts, so LibreOffice finds them by family name.
+      - ./data/fonts:/usr/local/share/fonts/docgen:ro
     entrypoint: ["python", "-m", "docgen.balance"]
     command: ["--config", "config.yaml"]
     stdin_open: false

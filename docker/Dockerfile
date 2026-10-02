@@ -30,7 +30,7 @@ RUN go build -tags=cli \
 # above to run the compare-fill *skill* itself as a real agentic loop
 # against that same endpoint, not just the underlying docgen pipeline
 # commands.
-FROM python:3.12-slim
+FROM python:3.12-slim AS sandbox
 
 # libreoffice-writer: headless docx -> PDF (docgen/convert.py).
 # fonts-liberation/fonts-dejavu-core: metric-compatible substitutes for
@@ -88,3 +88,20 @@ ENV SOFFICE_PATH=/usr/bin/soffice \
 #   docker run ... run_compare_fill.sh /data/form.pdf /out 42 ru_RU
 #   docker run ... run_compare_fill_coddy.sh /data/form.pdf /out 42 ru_RU
 CMD ["/bin/bash"]
+
+# Dataset balancer (docgen.balance): the sandbox plus more free (OFL/GPL/
+# Apache) Cyrillic font families with real regular/italic/bold/bold-italic
+# faces, so the OCR line dataset is not limited to five fonts. Kept out of the
+# sandbox so compare-fill renders and their layout baselines do not shift.
+# Extra font files (data/fonts, not in git) are mounted by docker-compose.
+FROM sandbox AS balancer
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        fonts-dejavu-extra \
+        fonts-freefont-ttf \
+        fonts-noto-core \
+        fonts-ibm-plex \
+        fonts-cmu \
+        fonts-roboto-unhinted \
+        fonts-open-sans \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/*
