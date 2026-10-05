@@ -13,12 +13,20 @@
 Там бин ограничен долей от max(запланировано вхождений, есть сейчас) плюс
 половина допуска: в начале есть место даже строке с тремя запятыми, а если
 вхождений окажется больше плана, потолок растёт вместе с ними.
+
+Кроме осей по отдельности -- совместная квота шрифт × стиль из плана (IPF с
+маской). Без неё фаза 1 на шрифтах со всеми начертаниями выбирала обычный
+стиль «как обычно», и к концу квоту обычного было нечем отдать шрифтам,
+у которых только обычное начертание: остаток квот оказывался в клетках,
+которых нет (прогон вставал в фазе 2).
 """
 from __future__ import annotations
 
 import math
 from collections import Counter
-from typing import Dict, List, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
 
 from .state import BalanceState
 from .targets import Located, Targets
@@ -45,7 +53,8 @@ def apportion(shares: Sequence[float], total: int) -> List[int]:
 
 
 class Selector:
-    def __init__(self, targets: Targets, reference: BalanceState, n_lines: int, tolerance_pp: float = 1.0):
+    def __init__(self, targets: Targets, reference: BalanceState, n_lines: int, tolerance_pp: float = 1.0,
+                 font_style_plan: Optional[np.ndarray] = None):
         self.targets = targets
         self.reference = reference
         self.n_lines = n_lines
@@ -62,6 +71,12 @@ class Selector:
                 max(0, count - reference.counts[name][i])
                 for i, count in enumerate(apportion(axis.shares, total))
             ]
+        # совместная квота [font, style] генерируемых строк; None -- не ограничена
+        self._pair_quota: Optional[np.ndarray] = None
+        self._pair_count = np.zeros((len(targets.axes["font"].bins), len(targets.axes["style"].bins)), dtype=int)
+        if font_style_plan is not None:
+            flat = np.asarray(font_style_plan, dtype=float).ravel()
+            self._pair_quota = np.array(apportion((flat / flat.sum()).tolist(), n_lines)).reshape(self._pair_count.shape)
 
     def quota(self, axis: str) -> List[int]:
         return list(self._quota[axis])
@@ -89,6 +104,30 @@ class Selector:
         return all(self.reference.counts[axis][i] + generated[i] + k <= shares[i] * total + slack
                    for i, k in need.items())
 
+    def pair_remaining(self) -> Optional[np.ndarray]:
+        """Остаток совместной квоты [font, style]; None -- совместной квоты нет."""
+        if self._pair_quota is None:
+            return None
+        return np.clip(self._pair_quota - self._pair_count, 0, None)
+
+    @staticmethod
+    def _pair(located: Located) -> Optional[Tuple[int, int]]:
+        font, style = located.get("font"), located.get("style")
+        return (font[0], style[0]) if font and style else None
+
+    def recount_pairs(self, located_lines) -> None:
+        """Счётчики совместной квоты заново по всем принятым строкам: снапшот хранит
+        только счётчики по осям, и без пересчёта после продолжения прогона квота
+        шрифт x стиль начиналась бы с нуля."""
+        self._pair_count[:] = 0
+        for located in located_lines:
+            self._count_pair(located)
+
+    def _count_pair(self, located: Located) -> None:
+        pair = self._pair(located)
+        if pair is not None:
+            self._pair_count[pair] += 1
+
     @property
     def done(self) -> bool:
         if self.generated.n_lines >= self.n_lines:
@@ -99,6 +138,7 @@ class Selector:
         """Строка, принятая в прошлом запуске: засчитывается без проверки
         квот -- уже собранное не выбрасывается, даже если цель поменялась."""
         self.generated.add(located)
+        self._count_pair(located)
 
     def offer(self, located: Located) -> bool:
         """Принять строку, если она закрывает дефицит; иначе запомнить причину отказа."""
@@ -119,6 +159,14 @@ class Selector:
                     if not self._fits(axis, [i]):
                         self.blocked_bins[(axis, self.targets.axes[axis].bins[i])] += 1
                 return False
+        pair = self._pair(located)
+        if self._pair_quota is not None and pair is not None and self._pair_count[pair] >= self._pair_quota[pair]:
+            self.rejections["quota"] += 1
+            self.blocked_by["font_style"] += 1
+            font, style = self.targets.axes["font"].bins[pair[0]], self.targets.axes["style"].bins[pair[1]]
+            self.blocked_bins[("font_style", f"{font}/{style}")] += 1
+            return False
         self.generated.add(located)
+        self._count_pair(located)
         return True
 

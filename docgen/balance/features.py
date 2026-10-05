@@ -26,6 +26,10 @@ _NUMBER = re.compile(r"(?<![^\W_])\d+(?![^\W_])")
 # Хвосты имени шрифта в PDF после семейства: LiberationSans-BoldItalic,
 # TimesNewRomanPS-BoldMT, PTSerif-Regular.
 _STYLE_SUFFIX = re.compile(r"[-,].*$")
+# Дефис в самом имени семейства (Singfried-01-Regular): отрезается только последний суффикс.
+_LAST_SUFFIX = re.compile(r"[-,][^-,]*$")
+# Начертание, приклеенное к семейству без дефиса: FreeSerifBold, FreeSansBoldOblique.
+_GLUED_STYLE = re.compile(r"(?:bold|italic|oblique|regular|roman|book|medium)+$")
 _NON_ALNUM = re.compile(r"[^0-9a-z]")
 
 
@@ -90,14 +94,19 @@ def match_family(pdf_font_name: str, families: Iterable[str]) -> Optional[str]:
     """Имя шрифта из PDF -> семейство из списка или None (подмена, символьный
     шрифт LibreOffice и т.п.). Сравнение по буквам-цифрам без регистра, после
     отрезания стиля (`-BoldItalic`); хвосты PostScript-имён `PS`/`MT` тоже
-    допускаются (TimesNewRomanPS-BoldMT -> Times New Roman)."""
+    допускаются (TimesNewRomanPS-BoldMT -> Times New Roman), как и начертание без
+    дефиса (FreeSerifBold -> FreeSerif) и дефис в самом имени семейства
+    (Singfried-01-Regular -> Singfried-01)."""
     key = _family_key(_STYLE_SUFFIX.sub("", pdf_font_name))
     if not key:
         return None
-    for family in families:
-        family_key = _family_key(family)
-        if key in (family_key, family_key + "ps", family_key + "mt", family_key + "psmt"):
-            return family
+    keys = (key, _GLUED_STYLE.sub("", key),
+            _family_key(_LAST_SUFFIX.sub("", pdf_font_name)), _family_key(pdf_font_name))
+    for candidate in dict.fromkeys(k for k in keys if k):
+        for family in families:
+            family_key = _family_key(family)
+            if candidate in (family_key, family_key + "ps", family_key + "mt", family_key + "psmt"):
+                return family
     return None
 
 

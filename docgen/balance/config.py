@@ -94,6 +94,8 @@ class BalancerConfig:
     fonts: List[str] = field(default_factory=lambda: [
         "Liberation Sans", "Liberation Serif", "Liberation Mono", "Carlito", "PT Serif",
     ])
+    # шрифт, который не может нарисовать большую долю строк (нет цифр, знаков, букв), исключается до старта
+    font_max_unrenderable: float = 0.30
     size: SizeTarget = field(default_factory=SizeTarget)
     style: Dict[str, float] = field(default_factory=lambda: {
         "regular": 0.40, "italic": 0.25, "bold": 0.25, "bold_italic": 0.10,
@@ -157,7 +159,7 @@ def validate_balancer_config(cfg: BalancerConfig) -> None:
     for name in ("pages_per_document", "pages_per_batch"):
         if getattr(cfg, name) < 1:
             errors.append(f"balancer.{name} must be >= 1")
-    for name in ("phase_switch_yield", "phase2_min_yield", "underline"):
+    for name in ("phase_switch_yield", "phase2_min_yield", "underline", "font_max_unrenderable"):
         if not 0.0 <= getattr(cfg, name) <= 1.0:
             errors.append(f"balancer.{name} must be between 0 and 1")
     if cfg.phase_switch_yield <= 0:

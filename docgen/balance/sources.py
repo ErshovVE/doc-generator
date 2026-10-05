@@ -14,7 +14,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from ..config import AppConfig
 from ..convert import convert_docx_to_pdf
@@ -92,10 +92,12 @@ def ensure_pdfs(docs: List[SourceDoc], pdf_dir: Path, soffice: Optional[str],
     return sorted(ready + converted), errors
 
 
-def phase1_app_config(base: AppConfig, cfg: BalancerConfig, seed: Optional[int]) -> AppConfig:
+def phase1_app_config(base: AppConfig, cfg: BalancerConfig, seed: Optional[int],
+                      fonts: Optional[Sequence[str]] = None) -> AppConfig:
     """Настройки обычной генерации на время фазы 1 (общий config.yaml не
     меняется): 10-страничные документы, fake-контент, шрифты и кегли цели,
-    частый жирный/курсив, короткие абзацы, A3 в весах листа."""
+    частый жирный/курсив, короткие абзацы, A3 в весах листа. fonts -- шрифты
+    фазы 1 (по умолчанию все balancer.fonts)."""
     app = copy.deepcopy(base)
     gen = app.generation
     gen.n_documents = math.ceil(cfg.pages_per_batch / cfg.pages_per_document)
@@ -104,7 +106,7 @@ def phase1_app_config(base: AppConfig, cfg: BalancerConfig, seed: Optional[int])
     gen.paragraph_sentences_range = (1, 3)
     gen.seed = seed
     paragraph = app.style.paragraph
-    paragraph.font_choices = list(cfg.fonts)
+    paragraph.font_choices = list(cfg.fonts if fonts is None else fonts)
     paragraph.heading_font_choices = None
     paragraph.body_font_size_pt_range = tuple(cfg.size.range)
     paragraph.heading_font_size_pt_range = (cfg.size.plateau[1], cfg.size.range[1])

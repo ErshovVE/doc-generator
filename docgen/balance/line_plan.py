@@ -31,7 +31,7 @@ from .targets import Targets
 # Минимум символов вокруг числа в строке с буквами: число + пробел + слово.
 _ROOM_AROUND_NUMBER = 2
 _NUMBER_MARKS = "№%+"  # ставятся только к числу
-_MARKS_PER_LINE_WEIGHTS = ((1, 0.5), (2, 0.35), (3, 0.15))
+MARKS_PER_LINE_WEIGHTS = ((1, 0.5), (2, 0.35), (3, 0.15))
 _MAX_MARKS_PER_LINE = 4.0  # потолок среднего числа знаков в длинной строке при адаптации
 # Один заказ знака ставит в строку не один символ: скобка/«ёлочки» -- пару («(» и «)»), кавычка -- два символа.
 _PAIR_CLOSERS = {"(": ")", "[": "]", "«": "»", "{": "}", "<": ">"}
@@ -85,6 +85,9 @@ def _joint_cells(selector: Selector, targets: Targets, mask: np.ndarray, n: int,
     """n клеток систематической выборкой по совместной цели: точки
     (u + k) / n на накопленной сумме в порядке font, style, size, length --
     шрифт и стиль выходят точно (±1), остальные оси -- без смещения."""
+    pairs = selector.pair_remaining()
+    if pairs is not None:
+        mask = mask & (pairs > 0)[:, :, None, None]  # шрифт × стиль с исчерпанной совместной квотой не заказываем
     joint, _ = ipf([_shares(selector, axis) for axis in JOINT_AXES], mask)
     total = joint.sum()
     if not np.isfinite(total) or total <= 0 or n <= 0:
@@ -148,7 +151,7 @@ def _marks_per_long_line(orders: float, lines_left: float, punctuated: Sequence[
 
 def _draw_k(mean: Optional[float], rng: random.Random) -> int:
     if mean is None:
-        return rng.choices(*zip(*_MARKS_PER_LINE_WEIGHTS))[0]
+        return rng.choices(*zip(*MARKS_PER_LINE_WEIGHTS))[0]
     whole = int(mean)
     return whole + (1 if rng.random() < mean - whole else 0)
 
