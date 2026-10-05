@@ -3,6 +3,7 @@ from __future__ import annotations
 import random
 from collections import Counter
 
+import numpy as np
 import pytest
 
 from docgen.balance.alphabet import DIGITS, EN_LOWER, PUNCT, RU_LOWER
@@ -235,3 +236,21 @@ def test_joint_font_style_quota_keeps_regular_for_regular_only_fonts():
     regular = list(targets.axes["style"].bins).index("regular")
     assert selector.pair_remaining()[0, regular] == 0
     assert selector.pair_remaining()[1, regular] == 50
+
+
+def test_joint_quota_counts_are_rebuilt_after_resume():
+    """Продолжение из снапшота: счётчики шрифт x стиль пересчитываются по принятым строкам,
+    иначе после перезапуска полные шрифты снова разбирали бы обычный стиль."""
+    from docgen.balance.selector import Selector
+    from docgen.balance.state import BalanceState
+
+    cfg = BalancerConfig(fonts=["Liberation Sans", "Liberation Serif"])
+    targets = build_targets(cfg)
+    plan = np.full((2, 4), 1 / 8)
+    selector = Selector(targets, BalanceState.empty(targets), 80, font_style_plan=plan)
+    accepted = [{"font": [0], "style": [0]}] * 7 + [{"font": [1], "style": [2]}] * 3
+
+    selector.recount_pairs(iter(accepted))
+
+    assert selector.pair_remaining()[0, 0] == 3
+    assert selector.pair_remaining()[1, 2] == 7

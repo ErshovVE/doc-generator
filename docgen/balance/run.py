@@ -496,6 +496,9 @@ def restore_generated(run: Run) -> None:
         count_chars(run.selector.generated, record["text"])
         add_length(run.length_phase, "restored" if record.get("phase") is None else str(record["phase"]),
                    located["length"], n_bins)
+    if checkpoint:  # шрифт x стиль в снапшоте нет -- по всему meta.jsonl
+        run.selector.recount_pairs(run.targets.locate(meta_features(record))
+                                   for record in run.writer.meta_records())
     run.progress = Progress(run.cfg.n_lines, run.selector.generated.n_lines)
     if run.selector.generated.n_lines:
         how = "from snapshot" if checkpoint else "read from meta.jsonl"

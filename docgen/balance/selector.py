@@ -115,6 +115,14 @@ class Selector:
         font, style = located.get("font"), located.get("style")
         return (font[0], style[0]) if font and style else None
 
+    def recount_pairs(self, located_lines) -> None:
+        """Счётчики совместной квоты заново по всем принятым строкам: снапшот хранит
+        только счётчики по осям, и без пересчёта после продолжения прогона квота
+        шрифт x стиль начиналась бы с нуля."""
+        self._pair_count[:] = 0
+        for located in located_lines:
+            self._count_pair(located)
+
     def _count_pair(self, located: Located) -> None:
         pair = self._pair(located)
         if pair is not None:
