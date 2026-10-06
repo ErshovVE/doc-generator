@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -15,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from .alphabet import PUNCT
+from .degrade import DEFAULT_INK, DEFAULT_PAPER, DEFAULT_POST, PHASES, build_effect, spec_errors
 
 STYLE_KEYS = ("regular", "italic", "bold", "bold_italic")
 LANG_KEYS = ("ru", "en", "none")
@@ -72,6 +74,19 @@ class AlphabetTarget:
 
 
 @dataclass
+class DegradeTarget:
+    # Доля страниц с дефектами печати и сканирования (Augraphy, docgen/balance/degrade.py) до нарезки строк;
+    # 0 -- выключено, Augraphy тогда не нужна.
+    page_share: float = 0.0
+    # Строка, у которой после порчи контраст текст/фон ниже этого (уровни яркости 0-255), берётся с чистой страницы.
+    min_contrast: float = 25.0
+    # Эффекты по фазам Augraphy: {name, p, params} или {one_of: [...], p}; по умолчанию -- набор из degrade.py.
+    ink: List[Dict[str, Any]] = field(default_factory=lambda: copy.deepcopy(DEFAULT_INK))
+    paper: List[Dict[str, Any]] = field(default_factory=lambda: copy.deepcopy(DEFAULT_PAPER))
+    post: List[Dict[str, Any]] = field(default_factory=lambda: copy.deepcopy(DEFAULT_POST))
+
+
+@dataclass
 class BalancerConfig:
     n_lines: int = 10000
     reference: Optional[str] = None  # dataset.tsv | balance_state.json
@@ -106,6 +121,7 @@ class BalancerConfig:
     numbers: NumbersTarget = field(default_factory=NumbersTarget)
     punctuation: PunctuationTarget = field(default_factory=PunctuationTarget)
     alphabet: AlphabetTarget = field(default_factory=AlphabetTarget)
+    degrade: DegradeTarget = field(default_factory=DegradeTarget)
 
 
 def _overlay(instance: Any, data: Optional[Dict[str, Any]], path: str) -> Any:
@@ -143,6 +159,39 @@ def _check_range(name: str, outer: Tuple[float, float], inner: Tuple[float, floa
         errors.append(f"balancer.{name}.range must be [min, max] with min < max, got {list(outer)}")
     if not lo <= inner[0] < inner[1] <= hi:
         errors.append(f"balancer.{name}.plateau must lie inside range {list(outer)}, got {list(inner)}")
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _check_degrade(degrade: DegradeTarget, errors: List[str]) -> None:
+    if not _is_number(degrade.page_share) or not 0 <= degrade.page_share <= 1:
+        errors.append(f"balancer.degrade.page_share must be a number between 0 and 1, got {degrade.page_share!r}")
+        return
+    if not _is_number(degrade.min_contrast) or degrade.min_contrast < 0:
+        errors.append(f"balancer.degrade.min_contrast must be a number >= 0, got {degrade.min_contrast!r}")
+    shape_errors = []
+    for phase in PHASES:
+        specs = getattr(degrade, phase)
+        if not isinstance(specs, list):
+            shape_errors.append(f"balancer.degrade.{phase} must be a list of effects, got {specs!r}")
+            continue
+        for i, spec in enumerate(specs):
+            shape_errors += spec_errors(spec, f"balancer.degrade.{phase}[{i}]")
+    errors += shape_errors
+    if shape_errors or not degrade.page_share > 0:
+        return
+    # эффекты собираются сразу: опечатка в имени или параметре -- ошибка до старта, а не на тысячной странице
+    for phase in PHASES:
+        for spec in getattr(degrade, phase):
+            try:
+                build_effect(spec)
+            except ImportError:
+                errors.append("balancer.degrade.page_share > 0 needs augraphy (pip install augraphy)")
+                return
+            except (TypeError, ValueError) as e:
+                errors.append(f"balancer.degrade.{phase}: {e}")
 
 
 def validate_balancer_config(cfg: BalancerConfig) -> None:
@@ -199,6 +248,8 @@ def validate_balancer_config(cfg: BalancerConfig) -> None:
         errors.append("balancer.alphabet.char_floor must be in (0, 1], caps_line_share in [0, 1]")
     if cfg.alphabet.file and not Path(cfg.alphabet.file).is_file():
         errors.append(f"balancer.alphabet.file not found: {cfg.alphabet.file}")
+
+    _check_degrade(cfg.degrade, errors)
 
     if errors:
         raise ValueError("invalid balancer config:\n" + "\n".join(f"  - {e}" for e in errors))

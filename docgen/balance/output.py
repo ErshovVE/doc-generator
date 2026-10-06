@@ -244,6 +244,7 @@ class DatasetWriter:
             "size": f.size, "style": f.style, "length": f.length, "lang": f.lang,
             "number_digits": list(f.number_digits), "phase": phase, "batch": batch,
             "source": source, "page": candidate.page, "width": width, "height": height,
+            "degraded": candidate.degraded,
         }
         size = (width, height) if self.append_crop_size else None
         self._pending.append((future, absolute, dataset_line(relative, candidate.text, size),
