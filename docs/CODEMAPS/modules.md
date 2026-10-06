@@ -1,4 +1,4 @@
-<!-- Generated: 2026-10-01 | Files scanned: 69 py (docgen, 24 in balance/) | Token estimate: ~1250 -->
+<!-- Generated: 2026-10-06 | Files scanned: 69 py (docgen, 24 in balance/) | Token estimate: ~1280 -->
 # Modules (backend map; no frontend in this repo)
 
 ## CLIs (python -m ...)
@@ -62,7 +62,8 @@ feasibility.py planner.py  width mask (font×style×size×length), IPF joint tar
 selector.py            Selector.offer: accept a line only if no axis quota overflows; blocked_bins diagnostics
 line_plan.py           plan_specs → LineSpec[] (cells, lang, numbers, marks, rare chars); punctuation.py placement
 line_text.py line_pages.py  spec → text; one-line paragraphs → docx (A3 landscape); alphabet.py roman.py
-sources.py extract.py  docx/PDF discovery + batches; pdf_extract wrapper, page candidates (process pool)
+sources.py extract.py  docx/PDF discovery + batches; pdf_extract wrapper, page candidates (process pool);
+                       page degradation via ocr_markup backend/degrade.py (check_degrade_effects at start)
 output.py checkpoint.py unique.py  DatasetWriter (tsv/meta/webp, per-PDF transaction), snapshot.json, UniqueTexts
 run.py html_report.py timing.py    phase loop, harvest, report; balance_report.html; stage timing, runs.jsonl
 

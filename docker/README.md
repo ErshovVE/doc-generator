@@ -242,6 +242,12 @@ docker compose run --rm sandbox python -m pytest -q
 ## OCR line balancer (`balancer` service)
 
 `docker compose --profile balancer run --rm balancer --n-lines 20000 --parallel 4` runs
-`python -m docgen.balance` in the same image (LibreOffice Writer + Liberation/Carlito/PT fonts). The sibling
-`ocr_markup` checkout is mounted read-only at `/ocr_markup` (`OCR_MARKUP_PATH`), the balancer imports its
-`backend/pdf_extract.py`; output goes to `./out/balance` on the host. See `docs/BALANCER.md`.
+`python -m docgen.balance` in its own image stage (`target: balancer` in `docker/Dockerfile`): the sandbox plus
+more free Cyrillic font families from Debian (DejaVu extra, FreeFont, Noto, IBM Plex -- from `contrib`, which the
+stage enables -- CMU, Roboto, Open Sans) and `libgl1`/`libglib2.0-0` for opencv-python, which Augraphy needs for
+page degradation (`balancer.degrade`). Extra font files from `./data/fonts` are mounted into
+`/usr/local/share/fonts/docgen`. The sibling `ocr_markup` checkout is mounted read-only at `/ocr_markup`
+(`OCR_MARKUP_PATH`); the balancer imports its `backend/pdf_extract.py` and, with degradation on,
+`backend/degrade.py`. Output goes to `./out/balance` on the host. See `docs/BALANCER.md`.
+
+Rebuild after a dependency change (e.g. `requirements.txt`): `docker compose --profile balancer build balancer`.
