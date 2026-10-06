@@ -7,7 +7,8 @@
 косая черта -- внутри пары слов, №/%/+ -- у числа, апостроф -- в английском
 (it's), ={}<> -- парой вокруг слов, @ _ \\ ^ -- внутри пары слов, = & -- между словами,
 * ° -- после слова/числа, # $ ± ~ -- перед словом/числом. Изредка -- сочетание знаков
-(?!, ..., »!) или случайная кучка из 2-3 знаков в любом месте.
+(?!, ..., »!) или случайная кучка из 2-3 знаков в любом месте. Отдельно -- отточие
+(add_leader): ряд точек перед последним словом или числом, как в оглавлении.
 """
 from __future__ import annotations
 
@@ -34,6 +35,9 @@ PREFIX_MARKS = "#$±~"  # перед словом или числом
 COMBOS = ("?!", "!?", "!!", "?..", "!..", ":—", ",—", "»!", "»?", "»,", ").", "),", "?»", "!»", ".»", "\".")
 ELLIPSIS = "..."  # три точки подряд: модель должна уметь их выдать; символа «…» в словаре нет
 CLUSTER_CHARS = PUNCT  # кучка -- любые знаки алфавита
+LEADER_MIN, LEADER_MAX = 4, 60  # отточие: столько точек, сколько нарисовано (метка = картинка)
+LEADER_AT_END_SHARE = 0.2  # отточие в конце строки («Подпись ........»), остальные -- перед последним словом
+LEADER_SPACE_SHARE = 0.5  # пробел между отточием и словом с каждой стороны: бывает и «Введение.....3»
 
 
 _NUMBER_WORD = re.compile(r"(№ |\+)?\d+%?")
@@ -165,3 +169,19 @@ def decorate(words: Sequence[str], lang: str, marks: Sequence[str], combo: Optio
     if result and cluster:
         _cluster(result, rng)
     return " ".join(result), skipped
+
+
+def add_leader(text: str, length: Tuple[int, int], rng: random.Random, numbered: bool = False) -> Optional[str]:
+    """Отточие, как в оглавлении: «Общие положения .......... 12». Точек столько, чтобы
+    строка попала в бин длины; None -- не помещается даже LEADER_MIN. numbered -- последнее
+    слово строки -- номер страницы, точки всегда перед ним."""
+    head, _, tail = text.rpartition(" ")
+    if not head or not numbered and rng.random() < LEADER_AT_END_SHARE:
+        head, tail = text, ""
+    left = " " if rng.random() < LEADER_SPACE_SHARE else ""
+    right = " " if tail and rng.random() < LEADER_SPACE_SHARE else ""
+    fixed = len(head) + len(left) + len(right) + len(tail)
+    lo, hi = max(LEADER_MIN, length[0] - fixed), min(LEADER_MAX, length[1] - fixed)
+    if lo > hi:
+        return None
+    return head + left + "." * rng.randint(lo, hi) + right + tail
