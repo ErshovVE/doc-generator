@@ -21,7 +21,7 @@ from typing import List, Optional
 from ..config import load_config
 from .config import load_balancer_config, validate_balancer_config
 from .alphabet import load_alphabet
-from .extract import load_pdf_extract
+from .extract import check_degrade_effects, load_pdf_extract
 from .fonts import font_summary, probe_fonts, skip_sparse
 from .run import check_plan, generate, ingest_existing, load_start, log, make_run, restore_generated, write_report, write_state
 from .targets import build_targets
@@ -83,6 +83,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     pdf_extract = None if args.report_only else load_pdf_extract(cfg.ocr_markup_path)
+    degrade_errors = [] if args.report_only else check_degrade_effects(cfg.degrade)
+    if degrade_errors:
+        log("ABORT - " + "; ".join(degrade_errors))
+        return 2
     run = make_run(cfg, load_config(args.config), targets, reference, pdf_extract, args.parallel, args.seed,
                    use_snapshot=not args.no_snapshot, fonts=fonts)
     started, clock = datetime.now(), time.monotonic()

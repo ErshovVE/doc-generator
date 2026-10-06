@@ -23,7 +23,6 @@ from typing import Deque, Iterator, List, Optional, Sequence, Tuple
 import numpy as np
 
 from .config import DegradeTarget
-from .degrade import GeometryChangedError, degrade_page, legible
 from .features import LineFeatures, text_features, with_style
 
 RENDER_DPI = 200  # как PDF_RENDER_DPI в ocr_markup: кропы того же масштаба
@@ -37,6 +36,7 @@ _GARBAGE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd\ue000-\uf8ff\ud800-
 
 _degrade_failure_reported = False  # первый сбой Augraphy в процессе печатается целиком, дальше -- только счётчик
 _LOADED_ROOT: Optional[str] = None  # откуда импортирован pdf_extract: процессы пула импортируют его оттуда же
+_degrade_layer: Optional[ModuleType] = None  # ocr_markup backend/degrade.py (порча страниц), если есть
 
 
 def ocr_markup_root() -> str:
@@ -59,8 +59,38 @@ def load_pdf_extract(ocr_markup_path: str) -> ModuleType:
     if not hasattr(module, "extract_page_text_lines"):
         raise ImportError(f"{root}: ocr_markup is too old -- pdf_extract.extract_page_text_lines is required")
     _use_ocr_markup_normalization(root)
+    _load_degrade_layer()
     _LOADED_ROOT = str(root)
     return module
+
+
+def _load_degrade_layer() -> None:
+    """Порча страниц -- слой ocr_markup (backend/degrade.py); в старом ocr_markup его нет,
+    тогда balancer.degrade включить нельзя (check_degrade_effects)."""
+    global _degrade_layer
+    try:
+        _degrade_layer = importlib.import_module("backend.degrade")
+    except ModuleNotFoundError as error:
+        if error.name != "backend.degrade":
+            raise
+        _degrade_layer = None
+
+
+def _degrade_options(degrade: DegradeTarget):
+    options = _degrade_layer.DegradeOptions(page_share=degrade.page_share, min_contrast=degrade.min_contrast)
+    if degrade.effects is not None:
+        options.effects = degrade.effects
+    return options
+
+
+def check_degrade_effects(degrade: DegradeTarget) -> List[str]:
+    """Ошибки balancer.degrade, которые видны только после загрузки ocr_markup (вызывать после
+    load_pdf_extract): слой есть, Augraphy стоит, эффекты собираются."""
+    if degrade.page_share <= 0:
+        return []
+    if _degrade_layer is None:
+        return [f"balancer.degrade.page_share > 0 needs ocr_markup with backend/degrade.py ({_LOADED_ROOT})"]
+    return [f"balancer.degrade.effects: {e}" for e in _degrade_layer.effects_errors(_degrade_options(degrade).effects)]
 
 
 def _use_ocr_markup_normalization(root: Path) -> None:
@@ -125,16 +155,15 @@ def _crop(image: np.ndarray, box: Sequence[Sequence[float]]) -> np.ndarray:
 
 def _degraded(image: np.ndarray, degrade: Optional[DegradeTarget], rng: random.Random,
               rejected: Counter) -> Optional[np.ndarray]:
-    """Испорченная копия страницы или None (страница не выпала или Augraphy упала).
-    rng тратится только при включённой деградации: прогоны без неё не меняются."""
+    """Испорченная копия страницы или None (порча выключена, страница не выпала или Augraphy упала).
+    rng тратится только при включённой порче: прогоны без неё не меняются."""
     global _degrade_failure_reported
-    if degrade is None or degrade.page_share <= 0 or rng.random() >= degrade.page_share:
+    if degrade is None or degrade.page_share <= 0:
         return None
-    seed = rng.getrandbits(32)
     try:
-        return degrade_page(image, degrade.ink, degrade.paper, degrade.post, seed)
-    except GeometryChangedError:
-        raise  # эффект сдвинул геометрию -- ошибка конфига, а не одной страницы
+        return _degrade_layer.maybe_degrade_page(image, _degrade_options(degrade), rng)
+    except _degrade_layer.GeometryChangedError:
+        raise  # эффект сдвинул геометрию -- ошибка набора эффектов, а не одной страницы
     except Exception:  # noqa: BLE001 -- внутренние сбои Augraphy/numba: страница остаётся чистой, сбой виден в отчёте
         rejected["degrade_failed_pages"] += 1
         if not _degrade_failure_reported:
@@ -162,11 +191,12 @@ def page_candidates(
             rejected[reason] += 1
             continue
         degraded = False
-        noisy_crop = None if noisy is None else _crop(noisy, line.box)
-        if noisy_crop is not None and not np.array_equal(noisy_crop, crop):  # равны -- ни один эффект не задел строку
-            if legible(crop, noisy_crop, degrade.min_contrast):
+        if noisy is not None:
+            noisy_crop = _crop(noisy, line.box)
+            choice = _degrade_layer.choose_crop(crop, noisy_crop, degrade.min_contrast)  # None -- строку не задело
+            if choice:
                 crop, degraded = noisy_crop, True
-            else:
+            elif choice is False:
                 rejected["degrade_illegible_kept_clean"] += 1  # строка не отброшена: берётся чистый кроп
         style = line.style
         features = with_style(

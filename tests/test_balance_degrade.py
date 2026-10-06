@@ -1,3 +1,7 @@
+"""balancer.degrade: связка балансировщика со слоем порчи ocr_markup (backend/degrade.py).
+
+Сама порча и проверка читаемости строки тестируются в ocr_markup; здесь -- конфиг, вызов на
+странице, счётчики и один сквозной прогон с настоящим ocr_markup."""
 from __future__ import annotations
 
 import random
@@ -9,88 +13,64 @@ import numpy as np
 import pytest
 
 from docgen.balance import extract as extract_module
-from docgen.balance.config import BalancerConfig, DegradeTarget, validate_balancer_config
-from docgen.balance.degrade import GeometryChangedError, legible
+from docgen.balance.config import (
+    BalancerConfig,
+    DegradeTarget,
+    validate_balancer_config,
+)
 
 OCR_MARKUP = Path(__file__).resolve().parents[2] / "ocr_markup"
+HAS_OCR_MARKUP = (OCR_MARKUP / "backend" / "degrade.py").exists()
 
 
-def _line(height: int = 40, width: int = 300, ink: int = 0, paper: int = 255) -> np.ndarray:
-    """Строка с «буквами» -- вертикальными штрихами цвета ink на фоне paper."""
-    image = np.full((height, width, 3), paper, np.uint8)
-    for x in range(10, width - 10, 12):
-        image[8:height - 8, x:x + 4] = ink
+class _GeometryChanged(ValueError):
+    pass
+
+
+def _line() -> np.ndarray:
+    image = np.full((40, 300, 3), 255, np.uint8)
+    for x in range(10, 290, 12):
+        image[8:32, x:x + 4] = 0
     return image
 
 
-# --- проверка читаемости ------------------------------------------------------
+def _fake_layer(degraded_page, choice=True):
+    """Подделка backend.degrade: maybe_degrade_page берёт из rng столько же, сколько настоящий."""
+    def maybe_degrade_page(image, options, rng):
+        rng.random()
+        rng.getrandbits(32)
+        return degraded_page(image)
 
-def test_legible_accepts_same_and_mildly_noisy_line():
-    clean = _line()
-    noisy = np.clip(clean.astype(int) + np.random.default_rng(0).integers(-20, 20, clean.shape), 0, 255)
-    assert legible(clean, clean, 25)
-    assert legible(clean, noisy.astype(np.uint8), 25)
-
-
-def test_legible_rejects_washed_out_text():
-    clean = _line()
-    washed = np.full_like(clean, 255)
-    washed[clean < 128] = 240  # текст почти слился с фоном
-    assert not legible(clean, washed, 25)
-
-
-def test_legible_rejects_blob_over_letters():
-    clean = _line()
-    blob = clean.copy()
-    blob[:, 100:200] = 0  # пятно закрыло треть строки
-    assert not legible(clean, blob, 25)
+    return SimpleNamespace(
+        DegradeOptions=lambda page_share, min_contrast: SimpleNamespace(page_share=page_share, effects={}),
+        maybe_degrade_page=maybe_degrade_page,
+        choose_crop=lambda clean, noisy, min_contrast: None if np.array_equal(clean, noisy) else choice,
+        GeometryChangedError=_GeometryChanged,
+        effects_errors=lambda effects: [],
+    )
 
 
-def test_legible_rejects_one_erased_or_blotted_word_in_a_long_line():
-    clean = _line(width=1200)
-    erased, blotted = clean.copy(), clean.copy()
-    erased[:, 600:640] = 255  # белая полоса стёрла одно «слово»: по всей строке пропало ~3 % текста
-    blotted[:, 600:640] = 0
-    assert not legible(clean, erased, 25)
-    assert not legible(clean, blotted, 25)
-
-
-def test_legible_handles_light_text_on_dark_background():
-    clean = _line(ink=255, paper=30)
-    assert legible(clean, clean, 25)
-    washed = clean.copy()
-    washed[clean > 128] = 50  # светлый текст потемнел до фона
-    assert not legible(clean, washed, 25)
-
-
-def test_legible_compares_tiny_crops_pixelwise():
-    dash = np.full((20, 20, 3), 255, np.uint8)
-    dash[9:11, 4:16] = 0  # меньше 10 пикселей фона или текста не бывает -- но тут текста 24 px, фона много
-    dot = np.full((6, 6, 3), 255, np.uint8)
-    dot[2:4, 2:4] = 0  # 4 пикселя текста: сравнение попиксельное
-    assert legible(dot, dot, 25)
-    assert not legible(dot, np.zeros_like(dot), 25)
-
-
-# --- page_candidates с поддельным pdf_extract --------------------------------
-
-def _fake_extract(page_image: np.ndarray):
+def _fake_extract():
     box = [[0, 0], [300, 0], [300, 40], [0, 40]]
     style = SimpleNamespace(font_name="Carlito-Regular", font_size=12.0, bold=False, italic=False)
     line = SimpleNamespace(text="Hello world", box=box, style=style)
-    return SimpleNamespace(render_page=lambda page, dpi: page_image.copy(),
+    return SimpleNamespace(render_page=lambda page, dpi: _line(),
                            extract_page_text_lines=lambda page, width, height, rng=None: [line])
 
 
-def _candidates(monkeypatch, degraded_page, degrade: DegradeTarget = DegradeTarget(page_share=1.0),
-                rng: random.Random = None):
-    if degraded_page is not None:
-        monkeypatch.setattr(extract_module, "degrade_page", degraded_page)
+def _candidates(monkeypatch, layer, degrade=DegradeTarget(page_share=1.0), rng=None):
+    monkeypatch.setattr(extract_module, "_degrade_layer", layer)
     rejected: Counter = Counter()
-    found = extract_module.page_candidates(None, 0, _fake_extract(_line()), ["Carlito"], rng or random.Random(0),
+    found = extract_module.page_candidates(None, 0, _fake_extract(), ["Carlito"], rng or random.Random(0),
                                            rejected, degrade)
     return found, rejected
 
+
+def _noisy(image):
+    return np.clip(image.astype(int) - 12, 0, 255).astype(np.uint8)
+
+
+# --- вызов на странице --------------------------------------------------------
 
 def test_degradation_off_does_not_touch_rng_or_crops(monkeypatch):
     rng = random.Random(5)
@@ -101,64 +81,36 @@ def test_degradation_off_does_not_touch_rng_or_crops(monkeypatch):
 
 
 def test_crop_comes_from_degraded_page_when_legible(monkeypatch):
-    noise = np.random.default_rng(1).integers(-15, 15, _line().shape)
-    noisy = np.clip(_line().astype(int) + noise, 0, 255).astype(np.uint8)
-    found, rejected = _candidates(monkeypatch, lambda image, *a, **k: noisy)
-    assert found[0].degraded and np.array_equal(found[0].crop, noisy) and not rejected
+    found, rejected = _candidates(monkeypatch, _fake_layer(_noisy))
+    assert found[0].degraded and np.array_equal(found[0].crop, _noisy(_line())) and not rejected
 
 
 def test_untouched_line_is_not_flagged_degraded(monkeypatch):
-    found, _ = _candidates(monkeypatch, lambda image, *a, **k: image.copy())
-    assert not found[0].degraded
+    found, rejected = _candidates(monkeypatch, _fake_layer(lambda image: image.copy()))
+    assert not found[0].degraded and not rejected
 
 
 def test_illegible_line_keeps_clean_crop(monkeypatch):
-    found, rejected = _candidates(monkeypatch, lambda image, *a, **k: np.full_like(image, 255))
+    found, rejected = _candidates(monkeypatch, _fake_layer(_noisy, choice=False))
     assert not found[0].degraded and np.array_equal(found[0].crop, _line())
     assert rejected == {"degrade_illegible_kept_clean": 1}
 
 
 def test_augraphy_crash_keeps_page_clean_but_geometry_error_stops(monkeypatch):
-    def crash(*args, **kwargs):
+    def crash(image):
         raise RuntimeError("numba typing failed")
 
-    found, rejected = _candidates(monkeypatch, crash)
+    found, rejected = _candidates(monkeypatch, _fake_layer(crash))
     assert not found[0].degraded and rejected == {"degrade_failed_pages": 1}
 
-    def resize(*args, **kwargs):
-        raise GeometryChangedError("changed")
+    def resize(image):
+        raise _GeometryChanged("changed")
 
-    with pytest.raises(GeometryChangedError):
-        _candidates(monkeypatch, resize)
-
-
-# --- порча страницы (нужна Augraphy) -----------------------------------------
-
-def test_degrade_page_keeps_geometry_is_seeded_and_restores_global_rng():
-    pytest.importorskip("augraphy")
-    from docgen.balance.degrade import DEFAULT_INK, DEFAULT_PAPER, DEFAULT_POST, degrade_page
-
-    page = np.tile(_line(60, 400), (6, 1, 1))
-    random.seed(123)
-    expected_next = random.random()
-    random.seed(123)
-
-    first = degrade_page(page, DEFAULT_INK, DEFAULT_PAPER, DEFAULT_POST, seed=7)
-
-    assert random.random() == expected_next  # глобальный random остальной генерации не сбит
-    assert first.shape == page.shape and first.dtype == np.uint8
+    with pytest.raises(_GeometryChanged):
+        _candidates(monkeypatch, _fake_layer(resize))
 
 
-def test_degrade_page_rejects_geometric_effects():
-    pytest.importorskip("augraphy")
-    from docgen.balance.degrade import degrade_page
-
-    page = np.tile(_line(60, 400), (4, 1, 1))
-    with pytest.raises(GeometryChangedError):
-        degrade_page(page, [], [], [{"name": "Squish", "p": 1.0, "params": {"squish_direction": 0}}], seed=1)
-
-
-# --- конфиг -------------------------------------------------------------------
+# --- конфиг и проверка после загрузки ocr_markup ------------------------------
 
 def _config_error(degrade: DegradeTarget) -> str:
     with pytest.raises(ValueError) as error:
@@ -171,23 +123,24 @@ def test_degrade_is_off_by_default_and_valid():
     assert BalancerConfig().degrade.page_share == 0.0
 
 
-def test_config_checks_effect_shapes_without_augraphy():
+def test_config_checks_numbers_and_effects_shape():
     assert "degrade.page_share" in _config_error(DegradeTarget(page_share=1.5))
     assert "degrade.page_share" in _config_error(DegradeTarget(page_share=True))
-    assert "must be a list" in _config_error(DegradeTarget(ink=None))
-    assert "must be a mapping" in _config_error(DegradeTarget(post=["Jpeg"]))
-    assert "between 0 and 1" in _config_error(DegradeTarget(post=[{"name": "Jpeg", "p": 2}]))
-    assert "either 'name' or 'one_of'" in _config_error(DegradeTarget(post=[{"name": "Jpeg", "one_of": []}]))
-    assert "is ignored" in _config_error(DegradeTarget(post=[{"one_of": [{"name": "Jpeg", "p": 0.5}]}]))
+    assert "degrade.min_contrast" in _config_error(DegradeTarget(min_contrast=-1))
+    assert "degrade.effects" in _config_error(DegradeTarget(effects=["Jpeg"]))
 
 
-def test_config_builds_effects_when_enabled():
-    pytest.importorskip("augraphy")
-    assert "NoSuchEffect" in _config_error(DegradeTarget(page_share=0.5, ink=[{"name": "NoSuchEffect", "p": 0.5}]))
-    validate_balancer_config(BalancerConfig(degrade=DegradeTarget(page_share=0.5)))  # набор по умолчанию собирается
+def test_check_degrade_effects_needs_the_ocr_markup_layer(monkeypatch):
+    monkeypatch.setattr(extract_module, "_degrade_layer", None)
+    assert extract_module.check_degrade_effects(DegradeTarget()) == []  # выключено -- слой не нужен
+    assert "backend/degrade.py" in extract_module.check_degrade_effects(DegradeTarget(page_share=0.5))[0]
 
+    layer = _fake_layer(_noisy)
+    layer.effects_errors = lambda effects: ["нет такого эффекта Augraphy: 'Nope'"]
+    monkeypatch.setattr(extract_module, "_degrade_layer", layer)
+    assert extract_module.check_degrade_effects(DegradeTarget(page_share=0.5)) == [
+        "balancer.degrade.effects: нет такого эффекта Augraphy: 'Nope'"]
 
-# --- отчёт --------------------------------------------------------------------
 
 def test_degrade_counters_are_not_rejections():
     from docgen.balance.run import rejections
@@ -197,21 +150,27 @@ def test_degrade_counters_are_not_rejections():
     assert rejections(run) == {"quota": 2, "filler": 1}
 
 
-# --- настоящий PDF ------------------------------------------------------------
+# --- настоящий ocr_markup ------------------------------------------------------
 
-@pytest.mark.skipif(not (OCR_MARKUP / "backend" / "pdf_extract.py").exists(), reason="ocr_markup not checked out")
-def test_pdf_candidates_take_crops_from_degraded_page(tmp_path: Path):
+@pytest.mark.skipif(not HAS_OCR_MARKUP, reason="ocr_markup with backend/degrade.py not checked out")
+def test_pdf_candidates_with_the_real_ocr_markup_layer(tmp_path: Path):
     pytest.importorskip("augraphy")
     from test_balance_pipeline import _styled_pdf
 
-    from docgen.balance.extract import load_pdf_extract, pdf_candidates
+    from docgen.balance.extract import (
+        check_degrade_effects,
+        load_pdf_extract,
+        pdf_candidates,
+    )
 
     pdf_path = tmp_path / "doc.pdf"
     pdf_path.write_bytes(_styled_pdf([("Bold line 2024", "Carlito-Bold", 12, 340),
                                       ("Second line", "Carlito-Regular", 12, 280)]))
     extract = load_pdf_extract(str(OCR_MARKUP))
-    jpeg_only = DegradeTarget(page_share=1.0, ink=[], paper=[],
-                              post=[{"name": "Jpeg", "p": 1.0, "params": {"quality_range": [30, 40]}}])
+    jpeg_only = DegradeTarget(page_share=1.0, effects={
+        "post": [{"name": "Jpeg", "p": 1.0, "params": {"quality_range": [30, 40]}}]})
+    assert check_degrade_effects(jpeg_only) == []
+    assert check_degrade_effects(DegradeTarget(page_share=0.5)) == []  # набор по умолчанию ocr_markup собирается
 
     clean = list(pdf_candidates(pdf_path, extract, ["Carlito"], random.Random(0), Counter()))
     noisy = list(pdf_candidates(pdf_path, extract, ["Carlito"], random.Random(0), Counter(), jpeg_only))

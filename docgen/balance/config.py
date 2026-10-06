@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 
-import copy
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -16,7 +15,6 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from .alphabet import PUNCT
-from .degrade import DEFAULT_INK, DEFAULT_PAPER, DEFAULT_POST, PHASES, build_effect, spec_errors
 
 STYLE_KEYS = ("regular", "italic", "bold", "bold_italic")
 LANG_KEYS = ("ru", "en", "none")
@@ -75,15 +73,14 @@ class AlphabetTarget:
 
 @dataclass
 class DegradeTarget:
-    # Доля страниц с дефектами печати и сканирования (Augraphy, docgen/balance/degrade.py) до нарезки строк;
-    # 0 -- выключено, Augraphy тогда не нужна.
+    # Доля страниц с дефектами печати и сканирования до нарезки строк; 0 -- выключено.
+    # Сам слой -- ocr_markup backend/degrade.py (Augraphy), тот же, что у /run degrade_*.
     page_share: float = 0.0
     # Строка, у которой после порчи контраст текст/фон ниже этого (уровни яркости 0-255), берётся с чистой страницы.
     min_contrast: float = 25.0
-    # Эффекты по фазам Augraphy: {name, p, params} или {one_of: [...], p}; по умолчанию -- набор из degrade.py.
-    ink: List[Dict[str, Any]] = field(default_factory=lambda: copy.deepcopy(DEFAULT_INK))
-    paper: List[Dict[str, Any]] = field(default_factory=lambda: copy.deepcopy(DEFAULT_PAPER))
-    post: List[Dict[str, Any]] = field(default_factory=lambda: copy.deepcopy(DEFAULT_POST))
+    # Эффекты {ink: [...], paper: [...], post: [...]} в формате ocr_markup ({name, p, params} или
+    # {one_of: [...], p}); null -- набор по умолчанию ocr_markup (DEFAULT_EFFECTS).
+    effects: Optional[Dict[str, Any]] = None
 
 
 @dataclass
@@ -166,32 +163,13 @@ def _is_number(value: Any) -> bool:
 
 
 def _check_degrade(degrade: DegradeTarget, errors: List[str]) -> None:
+    """Числа и форма; сами эффекты проверяет ocr_markup при загрузке (check_degrade_effects)."""
     if not _is_number(degrade.page_share) or not 0 <= degrade.page_share <= 1:
         errors.append(f"balancer.degrade.page_share must be a number between 0 and 1, got {degrade.page_share!r}")
-        return
     if not _is_number(degrade.min_contrast) or degrade.min_contrast < 0:
         errors.append(f"balancer.degrade.min_contrast must be a number >= 0, got {degrade.min_contrast!r}")
-    shape_errors = []
-    for phase in PHASES:
-        specs = getattr(degrade, phase)
-        if not isinstance(specs, list):
-            shape_errors.append(f"balancer.degrade.{phase} must be a list of effects, got {specs!r}")
-            continue
-        for i, spec in enumerate(specs):
-            shape_errors += spec_errors(spec, f"balancer.degrade.{phase}[{i}]")
-    errors += shape_errors
-    if shape_errors or not degrade.page_share > 0:
-        return
-    # эффекты собираются сразу: опечатка в имени или параметре -- ошибка до старта, а не на тысячной странице
-    for phase in PHASES:
-        for spec in getattr(degrade, phase):
-            try:
-                build_effect(spec)
-            except ImportError:
-                errors.append("balancer.degrade.page_share > 0 needs augraphy (pip install augraphy)")
-                return
-            except (TypeError, ValueError) as e:
-                errors.append(f"balancer.degrade.{phase}: {e}")
+    if degrade.effects is not None and not isinstance(degrade.effects, dict):
+        errors.append(f"balancer.degrade.effects must be a mapping {{ink, paper, post}} or null, got {degrade.effects!r}")
 
 
 def validate_balancer_config(cfg: BalancerConfig) -> None:

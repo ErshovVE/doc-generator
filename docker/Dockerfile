@@ -95,7 +95,10 @@ CMD ["/bin/bash"]
 # sandbox so compare-fill renders and their layout baselines do not shift.
 # Extra font files (data/fonts, licenses in data/fonts/licenses) are mounted by docker-compose.
 FROM sandbox AS balancer
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# fonts-ibm-plex is in contrib on Debian trixie (the python:3.12-slim base enables only main).
+# libgl1/libglib2.0-0: opencv-python, which augraphy (balancer.degrade) depends on.
+RUN sed -i 's/^Components: main$/Components: main contrib/' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends \
         fonts-dejavu-extra \
         fonts-freefont-ttf \
         fonts-noto-core \
@@ -103,5 +106,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         fonts-cmu \
         fonts-roboto-unhinted \
         fonts-open-sans \
+        libgl1 \
+        libglib2.0-0 \
     && fc-cache -f \
     && rm -rf /var/lib/apt/lists/*
