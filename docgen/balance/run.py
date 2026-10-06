@@ -124,6 +124,14 @@ def check_plan(cfg: BalancerConfig, targets: Targets, reference: BalanceState,
     return True
 
 
+DEGRADE_PREFIX = "degrade_"  # счётчики порчи страниц (balancer.degrade) лежат в run.rejected, но это не отказы
+
+
+def rejections(run: Run) -> dict:
+    """Причины отказов: отбор по квотам и фильтры кандидатов, без счётчиков порчи страниц."""
+    return {k: v for k, v in (run.selector.rejections + run.rejected).items() if not k.startswith(DEGRADE_PREFIX)}
+
+
 def _candidates(run: Run, pdf: Path):
     """Кандидаты PDF по страницам: в процессах пула (--parallel > 1) или здесь же.
     Порядок и состав те же; отличаются только случайные поля кропа."""
@@ -131,9 +139,9 @@ def _candidates(run: Run, pdf: Path):
         if run.pool is None:
             run.pool = make_pool(run.parallel, ocr_markup_root())
         yield from pdf_candidates_parallel(pdf, run.pool, run.cfg.fonts, run.rng.getrandbits(32), run.rejected,
-                                           window=2 * run.parallel)
+                                           window=2 * run.parallel, degrade=run.cfg.degrade)
     else:
-        yield from pdf_candidates(pdf, run.pdf_extract, run.cfg.fonts, run.rng, run.rejected)
+        yield from pdf_candidates(pdf, run.pdf_extract, run.cfg.fonts, run.rng, run.rejected, run.cfg.degrade)
 
 
 def _harvest_pdf(run: Run, pdf: Path, phase: int, batch: int, source: str) -> Tuple[int, int]:
@@ -240,7 +248,8 @@ def write_report(run: Run, total: BalanceState, timing: Optional[dict] = None) -
     data = {
         "n_lines_generated": run.selector.generated.n_lines,
         "n_lines_total": total.n_lines,
-        "rejections": dict(run.selector.rejections + run.rejected),
+        "rejections": rejections(run),
+        "degrade": {k: v for k, v in run.rejected.items() if k.startswith(DEGRADE_PREFIX)},
         "axes": {
             r.axis: {
                 "status": r.status, "max_dev_pp": round(r.max_dev_pp, 3), "tv": round(r.tv, 4), "note": r.note,
@@ -449,7 +458,7 @@ def phase2_loop(run: Run) -> None:
             remaining = {axis: sum(run.selector.remaining(axis)) for axis in ("font", "style", "size", "length")}
             log(f"STOP - phase 2 cannot plan the remaining lines {remaining}: no open font x style x size x length "
                 f"cell (fits on {run.cfg.max_page}, real font style, font x style quota left) and text the font "
-                f"can draw; rejections: {dict(run.selector.rejections + run.rejected)}; {stop_diagnostics(run)}")
+                f"can draw; rejections: {rejections(run)}; {stop_diagnostics(run)}")
             return
         before = run.selector.generated.n_lines
         note = f", {len(lines) - skipped - deferred} lines" + (f" ({deferred} over the page limit -> next batch)"
@@ -467,7 +476,7 @@ def phase2_loop(run: Run) -> None:
             blocked = ", ".join(f"{axis} {n}" for axis, n in run.selector.blocked_by.most_common(4))
             log(f"STOP - phase 2 yield below {run.cfg.phase2_min_yield:.0%} {low_in_a_row} batch(es) in a row "
                 f"or nothing accepted; quota blocked by: {blocked or '-'}; "
-                f"rejections: {dict(run.selector.rejections + run.rejected)}; {stop_diagnostics(run)}")
+                f"rejections: {rejections(run)}; {stop_diagnostics(run)}")
             return
 
 

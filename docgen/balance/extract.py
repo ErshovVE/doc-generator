@@ -12,6 +12,7 @@ import os
 import random
 import re
 import sys
+import traceback
 from collections import Counter, deque
 from concurrent.futures import Executor, ProcessPoolExecutor
 from dataclasses import dataclass
@@ -21,6 +22,8 @@ from typing import Deque, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from .config import DegradeTarget
+from .degrade import GeometryChangedError, degrade_page, legible
 from .features import LineFeatures, text_features, with_style
 
 RENDER_DPI = 200  # как PDF_RENDER_DPI в ocr_markup: кропы того же масштаба
@@ -32,6 +35,7 @@ _CONTROL = re.compile(r"[\t\r\n]")
 _GARBAGE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd\ue000-\uf8ff\ud800-\udfff]")
 
 
+_degrade_failure_reported = False  # первый сбой Augraphy в процессе печатается целиком, дальше -- только счётчик
 _LOADED_ROOT: Optional[str] = None  # откуда импортирован pdf_extract: процессы пула импортируют его оттуда же
 
 
@@ -90,6 +94,7 @@ class Candidate:
     pdf_font: str
     crop: np.ndarray
     page: int
+    degraded: bool = False  # кроп со страницы с дефектами печати/скана (balancer.degrade)
 
 
 # Символы, которые на картинке остаются как есть, а в метке заменяются на символ словаря:
@@ -118,12 +123,34 @@ def _crop(image: np.ndarray, box: Sequence[Sequence[float]]) -> np.ndarray:
     return image[int(y0):int(y1), int(x0):int(x1)]
 
 
+def _degraded(image: np.ndarray, degrade: Optional[DegradeTarget], rng: random.Random,
+              rejected: Counter) -> Optional[np.ndarray]:
+    """Испорченная копия страницы или None (страница не выпала или Augraphy упала).
+    rng тратится только при включённой деградации: прогоны без неё не меняются."""
+    global _degrade_failure_reported
+    if degrade is None or degrade.page_share <= 0 or rng.random() >= degrade.page_share:
+        return None
+    seed = rng.getrandbits(32)
+    try:
+        return degrade_page(image, degrade.ink, degrade.paper, degrade.post, seed)
+    except GeometryChangedError:
+        raise  # эффект сдвинул геометрию -- ошибка конфига, а не одной страницы
+    except Exception:  # noqa: BLE001 -- внутренние сбои Augraphy/numba: страница остаётся чистой, сбой виден в отчёте
+        rejected["degrade_failed_pages"] += 1
+        if not _degrade_failure_reported:
+            _degrade_failure_reported = True
+            print("balancer: page degradation failed (page stays clean, counted as degrade_failed_pages):\n"
+                  f"{traceback.format_exc()}", file=sys.stderr, flush=True)
+        return None
+
+
 def page_candidates(
     page, page_index: int, pdf_extract: ModuleType, families: Sequence[str], rng: random.Random,
-    rejected: Counter,
+    rejected: Counter, degrade: Optional[DegradeTarget] = None,
 ) -> List[Candidate]:
     image = pdf_extract.render_page(page, dpi=RENDER_DPI)
     height, width = image.shape[:2]
+    noisy = _degraded(image, degrade, rng, rejected)
     candidates = []
     for line in pdf_extract.extract_page_text_lines(page, width, height, rng=rng):
         text = normalize_text(line.text)
@@ -134,16 +161,24 @@ def page_candidates(
         if reason:
             rejected[reason] += 1
             continue
+        degraded = False
+        noisy_crop = None if noisy is None else _crop(noisy, line.box)
+        if noisy_crop is not None and not np.array_equal(noisy_crop, crop):  # равны -- ни один эффект не задел строку
+            if legible(crop, noisy_crop, degrade.min_contrast):
+                crop, degraded = noisy_crop, True
+            else:
+                rejected["degrade_illegible_kept_clean"] += 1  # строка не отброшена: берётся чистый кроп
         style = line.style
         features = with_style(
             text_features(text), style.font_name, style.font_size, style.bold, style.italic, families
         )
-        candidates.append(Candidate(text, features, style.font_name, crop, page_index))
+        candidates.append(Candidate(text, features, style.font_name, crop, page_index, degraded))
     return candidates
 
 
 def pdf_candidates(
     pdf_path: Path, pdf_extract: ModuleType, families: Sequence[str], rng: random.Random, rejected: Counter,
+    degrade: Optional[DegradeTarget] = None,
 ) -> Iterator[Candidate]:
     """Кандидаты по страницам, лениво: в памяти одна отрендеренная страница."""
     import pypdfium2 as pdfium
@@ -153,7 +188,7 @@ def pdf_candidates(
         for index in range(len(pdf)):
             page = pdf[index]
             try:
-                yield from page_candidates(page, index, pdf_extract, families, rng, rejected)
+                yield from page_candidates(page, index, pdf_extract, families, rng, rejected, degrade)
             finally:
                 page.close()
     finally:
@@ -175,7 +210,8 @@ def _worker_init(root: str) -> None:
     _worker_module = load_pdf_extract(root)
 
 
-def _page_job(pdf_path: str, index: int, families: Sequence[str], seed: int) -> Tuple[List[Candidate], Counter]:
+def _page_job(pdf_path: str, index: int, families: Sequence[str], seed: int,
+              degrade: Optional[DegradeTarget] = None) -> Tuple[List[Candidate], Counter]:
     global _worker_pdf
     import pypdfium2 as pdfium
 
@@ -186,7 +222,8 @@ def _page_job(pdf_path: str, index: int, families: Sequence[str], seed: int) -> 
     rejected: Counter = Counter()
     page = _worker_pdf[1][index]
     try:
-        return page_candidates(page, index, _worker_module, families, random.Random(seed), rejected), rejected
+        return (page_candidates(page, index, _worker_module, families, random.Random(seed), rejected, degrade),
+                rejected)
     finally:
         page.close()
 
@@ -199,6 +236,7 @@ def make_pool(workers: int, root: str) -> Executor:
 
 def pdf_candidates_parallel(
     pdf_path: Path, pool: Executor, families: Sequence[str], base_seed: int, rejected: Counter, window: int = 4,
+    degrade: Optional[DegradeTarget] = None,
 ) -> Iterator[Candidate]:
     """Те же кандидаты, что pdf_candidates, в том же порядке; страницы разбирают процессы пула.
     Вперёд отправляется не больше `window` страниц -- в памяти кропы только этих страниц."""
@@ -214,7 +252,8 @@ def pdf_candidates_parallel(
     try:
         while next_page < n_pages or queue:
             while next_page < n_pages and len(queue) < max(1, window):
-                queue.append(pool.submit(_page_job, str(pdf_path), next_page, list(families), base_seed + next_page))
+                queue.append(pool.submit(_page_job, str(pdf_path), next_page, list(families), base_seed + next_page,
+                                         degrade))
                 next_page += 1
             candidates, page_rejected = queue.popleft().result()
             rejected.update(page_rejected)
