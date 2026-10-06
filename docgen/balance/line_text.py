@@ -4,7 +4,7 @@
 ru/en -- слова Faker нужной локали, обрезка по границе слова так, чтобы
 длина попала в бин; число заданной длины вставляется отдельным словом,
 редкий символ -- словом, где он есть; затем знаки препинания
-(punctuation.decorate) и, изредка, КАПС.
+(punctuation.decorate), изредка отточие (punctuation.add_leader) и КАПС.
 none -- строка из чисел и знаков (даты, номера, суммы, коды), без букв.
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from faker import Faker
 
 from .alphabet import CAPS_ONLY_UPPER as _CAPS_ONLY_UPPER
 from .line_plan import LineSpec
-from .punctuation import decorate
+from .punctuation import LEADER_MAX, LEADER_MIN, add_leader, decorate
 from .roman import ROMAN_WORD, roman_phrase
 
 _LOCALES = {"ru": "ru_RU", "en": "en_US"}
@@ -88,6 +88,14 @@ def _mark_reserve(spec: LineSpec) -> int:
     return 2 * len(spec.marks) + (len(spec.combo) + 1 if spec.combo else 0) + (4 if spec.cluster else 0)
 
 
+def _leader_reserve(spec: LineSpec, rng: random.Random) -> int:
+    """Место под отточие (с пробелами): от минимума до двух третей строки."""
+    if not spec.leader:
+        return 0
+    lo = LEADER_MIN + 2
+    return rng.randint(lo, max(lo, min(LEADER_MAX, 2 * spec.length[1] // 3)))
+
+
 def _base_words(spec: LineSpec, source: TextSource, rng: random.Random, number: Optional[str]) -> List[str]:
     lo, hi = spec.length
     words = source.words(spec.lang, hi // 3 + 4) if hi > 2 else rng.sample(_SHORT[spec.lang], 3)
@@ -103,15 +111,21 @@ def _base_words(spec: LineSpec, source: TextSource, rng: random.Random, number: 
 
 def _letters_line(spec: LineSpec, source: TextSource, rng: random.Random) -> Optional[str]:
     lo, hi = spec.length
-    reserve = _mark_reserve(spec)
+    reserve = _mark_reserve(spec) + _leader_reserve(spec, rng)
     target = rng.randint(lo, hi) - reserve
     number = _number(spec.digits, rng) if spec.digits else None
     words = _fit_words(_base_words(spec, source, rng, number), max(1, lo - reserve), hi - reserve, target)
     if not words or (number is not None and number not in words):
         return None
+    if spec.leader and number is not None:
+        words = [w for w in words if w != number] + [number]  # номер страницы -- после точек
     if spec.roman and not any(ROMAN_WORD.fullmatch(w) for w in " ".join(words).split()):
         return None  # римское число не поместилось -- другая попытка
     text, _ = decorate(words, spec.lang, spec.marks, spec.combo, spec.cluster, rng)
+    if spec.leader:
+        text = add_leader(text, spec.length, rng, numbered=number is not None)
+        if text is None:
+            return None
     if spec.caps or (spec.boost and spec.boost in _CAPS_ONLY_UPPER):
         text = text.upper()
     return text

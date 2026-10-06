@@ -37,6 +37,7 @@ _MAX_MARKS_PER_LINE = 4.0  # потолок среднего числа знак
 _PAIR_CLOSERS = {"(": ")", "[": "]", "«": "»", "{": "}", "<": ">"}
 _CHARS_PER_ORDER = {'"': 2.0, "'": 1.6}
 _MIN_LENGTH_FOR_COMBO = 5
+_MIN_LENGTH_FOR_LEADER = 12  # слово + не меньше LEADER_MIN точек + номер
 _MAX_BOOST_SHARE = 0.8  # не больше 80 % строк с буквами несут «редкое» слово
 _BOOST_MARGIN = 2.0  # закрывать дефицит с запасом: часть строк не пройдёт отбор
 
@@ -46,6 +47,7 @@ class TextPolicy:
     combo_share: float = 0.0
     ellipsis_share: float = 0.0
     cluster_share: float = 0.0
+    leader_share: float = 0.0
     caps_share: float = 0.0
     roman_share: float = 0.0
     deficits: Dict[str, float] = field(default_factory=dict)  # символ -> сколько не хватает до пола
@@ -63,6 +65,7 @@ class LineSpec:
     marks: Tuple[str, ...] = ()  # знаки препинания для строки с буквами
     combo: Optional[str] = None  # сочетание знаков (?!, ..., :—)
     cluster: bool = False  # случайная кучка из 2-3 знаков
+    leader: bool = False  # отточие перед последним словом или числом (оглавление)
     caps: bool = False  # строка КАПСОМ
     boost: Optional[str] = None  # редкий символ, который должен войти в строку
     roman: bool = False  # римское число (глава III, XX век)
@@ -300,6 +303,8 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
             marks=marks,
             combo=_pick_combo(with_marks, policy, rng, scale),
             cluster=with_marks and rng.random() < min(1.0, policy.cluster_share * scale),
+            # отточие в знаки не входит (features: ряд точек не точка) -- ставится любой строке с буквами
+            leader=langs[i] != "none" and lengths[i][1] >= _MIN_LENGTH_FOR_LEADER and rng.random() < policy.leader_share,
             caps=langs[i] != "none" and rng.random() < caps_share,
             boost=boosts.get(i),
             roman=long_enough and rng.random() < policy.roman_share,

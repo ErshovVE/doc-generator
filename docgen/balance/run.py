@@ -381,7 +381,8 @@ def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> Li
     total = run.reference.combined(run.selector.generated)
     punct, alphabet = run.cfg.punctuation, run.cfg.alphabet
     policy = TextPolicy(
-        combo_share=punct.combo_share, ellipsis_share=punct.ellipsis_share, cluster_share=punct.cluster_share, caps_share=alphabet.caps_line_share,
+        combo_share=punct.combo_share, ellipsis_share=punct.ellipsis_share, cluster_share=punct.cluster_share,
+        leader_share=punct.leader_share, caps_share=alphabet.caps_line_share,
         roman_share=run.cfg.numbers.roman_share,
         deficits=CharStats(total.chars).deficits(run.alphabet, alphabet.char_floor * CHAR_FLOOR_MARGIN),
     )

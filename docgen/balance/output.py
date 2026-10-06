@@ -64,7 +64,8 @@ def _iter_lines(path: Path, offset: int = 0) -> Iterator[str]:
     with open(path, "rb") as f:
         f.seek(offset)
         for raw in f:  # делится только по \n: текст строки может содержать другие разделители Юникода
-            line = raw.decode("utf-8").rstrip("\n")
+            # \r -- конец строки Windows (файл дописан не нами): в метках его не бывает (extract._CONTROL)
+            line = raw.decode("utf-8").rstrip("\r\n")
             if line.strip():
                 yield line
 

@@ -62,6 +62,7 @@ class PunctuationTarget:
     combo_share: float = 0.03  # доля строк с сочетанием знаков (?!, ?.., :—, »!)
     ellipsis_share: float = 0.02  # доля строк с многоточием из трёх точек подряд (отдельного символа … в словаре нет)
     cluster_share: float = 0.01  # доля строк со случайной кучкой из 2-3 знаков
+    leader_share: float = 0.02  # доля строк с отточием, как в оглавлении: «Общие положения .......... 12»
 
 
 @dataclass
@@ -219,7 +220,7 @@ def validate_balancer_config(cfg: BalancerConfig) -> None:
     bad_marks = any(len(m) != 1 or w < 0 for m, w in punct.marks.items())
     if not punct.marks or bad_marks or abs(sum(punct.marks.values()) - 1.0) > _SHARE_EPS:
         errors.append("balancer.punctuation.marks must map single characters to non-negative shares summing to 1")
-    for name in ("line_share", "combo_share", "ellipsis_share", "cluster_share"):
+    for name in ("line_share", "combo_share", "ellipsis_share", "cluster_share", "leader_share"):
         if not 0 <= getattr(punct, name) <= 1:
             errors.append(f"balancer.punctuation.{name} must be between 0 and 1")
     if not 0 < cfg.alphabet.char_floor <= 1 or not 0 <= cfg.alphabet.caps_line_share <= 1:

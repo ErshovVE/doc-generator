@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import re
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from docgen.balance.features import text_features
 from docgen.balance.line_plan import LineSpec
 from docgen.balance.line_text import TextSource, make_text, rare_word
 from docgen.balance.extract import normalize_text
-from docgen.balance.punctuation import decorate
+from docgen.balance.punctuation import LEADER_MIN, add_leader, decorate
 from docgen.balance.targets import build_targets
 
 
@@ -303,3 +304,43 @@ def test_alphabet_file_in_docs_is_the_built_in_dictionary():
     assert all(len(line) == 1 for line in lines) and len(lines) == len(set(lines))
     built_in, from_file = default_alphabet(), load_alphabet(str(path))
     assert {g: set(c) for g, c in from_file.groups.items()} == {g: set(c) for g, c in built_in.groups.items()}
+
+
+# --- отточия: «Общие положения .......... 12» ------------------------------------
+
+_LEADER = re.compile(r"\.{%d,}" % LEADER_MIN)
+
+
+@pytest.mark.parametrize("length", [(16, 20), (41, 50), (101, 150)])
+def test_leader_line_has_a_dot_run_and_stays_in_bin(length):
+    rng, source = random.Random(11), TextSource(11)
+
+    for _ in range(30):
+        text = make_text(_spec(leader=True, length=length), source, [1 / 25] * 25, rng)
+        assert text is not None and length[0] <= len(text) <= length[1]
+        assert _LEADER.search(text), text
+
+
+def test_leader_puts_the_planned_number_after_the_dots():
+    rng, source = random.Random(12), TextSource(12)
+
+    for _ in range(30):
+        text = make_text(_spec(leader=True, digits=2, length=(41, 60)), source, [1 / 25] * 25, rng)
+        assert text is not None
+        assert re.search(r"\.{%d,} ?\d{2}$" % LEADER_MIN, text), text
+
+
+def test_leader_does_not_count_as_punctuation_or_add_numbers():
+    rng, source = random.Random(13), TextSource(13)
+
+    for _ in range(30):
+        text = make_text(_spec(leader=True, length=(41, 60)), source, [1 / 25] * 25, rng)
+        features = text_features(text)
+        assert features.punct_marks == () and features.number_digits == (), text
+
+
+def test_add_leader_fits_the_bin_or_gives_up():
+    rng = random.Random(14)
+    lines = [add_leader("Общие положения", (16, 60), rng) for _ in range(50)]
+    assert all(line is not None and _LEADER.search(line) for line in lines)
+    assert add_leader("Общие положения", (16, 18), rng) is None  # точкам нет места
