@@ -14,7 +14,7 @@ section), so wiring a real call now would mean guessing it.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, List, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from .schema import TemplateBlock
 
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 class VisionBackend(Protocol):
-    def analyze(self, page_image: "Image") -> List[TemplateBlock]: ...
+    def analyze(self, page_image: Image) -> list[TemplateBlock]: ...
 
 
 class _NoneBackend:
@@ -32,7 +32,7 @@ class _NoneBackend:
     gets zero blocks for pages/screenshots with no text layer -- a
     documented v1 limitation, not a silent wrong answer."""
 
-    def analyze(self, page_image: "Image") -> List[TemplateBlock]:
+    def analyze(self, page_image: Image) -> list[TemplateBlock]:
         return []
 
 

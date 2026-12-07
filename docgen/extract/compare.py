@@ -7,14 +7,13 @@ testable with zero network/API dependency.
 from __future__ import annotations
 
 import difflib
-from typing import List
 
 from .schema import TemplateBlock
 
 
-def block_text(blocks: List[TemplateBlock]) -> str:
+def block_text(blocks: list[TemplateBlock]) -> str:
     """Join block/cell text in document order, tables flattened row-by-row."""
-    lines: List[str] = []
+    lines: list[str] = []
     for block in blocks:
         if block.text:
             lines.append(block.text)

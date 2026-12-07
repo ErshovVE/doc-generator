@@ -15,8 +15,8 @@ registering it in SAMPLE_KINDS -- nothing else needs to change.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
 
 from ..extract.classify import classify_text
 from ..extract.schema import TableBorderStyle, TemplateBlock, TemplateTableCell
@@ -24,11 +24,11 @@ from ..extract.schema import TableBorderStyle, TemplateBlock, TemplateTableCell
 
 def _block(
     type_: str,
-    text: Optional[str] = None,
+    text: str | None = None,
     level: int = 1,
-    table_rows: Optional[List[List[TemplateTableCell]]] = None,
-    table_border_style: Optional[TableBorderStyle] = None,
-    image_alt: Optional[str] = None,
+    table_rows: list[list[TemplateTableCell]] | None = None,
+    table_border_style: TableBorderStyle | None = None,
+    image_alt: str | None = None,
 ) -> TemplateBlock:
     slots = classify_text(text) if text else []
     return TemplateBlock(
@@ -41,7 +41,7 @@ def _cell(text: str, header: bool = False) -> TemplateTableCell:
     return TemplateTableCell(text=text, is_header=header, slots=[] if header else classify_text(text))
 
 
-def _build_letter() -> List[TemplateBlock]:
+def _build_letter() -> list[TemplateBlock]:
     return [
         # Letterhead logo -- only actually renders a picture when
         # docgen.fill is given a local image directory (see
@@ -64,7 +64,7 @@ def _build_letter() -> List[TemplateBlock]:
     ]
 
 
-def _build_bank_statement() -> List[TemplateBlock]:
+def _build_bank_statement() -> list[TemplateBlock]:
     return [
         _block("heading", "Выписка по счету № 40702810900000012345", 1),
         _block("paragraph", "Период: с 01.03.2024 по 31.03.2024"),
@@ -80,7 +80,7 @@ def _build_bank_statement() -> List[TemplateBlock]:
     ]
 
 
-def _build_receipt() -> List[TemplateBlock]:
+def _build_receipt() -> list[TemplateBlock]:
     return [
         _block("heading", "Кассовый чек", 1),
         _block("paragraph", "ООО «Продукты Плюс», ИНН 7707083893"),
@@ -96,7 +96,7 @@ def _build_receipt() -> List[TemplateBlock]:
     ]
 
 
-def _build_delivery_note() -> List[TemplateBlock]:
+def _build_delivery_note() -> list[TemplateBlock]:
     return [
         _block("heading", "Товарная накладная № 458 от 20.03.2024", 1),
         _block("paragraph", "Поставщик: ООО «Стройматериалы», ИНН 7707083893, ОГРН 1027700132195"),
@@ -113,7 +113,7 @@ def _build_delivery_note() -> List[TemplateBlock]:
     ]
 
 
-def _build_contract() -> List[TemplateBlock]:
+def _build_contract() -> list[TemplateBlock]:
     return [
         _block("heading", "Договор оказания услуг № 12/2024", 1),
         _block("paragraph", "г. Москва, 01.04.2024"),
@@ -140,7 +140,7 @@ def _build_contract() -> List[TemplateBlock]:
     ]
 
 
-def _build_service_act() -> List[TemplateBlock]:
+def _build_service_act() -> list[TemplateBlock]:
     return [
         _block("heading", "Акт № 45 об оказании услуг от 30.04.2024", 1),
         _block("paragraph", "Исполнитель: ООО «Альфа», ИНН 7707083893. Заказчик: ООО «Бета», ИНН 7707083893."),
@@ -159,7 +159,7 @@ def _build_service_act() -> List[TemplateBlock]:
     ]
 
 
-def _build_rental_agreement() -> List[TemplateBlock]:
+def _build_rental_agreement() -> list[TemplateBlock]:
     return [
         _block("heading", "Договор аренды жилого помещения № 7/2024", 1),
         _block("paragraph", "г. Москва, 10.06.2024"),
@@ -192,7 +192,7 @@ def _build_rental_agreement() -> List[TemplateBlock]:
 
 # Registry -- CLI/--kind choices and test discovery both walk this dict, so
 # adding a new document type here is the only step needed to expose it.
-SAMPLE_KINDS: Dict[str, Callable[[], List[TemplateBlock]]] = {
+SAMPLE_KINDS: dict[str, Callable[[], list[TemplateBlock]]] = {
     "letter": _build_letter,
     "bank_statement": _build_bank_statement,
     "receipt": _build_receipt,
@@ -203,7 +203,7 @@ SAMPLE_KINDS: Dict[str, Callable[[], List[TemplateBlock]]] = {
 }
 
 
-def build_sample_blocks(kind: str) -> List[TemplateBlock]:
+def build_sample_blocks(kind: str) -> list[TemplateBlock]:
     try:
         builder = SAMPLE_KINDS[kind]
     except KeyError:

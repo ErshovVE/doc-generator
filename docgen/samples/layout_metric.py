@@ -50,16 +50,15 @@ than --tolerance.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import math
 import sys
 from dataclasses import asdict, dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import pdfplumber
-
 from PIL import Image
 
 from ..extract.pdf_layout import has_text_layer, text_layer_is_garbled
@@ -85,8 +84,8 @@ class PageReport:
     generated_words: int
     matched: int
     score: float
-    mean_dx_pt: Optional[float]  # signed: generated minus source, over matched pairs
-    mean_dy_pt: Optional[float]
+    mean_dx_pt: float | None  # signed: generated minus source, over matched pairs
+    mean_dy_pt: float | None
     # "words" (text-layer words matched) or "image" (unusable source text
     # layer: scored from page images, see image_layout.py).
     method: str = "words"
@@ -100,9 +99,9 @@ class LayoutReport:
     source_pages: int
     generated_pages: int
     score: float
-    pages: List[PageReport] = field(default_factory=list)
+    pages: list[PageReport] = field(default_factory=list)
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return asdict(self)
 
     def summary(self) -> str:
@@ -129,7 +128,7 @@ class LayoutReport:
         return line
 
 
-Word = Dict  # pdfplumber word: text, x0, top, x1, bottom
+Word = dict  # pdfplumber word: text, x0, top, x1, bottom
 
 
 def _is_rule(word: Word) -> bool:
@@ -139,12 +138,12 @@ def _is_rule(word: Word) -> bool:
     return not word["text"].replace("_", "")
 
 
-def _extract_words(pdf_path: Path, keep_rules: bool = False) -> List[List[Word]]:
+def _extract_words(pdf_path: Path, keep_rules: bool = False) -> list[list[Word]]:
     with pdfplumber.open(str(pdf_path)) as pdf:
         return [[w for w in page.extract_words() if keep_rules or not _is_rule(w)] for page in pdf.pages]
 
 
-def _drawn_rules(pdf_path: Path) -> List[List[Dict]]:
+def _drawn_rules(pdf_path: Path) -> list[list[dict]]:
     """Thin horizontal lines/rects per page: the fill-in underlines a
     source form draws instead of typing."""
     with pdfplumber.open(str(pdf_path)) as pdf:
@@ -155,9 +154,9 @@ def _drawn_rules(pdf_path: Path) -> List[List[Dict]]:
 
 
 def _wrapped_blanks(
-    index: int, source: List[Word], rules: List[Dict], generated_all: List[Word], pairs: List[Tuple[int, int]],
-    generated: List[Word],
-) -> List[LineBreakMismatch]:
+    index: int, source: list[Word], rules: list[dict], generated_all: list[Word], pairs: list[tuple[int, int]],
+    generated: list[Word],
+) -> list[LineBreakMismatch]:
     """A source line ending in a drawn underline on the same row, whose
     generated underline (a run of "_") landed on a later line instead."""
     found = []
@@ -178,7 +177,7 @@ def _wrapped_blanks(
     return found
 
 
-def _align_words(source: List[Word], generated: List[Word]) -> List[Tuple[int, int]]:
+def _align_words(source: list[Word], generated: list[Word]) -> list[tuple[int, int]]:
     """Source word i <-> generated word j, aligned by the sequence of word
     texts in reading order (like a diff): an extra or missing line only
     breaks the alignment where it is, not for every word after it."""
@@ -193,8 +192,8 @@ def _align_words(source: List[Word], generated: List[Word]) -> List[Tuple[int, i
 
 
 def _relative_errors(
-    source: List[Word], generated: List[Word], pairs: List[Tuple[int, int]]
-) -> List[Tuple[int, int, float, float]]:
+    source: list[Word], generated: list[Word], pairs: list[tuple[int, int]]
+) -> list[tuple[int, int, float, float]]:
     """(i, j, dx, dy) per aligned pair. dx is ABSOLUTE: every line of a
     .docx starts from the margin again, so a horizontal error never carries
     over -- a line placed at the wrong x costs every word of it. dy is
@@ -203,7 +202,7 @@ def _relative_errors(
     page's first pair is measured absolutely in both (it carries the top
     margin)."""
     errors = []
-    previous: Optional[Tuple[int, int]] = None
+    previous: tuple[int, int] | None = None
     for i, j in pairs:
         dx = generated[j]["x0"] - source[i]["x0"]
         if previous is None:
@@ -220,8 +219,8 @@ def _pair_score(dx: float, dy: float) -> float:
     return max(0.0, 1.0 - math.hypot(dx, dy) / _ERROR_SCALE_PT)
 
 
-def compare_page_words(source_pages: List[List[Word]], generated_pages: List[List[Word]]) -> LayoutReport:
-    pages: List[PageReport] = []
+def compare_page_words(source_pages: list[list[Word]], generated_pages: list[list[Word]]) -> LayoutReport:
+    pages: list[PageReport] = []
     for index, source in enumerate(source_pages):
         generated = generated_pages[index] if index < len(generated_pages) else []
         pairs = _align_words(source, generated)
@@ -248,7 +247,7 @@ def compare_page_words(source_pages: List[List[Word]], generated_pages: List[Lis
     )
 
 
-def _document_score(pages: List[PageReport], n_source: int, n_generated: int) -> float:
+def _document_score(pages: list[PageReport], n_source: int, n_generated: int) -> float:
     mean_page = sum(p.score for p in pages) / len(pages) if pages else 0.0
     page_factor = n_source / max(n_source, n_generated) if max(n_source, n_generated) else 1.0
     return round(mean_page * page_factor, 4)
@@ -262,20 +261,20 @@ class LineBreakMismatch:
     word: str  # the word where the line breaks (or where the next line should have started)
 
 
-def _line_text(words: List[Word], anchor: Word) -> str:
+def _line_text(words: list[Word], anchor: Word) -> str:
     same_line = sorted(
         (w for w in words if abs(w["top"] - anchor["top"]) < _SAME_LINE_PT), key=lambda w: w["x0"]
     )
     return " ".join(w["text"] for w in same_line)
 
 
-def line_break_mismatches(source_pdf: Path, generated_pdf: Path) -> List[LineBreakMismatch]:
+def line_break_mismatches(source_pdf: Path, generated_pdf: Path) -> list[LineBreakMismatch]:
     """Where the generated document breaks lines differently from the
     source: two consecutive aligned words on ONE source line that ended up
     on different generated lines (the line wrapped -- too wide), or on two
     source lines that ended up on one (lines run together). Each is where a
     wrong layout starts, so it is worth naming the line itself."""
-    found: List[LineBreakMismatch] = []
+    found: list[LineBreakMismatch] = []
     source_pages, source_rules = _extract_words(source_pdf), _drawn_rules(source_pdf)
     # Generated words WITH their "____" runs: the words proper are filtered
     # out of this same list, so a word can be looked up among the runs.
@@ -285,7 +284,7 @@ def line_break_mismatches(source_pdf: Path, generated_pdf: Path) -> List[LineBre
         generated = [w for w in generated_all if not _is_rule(w)]
         pairs = _align_words(source, generated)
         found += _wrapped_blanks(index, source, source_rules[index], generated_all, pairs, generated)
-        for (pi, pj), (i, j) in zip(pairs, pairs[1:]):
+        for (pi, pj), (i, j) in itertools.pairwise(pairs):
             source_same = abs(source[i]["top"] - source[pi]["top"]) < _SAME_LINE_PT
             generated_same = abs(generated[j]["top"] - generated[pj]["top"]) < _SAME_LINE_PT
             if source_same and not generated_same:
@@ -303,7 +302,7 @@ def word_table(source_pdf: Path, generated_pdf: Path) -> str:
     def fmt(word: Word) -> str:
         return f"{word['text']!r} at x={word['x0']:.1f} top={word['top']:.1f}"
 
-    rows: List[str] = []
+    rows: list[str] = []
     source_pages, generated_pages = _extract_words(source_pdf), _extract_words(generated_pdf)
     for index in range(max(len(source_pages), len(generated_pages))):
         source = source_pages[index] if index < len(source_pages) else []
@@ -327,7 +326,7 @@ def word_table(source_pdf: Path, generated_pdf: Path) -> str:
     return "\n".join(rows)
 
 
-def apply_image_scores(report: LayoutReport, image_scores: Dict[int, Tuple[float, int]]) -> LayoutReport:
+def apply_image_scores(report: LayoutReport, image_scores: dict[int, tuple[float, int]]) -> LayoutReport:
     """A copy of `report` with the pages in `image_scores` ({page index:
     (score, source rotation)}) re-scored from images, and the document
     score recomputed."""
@@ -343,7 +342,7 @@ def apply_image_scores(report: LayoutReport, image_scores: Dict[int, Tuple[float
     return replace(report, pages=pages, score=_document_score(pages, report.source_pages, report.generated_pages))
 
 
-def _source_pages_without_usable_text(pdf_path: Path) -> List[int]:
+def _source_pages_without_usable_text(pdf_path: Path) -> list[int]:
     with pdfplumber.open(str(pdf_path)) as pdf:
         return [
             index for index, page in enumerate(pdf.pages)
@@ -351,15 +350,15 @@ def _source_pages_without_usable_text(pdf_path: Path) -> List[int]:
         ]
 
 
-def _page_image(pdf_path: Path, index: int) -> Optional[Image.Image]:
+def _page_image(pdf_path: Path, index: int) -> Image.Image | None:
     with pdfplumber.open(str(pdf_path)) as pdf:
         if index >= len(pdf.pages):
             return None
         return pdf.pages[index].to_image(resolution=_IMAGE_METRIC_DPI).original.convert("RGB")
 
 
-def _image_scores(source_pdf: Path, generated_pdf: Path, page_indexes: List[int]) -> Dict[int, Tuple[float, int]]:
-    scores: Dict[int, Tuple[float, int]] = {}
+def _image_scores(source_pdf: Path, generated_pdf: Path, page_indexes: list[int]) -> dict[int, tuple[float, int]]:
+    scores: dict[int, tuple[float, int]] = {}
     for index in page_indexes:
         generated = _page_image(generated_pdf, index)
         # A generated page that doesn't exist reproduces nothing.
@@ -375,13 +374,13 @@ def measure_layout_fidelity(source_pdf: Path, generated_pdf: Path) -> LayoutRepo
     return apply_image_scores(report, _image_scores(source_pdf, generated_pdf, image_pages))
 
 
-def measure_image_layout_fidelity(source_images: List[Image.Image], generated_pdf: Path) -> LayoutReport:
+def measure_image_layout_fidelity(source_images: list[Image.Image], generated_pdf: Path) -> LayoutReport:
     """For a source that is only page images (a photo or scan file, no
     PDF): there are no source text layer to read, so every page is scored
     from images, the same way as a PDF page without a usable text layer."""
     with pdfplumber.open(str(generated_pdf)) as pdf:
         n_generated = len(pdf.pages)
-    pages: List[PageReport] = []
+    pages: list[PageReport] = []
     for index, source in enumerate(source_images):
         generated = _page_image(generated_pdf, index)
         score, rotation = image_layout_score(source, generated) if generated else (0.0, 0)
@@ -401,13 +400,13 @@ def write_report(report: LayoutReport, path: Path) -> None:
 
 
 def run_corpus(
-    pdf_paths: List[Path], out_dir: Path, seed: int = 42, locale: str = "ru_RU"
-) -> Dict[str, float]:
+    pdf_paths: list[Path], out_dir: Path, seed: int = 42, locale: str = "ru_RU"
+) -> dict[str, float]:
     """compare_to_source (LibreOffice renderer) on every PDF, one output
     folder each; returns {pdf file name: layout score}."""
     from .compare_to_source import compare_fill_to_source
 
-    scores: Dict[str, float] = {}
+    scores: dict[str, float] = {}
     for pdf_path in pdf_paths:
         result = compare_fill_to_source(
             pdf_path, out_dir / pdf_path.stem, seed=seed, locale=locale, renderer="libreoffice"
@@ -418,7 +417,7 @@ def run_corpus(
     return scores
 
 
-def compare_to_baseline(scores: Dict[str, float], baseline: Dict[str, float], tolerance: float) -> List[str]:
+def compare_to_baseline(scores: dict[str, float], baseline: dict[str, float], tolerance: float) -> list[str]:
     """Documents whose score dropped by more than `tolerance` vs baseline."""
     return [
         f"{name}: {baseline[name]:.3f} -> {score:.3f}"

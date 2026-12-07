@@ -204,7 +204,14 @@ def test_pdf_candidates_read_style_and_filter_junk(tmp_path: Path):
 @pytest.mark.skipif(not (OCR_MARKUP / "backend" / "pdf_extract.py").exists(), reason="ocr_markup not checked out")
 def test_run_takes_existing_pdfs_first_and_does_not_count_them_twice(tmp_path: Path, monkeypatch):
     from docgen.balance.extract import load_pdf_extract
-    from docgen.balance.run import generate, ingest_existing, make_run, restore_generated, write_report, write_state
+    from docgen.balance.run import (
+        generate,
+        ingest_existing,
+        make_run,
+        restore_generated,
+        write_report,
+        write_state,
+    )
     from docgen.balance.state import BalanceState
     from docgen.balance.targets import build_targets
 
@@ -395,7 +402,7 @@ def test_interrupted_pdf_is_rolled_back_and_bad_pdf_is_skipped(tmp_path: Path, m
     # перезапуск: хороший PDF читается заново целиком, битый пропускается и запоминается
     monkeypatch.setattr(run_module, "pdf_candidates", real)
     second = new_run()
-    extracted, accepted = harvest(second, [bad, good], phase=0, batch=-1)
+    _extracted, accepted = harvest(second, [bad, good], phase=0, batch=-1)
     second.writer.close()
 
     assert accepted == 2 and second.selector.generated.n_lines == 2

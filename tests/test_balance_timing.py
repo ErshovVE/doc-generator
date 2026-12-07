@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
-from docgen.balance.timing import Progress, Stopwatch, append_run, fmt_duration, timing_report
+from docgen.balance.timing import (
+    Progress,
+    Stopwatch,
+    append_run,
+    fmt_duration,
+    timing_report,
+)
 
 
 def test_fmt_duration():
@@ -34,8 +40,8 @@ def test_progress_line_has_share_rate_and_eta(monkeypatch):
 
 
 def test_timing_report_sums_generate_runs_and_batch_stages(tmp_path: Path):
-    append_run(tmp_path, datetime.now(), 120.0, 0, 3000, "generate")
-    append_run(tmp_path, datetime.now(), 5.0, 3000, 3000, "report-only")
+    append_run(tmp_path, datetime.now(tz=timezone.utc), 120.0, 0, 3000, "generate")
+    append_run(tmp_path, datetime.now(tz=timezone.utc), 5.0, 3000, 3000, "report-only")
     (tmp_path / "batches" / "0000").mkdir(parents=True)
     (tmp_path / "batches" / "0000" / "summary.json").write_text(json.dumps(
         {"phase": 2, "extracted": 10, "accepted": 9, "seconds": {"generate": 1.0, "convert": 3.0, "harvest": 50.0}}))

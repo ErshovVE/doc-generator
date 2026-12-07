@@ -12,8 +12,8 @@ like.
 """
 from __future__ import annotations
 
-from datetime import date
-from typing import Callable, Dict, Optional, Tuple
+from collections.abc import Callable
+from datetime import datetime, timezone
 
 from faker import Faker
 from mimesis import Address, Datetime, Finance, Numeric, Person
@@ -27,7 +27,7 @@ def mimesis_locale(locale: str) -> Locale:
 
 
 class Providers:
-    def __init__(self, locale: str, seed: Optional[int]):
+    def __init__(self, locale: str, seed: int | None):
         mlocale = mimesis_locale(locale)
         self.finance = Finance(locale=mlocale, seed=seed)
         self.person = Person(locale=mlocale, seed=seed)
@@ -40,7 +40,7 @@ class Providers:
         self.is_ru = locale.split("_")[0].lower() == "ru"
 
 
-def column_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]]]:
+def column_kinds(is_ru: bool) -> dict[str, tuple[str, Callable[[Providers], str]]]:
     """Header label and generator per column/slot kind. Tax/registration-
     number labels and providers switch with locale (Faker's ru_RU has real
     INN/OGRN generators with correct-looking checksums; other locales get
@@ -123,7 +123,7 @@ def column_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]
         # never claims a vehicle was made in the future.
         "year": (
             "Год выпуска" if is_ru else "Year",
-            lambda p: str(p.numeric.integer_number(1995, date.today().year)),
+            lambda p: str(p.numeric.integer_number(1995, datetime.now(tz=timezone.utc).date().year)),
         ),
     }
 
@@ -137,7 +137,7 @@ def _year_range(p: Providers) -> str:
     return f"{start} - {start + p.faker.random_int(1, 5)}"
 
 
-def slot_only_kinds(is_ru: bool) -> Dict[str, Tuple[str, Callable[[Providers], str]]]:
+def slot_only_kinds(is_ru: bool) -> dict[str, tuple[str, Callable[[Providers], str]]]:
     """FieldSlot kinds that only make sense inside an extracted document's
     text, never as a whole column of docgen.generate's synthetic tables --
     kept out of column_kinds() so adding one doesn't change which columns

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
 
 from .config import LANG_KEYS, STYLE_KEYS, BalancerConfig, LengthTarget, SizeTarget
 from .features import LineFeatures
@@ -27,27 +26,27 @@ YES_NO = ("yes", "no")
 # от одного округления счётчиков.
 TAIL_PLAN_MARGIN = 1.25
 
-Located = Dict[str, List[int]]
+Located = dict[str, list[int]]
 
 
 @dataclass(frozen=True)
 class Axis:
     name: str
-    bins: Tuple[str, ...]
-    shares: Tuple[float, ...]
+    bins: tuple[str, ...]
+    shares: tuple[float, ...]
     per: str = "line"  # line | item (вхождения: числа в строке, знаки в строке)
     items_per_line: float = 1.0  # у per="item": среднее вхождений на строку генерации
     # Только у length: плато проверяется на ровность, хвост -- на нижнюю
     # границу floor x среднее плато (форма хвоста не важна).
-    plateau_bins: Tuple[int, ...] = ()
-    tail_bins: Tuple[int, ...] = ()
+    plateau_bins: tuple[int, ...] = ()
+    tail_bins: tuple[int, ...] = ()
     floor: float = 0.0
 
     def index(self, label: str) -> int:
         return self.bins.index(label) if label in self.bins else OUT_OF_RANGE
 
 
-def _normalized(weights: List[float]) -> Tuple[float, ...]:
+def _normalized(weights: list[float]) -> tuple[float, ...]:
     total = sum(weights)
     return tuple(w / total for w in weights)
 
@@ -57,7 +56,7 @@ def size_label(size: float, step: float = 0.5) -> str:
     return f"{math.floor(size / step + 0.5) * step:.1f}"
 
 
-def length_label(length: int, bin_width: int, lo: int = 1, hi: Optional[int] = None) -> str:
+def length_label(length: int, bin_width: int, lo: int = 1, hi: int | None = None) -> str:
     start = lo + ((length - lo) // bin_width) * bin_width
     end = start + bin_width - 1
     return f"{start}-{end if hi is None else min(end, hi)}"
@@ -65,7 +64,7 @@ def length_label(length: int, bin_width: int, lo: int = 1, hi: Optional[int] = N
 
 def _size_axis(cfg: SizeTarget) -> Axis:
     lo, hi = cfg.range
-    n = int(round((hi - lo) / cfg.step)) + 1
+    n = round((hi - lo) / cfg.step) + 1
     values = [lo + i * cfg.step for i in range(n)]
     plateau_hi = cfg.plateau[1]
     # плато до конца диапазона -- хвоста нет, все веса 1
@@ -101,10 +100,10 @@ def _length_axis(cfg: LengthTarget) -> Axis:
 
 @dataclass(frozen=True)
 class Targets:
-    axes: Dict[str, Axis]
+    axes: dict[str, Axis]
     size_step: float
     length_bin: int
-    length_range: Tuple[int, int]
+    length_range: tuple[int, int]
 
     def locate(self, features: LineFeatures) -> Located:
         """Признаки -> индексы бинов по каждой оси: [] -- признак неизвестен
@@ -112,7 +111,7 @@ class Targets:
         axes = self.axes
         lo, hi = self.length_range
 
-        def one(axis: str, label: Optional[str]) -> List[int]:
+        def one(axis: str, label: str | None) -> list[int]:
             return [] if label is None else [axes[axis].index(label)]
 
         length = (

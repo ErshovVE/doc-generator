@@ -18,8 +18,6 @@ after generating a million pages.
 from __future__ import annotations
 
 import pytest
-from pdfminer.high_level import extract_pages, extract_text
-
 from _pdf_contract_utils import (
     colors_close,
     convert_docx_to_pdf,
@@ -30,6 +28,7 @@ from _pdf_contract_utils import (
     make_shaded_table_docx,
     normalize_rgb,
 )
+from pdfminer.high_level import extract_pages, extract_text
 
 
 def test_text_survives_as_vector_text(tmp_path, soffice_path):

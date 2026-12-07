@@ -65,12 +65,12 @@ import argparse
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import pdfplumber
 from PIL import Image
 
 from ..builder import build_docx
+from ..convert import convert_docx_to_pdf, find_soffice
 from ..extract.pipeline import extract_template, write_template
 from ..extract.schema import TemplateDocument
 from ..fill.pipeline import (
@@ -83,10 +83,6 @@ from ..fill.pipeline import (
     page_size_name,
 )
 from ..style import StyleSampler, fill_style_config
-from .llm_judge import judge_render_fidelity
-from .pixel_diff import build_diff_png
-from .preview import render_preview_png
-from ..convert import convert_docx_to_pdf, find_soffice
 from .layout_metric import (
     LayoutReport,
     line_break_mismatches,
@@ -94,8 +90,18 @@ from .layout_metric import (
     measure_layout_fidelity,
     write_report,
 )
-from .page_diagnostics import FROM_TEMPLATE, SourcePage, classify_source_pages, diagnose, line_break_hints
+from .llm_judge import judge_render_fidelity
 from .overflow import overflow_hints_for_pdfs
+from .page_diagnostics import (
+    FROM_TEMPLATE,
+    SourcePage,
+    classify_source_pages,
+    diagnose,
+    line_break_hints,
+)
+from .pixel_diff import build_diff_png
+from .preview import render_preview_png
+from .render_via_libreoffice import rasterize_pdf_pages, stack_pages_png
 from .template_runs import (
     TemplateEditedError,
     check_can_extract,
@@ -106,7 +112,6 @@ from .template_runs import (
     removed_block_hints,
     track_best,
 )
-from .render_via_libreoffice import rasterize_pdf_pages, stack_pages_png
 
 _SOURCE_RENDER_RESOLUTION_DPI = 150
 # A source with one of these suffixes is a single page image (a photo or a
@@ -124,7 +129,7 @@ def _load_image_page(image_path: Path) -> Image.Image:
         return image.convert("RGB")
 
 
-def _source_page_images(source_path: Path) -> List[Image.Image]:
+def _source_page_images(source_path: Path) -> list[Image.Image]:
     if is_image_source(source_path):
         return [_load_image_page(source_path)]
     return rasterize_pdf_pages(source_path, _SOURCE_RENDER_RESOLUTION_DPI)
@@ -215,7 +220,7 @@ def _copy_file(source: Path, dest: Path) -> None:
     dest.write_bytes(source.read_bytes())
 
 
-def _blank_like(reference: "Image.Image") -> "Image.Image":
+def _blank_like(reference: Image.Image) -> Image.Image:
     return Image.new("RGB", reference.size, "white")
 
 
@@ -230,7 +235,7 @@ def _render_filled_pdf(docx_path: Path, out_dir: Path) -> Path:
 
 def _compare_page_by_page(
     pdf_path: Path, generated_pdf: Path, out_dir: Path, page_index: int, generated_png: Path
-) -> Dict[str, List[Path]]:
+) -> dict[str, list[Path]]:
     """Render every page of the source PDF and every page of filled.docx
     (as LibreOffice actually paginates it) and pair them up by index:
     source page N vs generated page N, each with its own side-by-side and
@@ -255,12 +260,12 @@ def _compare_page_by_page(
 
     pages_dir = out_dir / _PAGES_SUBDIR
     pages_dir.mkdir(parents=True, exist_ok=True)
-    paths: Dict[str, List[Path]] = {
+    paths: dict[str, list[Path]] = {
         "original_pages": [], "generated_pages": [], "side_by_side_pages": [], "diff_pages": [],
     }
     for i in range(max(len(source_pages), len(generated_pages))):
-        source: Optional[Image.Image] = source_pages[i] if i < len(source_pages) else None
-        generated: Optional[Image.Image] = generated_pages[i] if i < len(generated_pages) else None
+        source: Image.Image | None = source_pages[i] if i < len(source_pages) else None
+        generated: Image.Image | None = generated_pages[i] if i < len(generated_pages) else None
         source = source if source is not None else _blank_like(generated)
         generated = generated if generated is not None else _blank_like(source)
 
@@ -308,13 +313,13 @@ def _measure_layout(source_path: Path, generated_pdf: Path) -> LayoutReport:
     return measure_layout_fidelity(source_path, generated_pdf)
 
 
-def _classify_source(source_path: Path) -> List[SourcePage]:
+def _classify_source(source_path: Path) -> list[SourcePage]:
     if is_image_source(source_path):
         return [SourcePage(0, "image_only")]
     return classify_source_pages(source_path)
 
 
-def _write_diagnostics(hints: List[str], path: Path) -> None:
+def _write_diagnostics(hints: list[str], path: Path) -> None:
     """Prints the page_diagnostics hints under a DIAGNOSIS header, right
     after the layout score, and saves them to diagnostics.json -- the
     plain-text "why" behind a low score, readable without the code."""
@@ -336,9 +341,9 @@ def compare_fill_to_source(
     vision_backend: str = "none",
     renderer: str = "mammoth",
     judge: bool = False,
-    template_path: Optional[Path] = None,
+    template_path: Path | None = None,
     reextract: bool = False,
-) -> Dict[str, Path]:
+) -> dict[str, Path]:
     """With `template_path`, the document is built from that (possibly
     hand-edited) template instead of re-extracting `pdf_path` -- the
     iterate-on-the-YAML loop: extract once, then edit template.yaml and
@@ -389,10 +394,10 @@ def compare_fill_to_source(
     generated_png = out_dir / "generated.png"
     side_by_side_png = out_dir / "side_by_side.png"
     diff_png = out_dir / "diff.png"
-    page_paths: Dict[str, List[Path]] = {}
-    extra_paths: Dict[str, Path] = {}
-    layout_report: Optional[LayoutReport] = None
-    overflow: List[str] = []
+    page_paths: dict[str, list[Path]] = {}
+    extra_paths: dict[str, Path] = {}
+    layout_report: LayoutReport | None = None
+    overflow: list[str] = []
     removed = removed_block_hints(out_dir, yaml_path) if template_path is not None else []
     lost_text = lost_text_hints(out_dir, yaml_path) if template_path is not None else []
     # Also against the source's own text layer: catches text the extraction

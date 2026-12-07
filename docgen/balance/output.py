@@ -24,12 +24,13 @@ import dataclasses
 import json
 import os
 import re
+from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 import numpy as np
 from PIL import Image
+from typing_extensions import Self
 
 from .checkpoint import Checkpoint, tail_hash
 from .extract import Candidate
@@ -70,7 +71,7 @@ def _iter_lines(path: Path, offset: int = 0) -> Iterator[str]:
                 yield line
 
 
-def _read_lines(path: Path, offset: int = 0) -> List[str]:
+def _read_lines(path: Path, offset: int = 0) -> list[str]:
     return list(_iter_lines(path, offset))
 
 
@@ -96,7 +97,7 @@ def _heal_tail(path: Path) -> None:
 _CROP_SIZE_SUFFIX = re.compile(r"^(.*)\t(\d+)\t(\d+)$", re.DOTALL)
 
 
-def split_crop_size(rest: str) -> Tuple[str, Optional[Tuple[int, int]]]:
+def split_crop_size(rest: str) -> tuple[str, tuple[int, int] | None]:
     """Текст строки датасета без хвоста "\\t{w}\\t{h}" и сам размер (или None)."""
     match = _CROP_SIZE_SUFFIX.match(rest)
     if not match:
@@ -104,20 +105,20 @@ def split_crop_size(rest: str) -> Tuple[str, Optional[Tuple[int, int]]]:
     return match.group(1), (int(match.group(2)), int(match.group(3)))
 
 
-def dataset_line(path: str, text: str, size: Optional[Tuple[int, int]]) -> str:
+def dataset_line(path: str, text: str, size: tuple[int, int] | None) -> str:
     """Строка dataset.tsv с переводом строки; size=(w, h) -- с размером кропа."""
     if size is None:
         return f"{path}\t{text}\n"
     return f"{path}\t{text}\t{size[0]}\t{size[1]}\n"
 
 
-def _split_dataset_line(line: str) -> Tuple[str, str]:
+def _split_dataset_line(line: str) -> tuple[str, str]:
     """(путь, текст); оборванная строка без таба -- путь без текста; хвост с размером кропа отбрасывается."""
     path, _, rest = line.partition("\t")
     return path, split_crop_size(rest)[0]
 
 
-def meta_features(record: Dict) -> LineFeatures:
+def meta_features(record: dict) -> LineFeatures:
     """Признаки строки прошлого запуска: текстовые пересчитываются из самого
     текста (так у старых строк появляются и оси, добавленные позже, --
     например знаки препинания), оформление -- из записи."""
@@ -126,7 +127,7 @@ def meta_features(record: Dict) -> LineFeatures:
     )
 
 
-def _text_only_record(path: str, text: str) -> Dict:
+def _text_only_record(path: str, text: str) -> dict:
     f = text_features(text)
     return {
         "path": path, "text": text, "font": None, "pdf_font": None, "size": None, "style": None,
@@ -138,7 +139,7 @@ def _text_only_record(path: str, text: str) -> Dict:
 class DatasetWriter:
     """Дописывает строки в датасет; повторное открытие продолжает нумерацию."""
 
-    def __init__(self, out_dir: Path, workers: int = 0, checkpoint: Optional[Checkpoint] = None,
+    def __init__(self, out_dir: Path, workers: int = 0, checkpoint: Checkpoint | None = None,
                  length_bin: int = 10, append_crop_size: bool = False):
         self.out_dir = out_dir
         self.append_crop_size = append_crop_size
@@ -161,10 +162,10 @@ class DatasetWriter:
             self.unique.add(_split_dataset_line(line)[1])
             self.count += 1
         # сбойные PDF (битые, не читаются) тоже не перечитываются -- см. failed_pdfs.txt
-        self.harvested: Set[str] = set(_read_lines(self.harvested_path)) | set(_read_lines(self.failed_path))
-        self._pending: List[Tuple[Future, Path, str, str]] = []  # (кроп, файл, строка tsv, строка meta)
-        self._dataset = open(self.dataset_path, "a", encoding="utf-8", newline="\n")
-        self._meta = open(self.meta_path, "a", encoding="utf-8", newline="\n")
+        self.harvested: set[str] = set(_read_lines(self.harvested_path)) | set(_read_lines(self.failed_path))
+        self._pending: list[tuple[Future, Path, str, str]] = []  # (кроп, файл, строка tsv, строка meta)
+        self._dataset = open(self.dataset_path, "a", encoding="utf-8", newline="\n")  # noqa: SIM115
+        self._meta = open(self.meta_path, "a", encoding="utf-8", newline="\n")  # noqa: SIM115
         self._pool = ThreadPoolExecutor(max_workers=workers or os.cpu_count() or 4)
 
     def _check_format(self) -> None:
@@ -181,7 +182,7 @@ class DatasetWriter:
                 "use the same setting or another output_dir"
             )
 
-    def _meta_size(self, record: Dict) -> Optional[Tuple[int, int]]:
+    def _meta_size(self, record: dict) -> tuple[int, int] | None:
         """Размер кропа строки для dataset.tsv: из meta, а у старых записей -- из файла кропа."""
         if not self.append_crop_size:
             return None
@@ -198,8 +199,7 @@ class DatasetWriter:
         n_meta = _count_lines(self.meta_path, self._base_meta)
         if n_dataset > n_meta:
             with open(self.meta_path, "a", encoding="utf-8", newline="\n") as f:
-                for line in _read_lines(self.dataset_path, self._base_dataset)[n_meta:]:
-                    f.write(json.dumps(_text_only_record(*_split_dataset_line(line)), ensure_ascii=False) + "\n")
+                f.writelines(json.dumps(_text_only_record(*_split_dataset_line(line)), ensure_ascii=False) + "\n" for line in _read_lines(self.dataset_path, self._base_dataset)[n_meta:])
         elif n_meta > n_dataset:
             with open(self.dataset_path, "a", encoding="utf-8", newline="\n") as f:
                 for line in _read_lines(self.meta_path, self._base_meta)[n_dataset:]:
@@ -209,7 +209,7 @@ class DatasetWriter:
                         continue  # оборванная запись meta без пары в dataset -- ей нечего дописать
                     f.write(dataset_line(record["path"], record["text"], self._meta_size(record)))
 
-    def meta_records(self, tail_only: bool = False) -> Iterator[Dict]:
+    def meta_records(self, tail_only: bool = False) -> Iterator[dict]:
         """Записи meta.jsonl; оборванная (не JSON) -- по строке dataset.tsv с тем же номером.
         tail_only -- только записи после снапшота (остальное уже в его счётчиках)."""
         dataset = _iter_lines(self.dataset_path, self._base_dataset if tail_only else 0)
@@ -221,7 +221,7 @@ class DatasetWriter:
                 if paired is not None:
                     yield _text_only_record(*_split_dataset_line(paired))
 
-    def position(self) -> Tuple[int, int, int, str, str]:
+    def position(self) -> tuple[int, int, int, str, str]:
         """(строк, байт dataset.tsv, байт meta.jsonl, хвосты) по записанному и сброшенному:
         строки PDF, который ещё читается, сюда не входят."""
         if not self._dataset.closed:  # в конце прогона writer уже закрыт: всё сброшено при закрытии
@@ -307,7 +307,7 @@ class DatasetWriter:
             self._dataset.close()
             self._meta.close()
 
-    def __enter__(self) -> "DatasetWriter":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc) -> None:

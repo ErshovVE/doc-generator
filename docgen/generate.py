@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import random
 from pathlib import Path
-from typing import List, Optional, Tuple
 
 import requests
 
@@ -57,12 +56,12 @@ def _max_batches_for_target(target_pages: float) -> int:
 def _fetch_batch(
     content_fn,
     source: str,
-    locales: List[str],
-    seed: Optional[int],
+    locales: list[str],
+    seed: int | None,
     batch_index: int,
-    sentences_range: Tuple[int, int],
+    sentences_range: tuple[int, int],
     rng: random.Random,
-) -> List[ContentBlock]:
+) -> list[ContentBlock]:
     global _wikipedia_fallback_warned
     batch_seed = None if seed is None else seed + batch_index
     if source == "wikipedia":
@@ -89,7 +88,7 @@ def _fetch_batch(
     return content_fn(locales=tuple(locales), seed=batch_seed, n_sections=5, sentences_range=sentences_range)
 
 
-def assemble_document_blocks(config: AppConfig, seed: Optional[int]) -> Tuple[List[ContentBlock], float]:
+def assemble_document_blocks(config: AppConfig, seed: int | None) -> tuple[list[ContentBlock], float]:
     """Returns (blocks, target_pages) -- the target is returned alongside
     the blocks so a caller can flag it if `max_batches` ran out before
     reaching it (see _max_batches_for_target), rather than that shortfall
@@ -105,7 +104,7 @@ def assemble_document_blocks(config: AppConfig, seed: Optional[int]) -> Tuple[Li
 
     local_image_paths = list_local_images(images_cfg.local_dirs) if images_cfg.local_dirs else []
 
-    blocks: List[ContentBlock] = []
+    blocks: list[ContentBlock] = []
     next_checkpoint = 1.0
 
     for batch_index in range(max_batches):
@@ -161,7 +160,7 @@ def assemble_document_blocks(config: AppConfig, seed: Optional[int]) -> Tuple[Li
     return blocks, target_pages
 
 
-def _describe(blocks: List[ContentBlock]) -> str:
+def _describe(blocks: list[ContentBlock]) -> str:
     counts = {"heading": 0, "paragraph": 0, "table": 0, "image": 0, "list": 0}
     for b in blocks:
         if b.type in counts:
@@ -173,7 +172,7 @@ def _describe(blocks: List[ContentBlock]) -> str:
     )
 
 
-def _generate_one_document(task: Tuple[AppConfig, int, Optional[int], int, Path]) -> Tuple[str, DocumentStats]:
+def _generate_one_document(task: tuple[AppConfig, int, int | None, int, Path]) -> tuple[str, DocumentStats]:
     """Module-level (picklable) worker so this can run under
     multiprocessing.Pool -- a bound method or closure can't be pickled for
     Windows' spawn-based process start."""

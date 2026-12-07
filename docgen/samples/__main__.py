@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import List, Optional
 
 from ..builder import build_docx
 from ..extract.schema import TemplateDocument, TemplatePage
@@ -23,7 +22,7 @@ from .templates import DEFAULT_LOGO_DIR, SAMPLE_KINDS, build_sample_blocks
 
 
 def _generate_one(
-    kind: str, index: int, doc_seed: Optional[int], locale: str, local_image_dirs: List[str], out_dir: Path
+    kind: str, index: int, doc_seed: int | None, locale: str, local_image_dirs: list[str], out_dir: Path
 ) -> str:
     doc = TemplateDocument(
         source_pdf=f"<built-in sample: {kind}>",
@@ -72,7 +71,7 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     print(f"generating {args.n_documents} '{args.kind}' document(s) into {args.out}/")
 
-    first_docx_path: Optional[Path] = None
+    first_docx_path: Path | None = None
     for i in range(args.n_documents):
         doc_seed = None if args.seed is None else args.seed + i
         report = _generate_one(args.kind, i, doc_seed, args.locale, local_image_dirs, args.out)

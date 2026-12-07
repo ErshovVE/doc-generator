@@ -21,7 +21,6 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import List, Optional
 
 _SOFFICE_CANDIDATES = [
     r"C:\Program Files\LibreOffice\program\soffice.exe",
@@ -33,7 +32,7 @@ _SOFFICE_CANDIDATES = [
 ]
 
 
-def find_soffice() -> Optional[str]:
+def find_soffice() -> str | None:
     env_path = os.environ.get("SOFFICE_PATH")
     if env_path and Path(env_path).exists():
         return env_path
@@ -82,7 +81,7 @@ def _run_soffice_convert(docx_path: Path, out_dir: Path, soffice_path: str, prof
         str(docx_path),
     ]
     try:
-        result = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        result = subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
             f"LibreOffice conversion timed out after {timeout}s.\ncommand: {' '.join(cmd)}"
@@ -102,7 +101,7 @@ def _run_soffice_convert(docx_path: Path, out_dir: Path, soffice_path: str, prof
     return pdf_path
 
 
-def convert_batch(input_path: Path, output_dir: Path, soffice_path: str) -> List[Path]:
+def convert_batch(input_path: Path, output_dir: Path, soffice_path: str) -> list[Path]:
     docx_paths = [input_path] if input_path.is_file() else sorted(input_path.glob("*.docx"))
     results = []
     for docx_path in docx_paths:

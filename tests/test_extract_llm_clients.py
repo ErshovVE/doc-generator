@@ -3,11 +3,10 @@ from __future__ import annotations
 import json
 import sys
 from types import ModuleType, SimpleNamespace
-from typing import Any, Dict, List
+from typing import Any, ClassVar
 
 import pytest
 
-from docgen.extract import llm_clients
 from docgen.extract.llm_clients import (
     G4FClient,
     VisionBackendConfigError,
@@ -104,7 +103,7 @@ class _FakeOpenAICompletions:
 
     def __init__(self, response: SimpleNamespace):
         self._response = response
-        self.calls: List[Dict[str, Any]] = []
+        self.calls: list[dict[str, Any]] = []
 
     def create(self, **kwargs: Any) -> SimpleNamespace:
         self.calls.append(kwargs)
@@ -116,7 +115,7 @@ class _FakeOpenAIRawClient:
         self.chat = SimpleNamespace(completions=_FakeOpenAICompletions(response))
 
 
-def _tool_call_response(name: str, arguments: Dict[str, Any]) -> SimpleNamespace:
+def _tool_call_response(name: str, arguments: dict[str, Any]) -> SimpleNamespace:
     message = SimpleNamespace(content=None, tool_calls=[_FakeToolCall(name, json.dumps(arguments))])
     return SimpleNamespace(choices=[SimpleNamespace(message=message)])
 
@@ -215,7 +214,7 @@ class _FakeG4FClient:
     """Stands in for g4f.client.Client: records constructor kwargs and
     reuses the fake OpenAI chat.completions shape (g4f's is the same)."""
 
-    instances: List["_FakeG4FClient"] = []
+    instances: ClassVar[list[_FakeG4FClient]] = []
 
     def __init__(self, **kwargs: Any):
         self.init_kwargs = kwargs

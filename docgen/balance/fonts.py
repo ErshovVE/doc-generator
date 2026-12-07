@@ -26,11 +26,12 @@ import dataclasses
 import re
 import shutil
 import subprocess
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 from .alphabet import DIGITS, EN_LOWER, RU_LOWER
-from .config import STYLE_KEYS as STYLES, BalancerConfig
+from .config import STYLE_KEYS as STYLES
+from .config import BalancerConfig
 from .features import match_family, style_label
 from .line_plan import MARKS_PER_LINE_WEIGHTS
 
@@ -54,19 +55,19 @@ _BLANK_PROBE_PX = 48
 
 @dataclass(frozen=True)
 class Face:
-    families: Tuple[str, ...]
+    families: tuple[str, ...]
     postscript: str
     file: str
-    charset: FrozenSet[int]
+    charset: frozenset[int]
 
 
 @dataclass(frozen=True)
 class FontInfo:
     family: str
-    styles: FrozenSet[str]  # настоящие начертания
-    charset: Optional[FrozenSet[int]]  # None -- не проверялось (нет fontconfig)
+    styles: frozenset[str]  # настоящие начертания
+    charset: frozenset[int] | None  # None -- не проверялось (нет fontconfig)
     problem: str = ""  # почему шрифт нельзя использовать; пусто -- можно
-    files: Tuple[str, ...] = ()  # файлы настоящих начертаний
+    files: tuple[str, ...] = ()  # файлы настоящих начертаний
 
     @property
     def usable(self) -> bool:
@@ -84,7 +85,7 @@ class FontInfo:
         return "".join(sorted({c for c in chars if not c.isspace() and ord(c) not in self.charset}))
 
 
-def parse_charset(text: str) -> FrozenSet[int]:
+def parse_charset(text: str) -> frozenset[int]:
     """'20-7e a0 401' (шестнадцатеричные диапазоны fontconfig) -> коды символов."""
     codes = set()
     for part in text.split():
@@ -93,7 +94,7 @@ def parse_charset(text: str) -> FrozenSet[int]:
     return frozenset(codes)
 
 
-def parse_face(line: str) -> Optional[Face]:
+def parse_face(line: str) -> Face | None:
     parts = line.rstrip("\n").split("\t")
     if len(parts) != 4:
         return None
@@ -106,7 +107,7 @@ def fc_family(family: str) -> str:
     return _PATTERN_SPECIAL.sub(r"\\\1", family)
 
 
-def _fc_match(pattern: str) -> Optional[Face]:
+def _fc_match(pattern: str) -> Face | None:
     done = subprocess.run(["fc-match", "-f", _FORMAT, pattern], capture_output=True, text=True,
                           timeout=_TIMEOUT_S, check=False)
     return parse_face(done.stdout) if done.returncode == 0 else None
@@ -116,12 +117,12 @@ def face_style(face: Face) -> str:
     return style_label(bool(_BOLD_NAME.search(face.postscript)), bool(_ITALIC_NAME.search(face.postscript)))
 
 
-def describe(family: str, faces: Dict[str, Optional[Face]]) -> FontInfo:
+def describe(family: str, faces: dict[str, Face | None]) -> FontInfo:
     """Начертания и символы семейства по ответам fontconfig на четыре запроса."""
     regular = faces.get("regular")
     if regular is None or family.lower() not in (f.lower() for f in regular.families):
         return FontInfo(family, frozenset(), None, "not installed (fontconfig substitutes another family)")
-    real: List[Tuple[str, Face]] = []
+    real: list[tuple[str, Face]] = []
     for style in STYLES:
         face = faces.get(style)
         if face is not None and face.families == regular.families and face_style(face) == style:
@@ -136,7 +137,7 @@ def describe(family: str, faces: Dict[str, Optional[Face]]) -> FontInfo:
     return FontInfo(family, frozenset(style for style, _ in real), charset, files=files)
 
 
-def blank_chars(file: str, chars: Iterable[str]) -> FrozenSet[int]:
+def blank_chars(file: str, chars: Iterable[str]) -> frozenset[int]:
     """Символы, которые файл рисует пустым местом (рамка глифа нулевой площади).
     Отсутствующий символ сюда не попадает: вместо него рисуется заглушка .notdef,
     его отсекает набор символов fontconfig."""
@@ -158,7 +159,7 @@ def without_blanks(info: FontInfo, chars: Sequence[str]) -> FontInfo:
     return dataclasses.replace(info, charset=info.charset - blank) if blank else info
 
 
-def probe_fonts(families: Sequence[str], alphabet: Sequence[str] = ()) -> Dict[str, FontInfo]:
+def probe_fonts(families: Sequence[str], alphabet: Sequence[str] = ()) -> dict[str, FontInfo]:
     """FontInfo каждого семейства; символы alphabet, нарисованные пустым местом,
     исключаются из набора. Без fontconfig (юнит-тесты вне Docker) -- все
     начертания и символы считаются доступными, как было до проверки."""
@@ -191,7 +192,7 @@ def unrenderable_share(info: FontInfo, cfg: BalancerConfig) -> float:
     return 1.0 - renderable
 
 
-def skip_sparse(fonts: Dict[str, FontInfo], cfg: BalancerConfig) -> Dict[str, FontInfo]:
+def skip_sparse(fonts: dict[str, FontInfo], cfg: BalancerConfig) -> dict[str, FontInfo]:
     """Шрифты, которые не нарисуют больше font_max_unrenderable строк, -- с problem (SKIPPED в логе)."""
     out = {}
     for family, info in fonts.items():
@@ -212,11 +213,11 @@ def font_summary(info: FontInfo, alphabet: Iterable[str]) -> str:
     return f"{info.family}: {styles}" + (f"; missing {missing}" if missing else "")
 
 
-def styles_of(fonts: Dict[str, FontInfo]) -> Dict[str, FrozenSet[str]]:
+def styles_of(fonts: dict[str, FontInfo]) -> dict[str, frozenset[str]]:
     return {family: info.styles for family, info in fonts.items()}
 
 
-def phase1_fonts(fonts: Dict[str, FontInfo], alphabet: Iterable[str]) -> List[str]:
+def phase1_fonts(fonts: dict[str, FontInfo], alphabet: Iterable[str]) -> list[str]:
     """Шрифты для обычных документов фазы 1: там жирный/курсив и любые символы
     выпадают случайно, поэтому только семейства со всеми начертаниями и всем алфавитом."""
     chars = list(alphabet)

@@ -6,8 +6,8 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
 
@@ -50,7 +50,7 @@ def required_lines(reference: BalanceState, targets: Targets, tolerance_pp: floa
     return Requirement(n_min=math.ceil(best), bottleneck=bottleneck)
 
 
-def generation_shares(reference: BalanceState, targets: Targets, n_lines: int) -> Dict[str, np.ndarray]:
+def generation_shares(reference: BalanceState, targets: Targets, n_lines: int) -> dict[str, np.ndarray]:
     """Доли по каждой оси для n_lines генерируемых строк: дефицит бинов
     (цель × итоговый объём - уже есть), нормированный. Ось, по которой у
     входа признак неизвестен, получает просто цель."""
@@ -68,7 +68,7 @@ def generation_shares(reference: BalanceState, targets: Targets, n_lines: int) -
 
 
 def ipf(marginals: Sequence[np.ndarray], mask: np.ndarray, max_iter: int = 1000,
-        tol: float = 1e-10) -> Tuple[np.ndarray, float]:
+        tol: float = 1e-10) -> tuple[np.ndarray, float]:
     """Iterative proportional fitting: совместное распределение с нулями вне
     mask, маргиналы которого сходятся к заданным. Возвращает (joint, max
     абсолютное отклонение маргинала). Если маска делает цель недостижимой,
@@ -100,10 +100,10 @@ def ipf(marginals: Sequence[np.ndarray], mask: np.ndarray, max_iter: int = 1000,
 class JointPlan:
     joint: np.ndarray  # доли, [font, style, size, length]
     max_error_pp: float
-    unreachable: List[str]  # "ось бин" с ненулевой целью, где маска закрыла все клетки
+    unreachable: list[str]  # "ось бин" с ненулевой целью, где маска закрыла все клетки
 
 
-def plan_joint(shares: Dict[str, np.ndarray], targets: Targets, mask: np.ndarray) -> JointPlan:
+def plan_joint(shares: dict[str, np.ndarray], targets: Targets, mask: np.ndarray) -> JointPlan:
     unreachable = []
     for d, name in enumerate(JOINT_AXES):
         other = tuple(i for i in range(len(JOINT_AXES)) if i != d)

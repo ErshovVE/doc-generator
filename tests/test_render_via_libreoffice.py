@@ -3,9 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from PIL import Image
-
 from _pdf_contract_utils import make_plain_docx
+from PIL import Image
 
 from docgen.samples.render_via_libreoffice import render_docx_png_via_libreoffice
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import math
 from pathlib import Path
 
@@ -8,7 +9,13 @@ import yaml
 
 from docgen.balance.config import BalancerConfig, load_balancer_config
 from docgen.balance.features import LineFeatures, text_features
-from docgen.balance.targets import OUT_OF_RANGE, TAIL_PLAN_MARGIN, build_targets, length_label, size_label
+from docgen.balance.targets import (
+    OUT_OF_RANGE,
+    TAIL_PLAN_MARGIN,
+    build_targets,
+    length_label,
+    size_label,
+)
 
 
 def test_default_targets_sum_to_one_on_every_axis():
@@ -27,7 +34,7 @@ def test_size_axis_is_flat_on_plateau_and_decays_to_tail_end_weight():
     assert axis.shares[axis.bins.index("14.0")] == pytest.approx(plateau)
     assert axis.shares[axis.bins.index("24.0")] == pytest.approx(0.2 * plateau)
     tail = axis.shares[axis.bins.index("14.5"):]
-    assert all(a > b for a, b in zip(tail, tail[1:]))
+    assert all(a > b for a, b in itertools.pairwise(tail))
 
 
 def test_length_axis_marks_plateau_and_tail_bins():

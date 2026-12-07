@@ -11,14 +11,12 @@ consumers, and costs only a few lines here.
 """
 from __future__ import annotations
 
-from typing import Optional, Tuple
-
 from docx.enum.section import WD_ORIENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Mm
 
-RGB = Tuple[int, int, int]
+RGB = tuple[int, int, int]
 
 # EMU-based Cm() doesn't apply to dxa (twentieths-of-a-point) units used by
 # w:tcMar/w:pgMar/etc; 1 inch = 1440 dxa = 2.54 cm.
@@ -32,7 +30,7 @@ def rgb_to_hex(rgb: RGB) -> str:
     # multiple placeholders. Coerce rather than requiring config.py to know
     # about this.
     r, g, b = rgb
-    return "%02X%02X%02X" % (r, g, b)
+    return f"{r:02X}{g:02X}{b:02X}"
 
 
 _TCPR_ORDER = [
@@ -95,7 +93,7 @@ def _insert_in_order(parent, child, order) -> None:
     parent.append(child)
 
 
-def _get_or_add(parent, tag: str, order) -> "OxmlElement":
+def _get_or_add(parent, tag: str, order) -> OxmlElement:
     existing = parent.find(qn(tag))
     if existing is not None:
         return existing
@@ -197,7 +195,7 @@ def _set_border_side(borders_el, side: str, val: str = "single", sz: int = 8, co
     el.set(qn("w:color"), color)
 
 
-def set_cell_borders(cell, **sides: Optional[dict]) -> None:
+def set_cell_borders(cell, **sides: dict | None) -> None:
     """sides: side name ("top"/"left"/"bottom"/"right"/"insideH"/"insideV")
     -> {"val", "sz", "color"} dict, or None to hide that side entirely."""
     tc_pr = cell._tc.get_or_add_tcPr()
@@ -209,7 +207,7 @@ def set_cell_borders(cell, **sides: Optional[dict]) -> None:
             _set_border_side(tc_borders, side, **spec)
 
 
-def set_table_borders(table, **sides: Optional[dict]) -> None:
+def set_table_borders(table, **sides: dict | None) -> None:
     tbl_pr = table._tbl.tblPr
     tbl_borders = _get_or_add(tbl_pr, "w:tblBorders", _TBLPR_ORDER)
     for side, spec in sides.items():

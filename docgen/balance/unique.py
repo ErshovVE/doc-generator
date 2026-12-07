@@ -12,8 +12,6 @@
 """
 from __future__ import annotations
 
-from typing import Dict, List
-
 
 class UniqueTexts:
     def __init__(self, bin_width: int = 10, max_bins: int = 26):
@@ -23,7 +21,7 @@ class UniqueTexts:
         self.lines = 0
         self.unique = 0
         self.ellipsis_lines = 0  # строки с многоточием из трёх точек подряд: модель обязана его уметь
-        self._by_bin: Dict[int, List[int]] = {}  # бин длины -> [строк, уникальных]
+        self._by_bin: dict[int, list[int]] = {}  # бин длины -> [строк, уникальных]
 
     def _bin(self, text: str) -> int:
         return min(max(len(text) - 1, 0) // self.bin_width, self.max_bins - 1)

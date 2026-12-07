@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any
 
 import pdfplumber
 
@@ -75,7 +75,7 @@ def classify_source_page(page: Any, page_index: int) -> SourcePage:
     return SourcePage(page_index, "text")
 
 
-def classify_source_pages(pdf_path: Path) -> List[SourcePage]:
+def classify_source_pages(pdf_path: Path) -> list[SourcePage]:
     with pdfplumber.open(str(pdf_path)) as pdf:
         return [classify_source_page(page, index) for index, page in enumerate(pdf.pages)]
 
@@ -85,7 +85,7 @@ def classify_source_pages(pdf_path: Path) -> List[SourcePage]:
 FROM_TEMPLATE = "template"
 
 
-def _source_page_hint(page: SourcePage, vision_backend: str) -> Optional[str]:
+def _source_page_hint(page: SourcePage, vision_backend: str) -> str | None:
     n = page.page_index
     if page.kind in ("unreadable_text_layer", "image_only") and vision_backend == FROM_TEMPLATE:
         what = "text layer is unreadable" if page.kind == "unreadable_text_layer" else "is a scan with no text layer"
@@ -119,11 +119,11 @@ def _source_page_hint(page: SourcePage, vision_backend: str) -> Optional[str]:
     return None
 
 
-def _image_page_hints(page: PageReport) -> List[str]:
+def _image_page_hints(page: PageReport) -> list[str]:
     """Hints for a page scored from images (layout_metric method="image"):
     its source words are junk or absent, so word counts say nothing."""
     n = page.page_index
-    hints: List[str] = []
+    hints: list[str] = []
     if page.source_rotation_deg:
         hints.append(
             f"page {n}: the source is a landscape page scanned sideways (its text runs vertically) -- it was "
@@ -141,11 +141,11 @@ def _image_page_hints(page: PageReport) -> List[str]:
     return hints
 
 
-def _layout_page_hints(page: PageReport) -> List[str]:
+def _layout_page_hints(page: PageReport) -> list[str]:
     n = page.page_index
     if page.method == "image":
         return _image_page_hints(page)
-    hints: List[str] = []
+    hints: list[str] = []
     if page.generated_words <= _EMPTY_PAGE_MAX_WORDS and page.source_words >= _EMPTY_PAGE_MIN_SOURCE_WORDS:
         hints.append(
             f"page {n}: the generated page is (nearly) empty -- {page.generated_words} word(s) vs "
@@ -181,7 +181,7 @@ def _layout_page_hints(page: PageReport) -> List[str]:
 _LINE_BREAK_HINTS_SHOWN = 6
 
 
-def line_break_hints(mismatches: List[LineBreakMismatch]) -> List[str]:
+def line_break_hints(mismatches: list[LineBreakMismatch]) -> list[str]:
     """One hint per source line that breaks differently in the generated
     document -- the start of a wrong layout, named by the line itself."""
     hints = []
@@ -204,14 +204,14 @@ def line_break_hints(mismatches: List[LineBreakMismatch]) -> List[str]:
 
 
 def diagnose(
-    source_pages: List[SourcePage], report: Optional[LayoutReport], vision_backend: str
-) -> List[str]:
+    source_pages: list[SourcePage], report: LayoutReport | None, vision_backend: str
+) -> list[str]:
     """Hints explaining a run's layout score, most important first; empty
     for a clean run. `report` is None when no layout metric was computed
     (mammoth renderer) -- then only the source-page hints apply.
     `vision_backend` is the backend the template was extracted with, or
     FROM_TEMPLATE when the run was built from an existing template."""
-    hints: List[str] = []
+    hints: list[str] = []
     if report is not None and report.generated_pages != report.source_pages:
         hints.append(
             f"document: the source has {report.source_pages} page(s) but the generated document has "

@@ -40,7 +40,6 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Optional
 
 # HTML parsers collapse a run of plain spaces to a single space while
 # building the DOM -- not just at render time -- so a fill-in-blank run
@@ -84,7 +83,7 @@ _FONT_FAMILY_CSS = {
 }
 
 
-def _font_family_css(font_name: Optional[str]) -> Optional[str]:
+def _font_family_css(font_name: str | None) -> str | None:
     if not font_name:
         return None
     return _FONT_FAMILY_CSS.get(font_name.lower(), f'"{font_name}", sans-serif')

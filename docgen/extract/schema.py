@@ -13,7 +13,7 @@ docgen/content/kinds.py::column_kinds.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Literal
 
 BlockType = Literal["heading", "paragraph", "table", "image", "list"]
 
@@ -23,7 +23,7 @@ BlockType = Literal["heading", "paragraph", "table", "image", "list"]
 # wasn't attempted (e.g. a vision-backend-produced table).
 TableBorderStyle = Literal["none", "full", "horizontal_only"]
 
-BBox = Tuple[float, float, float, float]
+BBox = tuple[float, float, float, float]
 
 # PDF point precision below this is visual noise, not signal -- pdfplumber/
 # pdfium routinely hand back coordinates with 10+ decimal digits from
@@ -36,11 +36,11 @@ BBox = Tuple[float, float, float, float]
 _PT_DECIMALS = 2
 
 
-def _round_pt(value: Optional[float]) -> Optional[float]:
+def _round_pt(value: float | None) -> float | None:
     return None if value is None else round(value, _PT_DECIMALS)
 
 
-def _round_bbox(bbox: Optional["BBox"]) -> Optional[List[float]]:
+def _round_bbox(bbox: BBox | None) -> list[float] | None:
     return None if bbox is None else [round(v, _PT_DECIMALS) for v in bbox]
 
 
@@ -51,15 +51,15 @@ class FieldSlot:
     kind: str  # e.g. "date", "tax_id", "person_name", "free_text"
     raw_text: str
     confidence: float = 1.0  # 1.0 for regex hits, backend-reported for vision-classified spans
-    bbox: Optional[BBox] = None  # PDF points, page-local
+    bbox: BBox | None = None  # PDF points, page-local
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         # confidence/bbox are omitted at their dataclass defaults (1.0 /
         # None) -- true for essentially every regex-classified slot, which
         # is most of them -- rather than always writing out two more lines
         # per slot that load_template's _slot_from_dict already treats as
         # optional (raw.get(...)) on the way back in.
-        out: Dict[str, Any] = {
+        out: dict[str, Any] = {
             "start": self.start,
             "end": self.end,
             "kind": self.kind,
@@ -78,13 +78,13 @@ class TemplateTableCell:
     row_span: int = 1
     col_span: int = 1
     is_header: bool = False
-    slots: List[FieldSlot] = field(default_factory=list)
+    slots: list[FieldSlot] = field(default_factory=list)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         # row_span/col_span/is_header/slots are omitted at their dataclass
         # defaults (1/1/False/[]) -- true for the overwhelming majority of
         # cells in any real table -- same reasoning as FieldSlot.to_dict().
-        out: Dict[str, Any] = {"text": self.text}
+        out: dict[str, Any] = {"text": self.text}
         if self.row_span != 1:
             out["row_span"] = self.row_span
         if self.col_span != 1:
@@ -100,13 +100,13 @@ class TemplateTableCell:
 class TemplateBlock:
     type: BlockType
     page_index: int
-    text: Optional[str] = None
+    text: str | None = None
     level: int = 1
-    bbox: Optional[BBox] = None
-    slots: List[FieldSlot] = field(default_factory=list)  # for heading/paragraph/list
-    table_rows: Optional[List[List[TemplateTableCell]]] = None  # for table
-    image_alt: Optional[str] = None  # for image (no bytes stored)
-    table_border_style: Optional[TableBorderStyle] = None  # for table
+    bbox: BBox | None = None
+    slots: list[FieldSlot] = field(default_factory=list)  # for heading/paragraph/list
+    table_rows: list[list[TemplateTableCell]] | None = None  # for table
+    image_alt: str | None = None  # for image (no bytes stored)
+    table_border_style: TableBorderStyle | None = None  # for table
     # Each column's real width (PDF points), from pdfplumber's own detected
     # column boundaries (see docgen/extract/pdf_layout.py::_table_to_block)
     # -- for table blocks only. Without this, docgen/builder.py had no way
@@ -114,7 +114,7 @@ class TemplateBlock:
     # the page width, which wrapped a narrow column's real content (e.g. a
     # receipt table's "Код" column) across many lines and could inflate
     # the whole table's height enough to spill onto another page.
-    table_column_widths_pt: Optional[List[float]] = None  # for table
+    table_column_widths_pt: list[float] | None = None  # for table
     # This table's own modal font size (PDF points), separate from the
     # page's general body font_size_pt above -- a real form/receipt
     # routinely sets a table's text noticeably smaller than the
@@ -125,22 +125,22 @@ class TemplateBlock:
     # wrapped a header cell across roughly twice as many lines as the
     # source needed -- enough extra height, on a real receipt, to spill
     # a table that fit on one page onto two.
-    table_font_size_pt: Optional[float] = None  # for table
+    table_font_size_pt: float | None = None  # for table
     # Each row's real height (PDF points), from pdfplumber's own detected
     # row boundaries -- reproduced as a minimum row height in
     # docgen/builder.py. Without it every extracted table's rows came out
     # visibly taller than the source (default cell padding plus Word's own
     # line box), stretching a dense form table well past its real height.
-    table_row_heights_pt: Optional[List[float]] = None  # for table
+    table_row_heights_pt: list[float] | None = None  # for table
     # Whether the table's first (header) row is set in bold in the source,
     # by majority of its words' fonts -- None when the row has no text.
     # docgen.fill otherwise always bolded it (fill_style_config's
     # header_row_bold), whatever the source looked like.
-    table_header_bold: Optional[bool] = None  # for table
+    table_header_bold: bool | None = None  # for table
     # The table's rule thickness in the source (points, modal over its
     # lines/thin rects) -- a 1pt rule where the source had 0.5pt made every
     # row 0.5pt taller, several points over a table.
-    table_border_width_pt: Optional[float] = None  # for table
+    table_border_width_pt: float | None = None  # for table
     # Real text styling read off the PDF's own glyphs (see
     # docgen/extract/pdf_layout.py::_line_to_block) -- for heading/paragraph/
     # list blocks only, None for table/image. font_name is already normalized
@@ -151,32 +151,32 @@ class TemplateBlock:
     # Lets docgen.fill reproduce the source document's actual look instead
     # of a generic fallback -- see docgen/style.py::fill_style_config, which
     # a block still falls back to when a given axis wasn't recovered here.
-    font_name: Optional[str] = None
-    font_size_pt: Optional[float] = None
-    bold: Optional[bool] = None
-    italic: Optional[bool] = None
-    color_rgb: Optional[Tuple[int, int, int]] = None
+    font_name: str | None = None
+    font_size_pt: float | None = None
+    bold: bool | None = None
+    italic: bool | None = None
+    color_rgb: tuple[int, int, int] | None = None
     # Paragraph alignment inferred from the line's bbox vs. the page's own
     # left/right text margins (see docgen/extract/pdf_layout.py::
     # _detect_alignment) -- "left"/"center"/"right", or None to leave the
     # decision to docgen/style.py's StyleSampler exactly as before (most
     # body text: the heuristic only fires confidently for a clearly
     # indented-and-right-flush block or a clearly-centered short line).
-    alignment: Optional[str] = None
+    alignment: str | None = None
     # Width (PDF points) of a fill-in blank -- a thin vector rule
     # (pdfplumber `page.rects`), not text -- immediately after this line on
     # the same row (a real form's "Label: __________"), or the whole width
     # of a standalone blank-only line with no label at all (an empty-text
     # block that exists only to carry this field). See
     # docgen/extract/pdf_layout.py::_collect_blank_bars.
-    trailing_blank_width_pt: Optional[float] = None
+    trailing_blank_width_pt: float | None = None
     # How far (PDF points) this line's own left edge sits past the page's
     # left text margin, when that's real indentation rather than the
     # right/center alignment above -- a form's field labels are routinely
     # indented well into the page without being right-aligned or centered
     # at all (see docgen/extract/pdf_layout.py::_detect_left_indent).
     # Always None when `alignment` is set (the two would just fight).
-    left_indent_pt: Optional[float] = None
+    left_indent_pt: float | None = None
     # Extra vertical gap (PDF points) above this block, beyond a normal
     # single-line advance -- see docgen/extract/pdf_layout.py's post-sort
     # gap pass in extract_page_blocks. 0 for the page's first block (it
@@ -186,7 +186,7 @@ class TemplateBlock:
     # gap between distinct fields); without this, docgen.fill applied the
     # same fixed spacing everywhere and every document came out visibly
     # more spread out than its source.
-    space_before_pt: Optional[float] = None
+    space_before_pt: float | None = None
     # None (default): normal top-to-bottom flow, same as every block
     # extracted today. A non-None value marks which panel/column of a
     # multi-column source page (e.g. a two-panel certificate/diploma) this
@@ -197,7 +197,7 @@ class TemplateBlock:
     # docgen/content/base.py for the full mechanism). Set by pdf_layout.py's
     # own two-column detection (_assign_side_by_side_columns, together with
     # column_x0_pt below), or by a vision backend / hand-built template.
-    column: Optional[int] = None
+    column: int | None = None
     # PDF points from the page's left edge where a right-flush tab stop
     # should sit, when this block's `text` already contains a literal
     # "\t" -- set only by docgen/extract/pdf_layout.py's same-row merge
@@ -208,24 +208,24 @@ class TemplateBlock:
     # separate blocks/paragraphs, each rendered on its own line, breaks
     # both the visual position and (repeated across a whole resume) adds
     # enough extra paragraph lines to spill a one-page source onto two.
-    right_tab_stop_pt: Optional[float] = None
+    right_tab_stop_pt: float | None = None
     # For a block with `column` set by pdf_layout.py's two-column detection
     # (_assign_side_by_side_columns): the x (PDF points from the page's left
     # edge) where this block's column starts -- lets docgen/builder.py size
     # the layout table's columns like the source's, and makes this block's
     # left_indent_pt relative to its column rather than to the page margin.
-    column_x0_pt: Optional[float] = None
+    column_x0_pt: float | None = None
     # Left tab stops (PDF points from the page's left edge), one per "\t"
     # docgen/extract/pdf_layout.py::_line_to_block put in `text` for a
     # wide gap before a checkbox option ("Пол:   ☐ Мужской   ☐ Женский")
     # -- keeps each option at its source x instead of packing the row.
-    tab_stops_pt: Optional[List[float]] = None
+    tab_stops_pt: list[float] | None = None
     # Exact line height (points) for a text block -- see pdf_layout.py's
     # vertical layout model: the font-size-based default, the measured
     # pitch of a wrapped paragraph, or the tighter pitch to the next line.
-    line_pitch_pt: Optional[float] = None
+    line_pitch_pt: float | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         # Every field below is omitted at its dataclass default (usually
         # None, or 1 for `level`) instead of always being written out --
         # e.g. a plain paragraph has no table/image/column data at all, so
@@ -236,7 +236,7 @@ class TemplateBlock:
         # missing key round-trips identically to an explicit null. Only
         # "type"/"page_index"/"text" are unconditional -- the three fields
         # a block always has something meaningful to say about.
-        out: Dict[str, Any] = {
+        out: dict[str, Any] = {
             "type": self.type,
             "page_index": self.page_index,
             "text": self.text,
@@ -303,7 +303,7 @@ class TemplatePage:
     width_pt: float
     height_pt: float
     dpi: int
-    render_path: Optional[str] = None  # path to the saved PNG, if --save-renders
+    render_path: str | None = None  # path to the saved PNG, if --save-renders
     # The page-level facts docgen.fill needs to reproduce a real document's
     # sheet, not just its content -- computed once by docgen/extract/
     # pdf_layout.py::compute_page_geometry, alongside the per-block style
@@ -318,13 +318,13 @@ class TemplatePage:
     # from a PDF page-geometry attribute (PDFs don't carry one the way a
     # printer page-setup dialog does).
     orientation: PageOrientation = "portrait"
-    page_size_name: Optional[str] = None
-    margin_top_pt: Optional[float] = None
-    margin_bottom_pt: Optional[float] = None
-    margin_left_pt: Optional[float] = None
-    margin_right_pt: Optional[float] = None
+    page_size_name: str | None = None
+    margin_top_pt: float | None = None
+    margin_bottom_pt: float | None = None
+    margin_left_pt: float | None = None
+    margin_right_pt: float | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         # orientation is always written (even when "portrait", its default)
         # -- unlike the Optional fields below, it's a real computed fact
         # about every page, not a "wasn't detected" placeholder, and
@@ -332,7 +332,7 @@ class TemplatePage:
         # (only ever true for a pre-orientation YAML) differently from an
         # explicit "portrait", so collapsing the two here would blur that
         # distinction for no real space savings (one short word per page).
-        out: Dict[str, Any] = {
+        out: dict[str, Any] = {
             "index": self.index,
             "width_pt": _round_pt(self.width_pt),
             "height_pt": _round_pt(self.height_pt),
@@ -357,11 +357,11 @@ class TemplatePage:
 @dataclass
 class TemplateDocument:
     source_pdf: str
-    pages: List[TemplatePage]
-    blocks: List[TemplateBlock]
+    pages: list[TemplatePage]
+    blocks: list[TemplateBlock]
     extracted_at: str  # ISO timestamp, mirrors stats.py's datetime.now(timezone.utc).isoformat()
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "source_pdf": self.source_pdf,
             "extracted_at": self.extracted_at,

@@ -18,7 +18,6 @@ token like COVID19 contributes to both a word and a number").
 from __future__ import annotations
 
 import re
-from typing import List
 
 from .schema import FieldSlot
 
@@ -125,20 +124,20 @@ _CITATION_DATE_RE = re.compile(
 )
 
 
-def classify_text(text: str) -> List[FieldSlot]:
+def classify_text(text: str) -> list[FieldSlot]:
     """Run every pattern (in priority order), keep non-overlapping matches
     -- the first pattern to claim a span wins it; a later pattern's match
     is dropped if it overlaps a span already claimed.
 
     A "\t" is a hard boundary: pdf_layout.py joins a row's separate cells
     or fragments with tabs, and patterns whose character classes include
-    whitespace (amount's `[\d\s]*`, phone's) otherwise swallowed one cell
+    whitespace (amount's `[\\d\\s]*`, phone's) otherwise swallowed one cell
     into the next -- "2\t1625.93 ₽" became a single amount, and filling it
     dropped both the quantity and the tab that kept the columns apart."""
     if not text:
         return []
     if "\t" in text:
-        slots: List[FieldSlot] = []
+        slots: list[FieldSlot] = []
         offset = 0
         for segment in text.split("\t"):
             for slot in _classify_segment(segment):
@@ -150,15 +149,15 @@ def classify_text(text: str) -> List[FieldSlot]:
     return _classify_segment(text)
 
 
-def _classify_segment(text: str) -> List[FieldSlot]:
+def _classify_segment(text: str) -> list[FieldSlot]:
     if not text:
         return []
 
     # Pre-claim citation-date spans (see _CITATION_DATE_RE) with no
     # corresponding slot, so no pattern below -- "date" included -- can
     # claim them.
-    claimed: List[tuple] = [m.span(1) for m in _CITATION_DATE_RE.finditer(text)]
-    slots: List[FieldSlot] = []
+    claimed: list[tuple] = [m.span(1) for m in _CITATION_DATE_RE.finditer(text)]
+    slots: list[FieldSlot] = []
     for kind, pattern in _KIND_PATTERNS:
         for match in pattern.finditer(text):
             start, end = match.span()

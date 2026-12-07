@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List
+from typing import Any
 
 import pytest
 from PIL import Image
@@ -13,7 +13,7 @@ from docgen.samples.llm_judge import judge_render_fidelity
 class _FakeMessages:
     def __init__(self, response: SimpleNamespace):
         self._response = response
-        self.calls: List[Dict[str, Any]] = []
+        self.calls: list[dict[str, Any]] = []
 
     def create(self, **kwargs: Any) -> SimpleNamespace:
         self.calls.append(kwargs)

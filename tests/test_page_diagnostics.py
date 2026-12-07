@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import List, Optional
 
 from docgen.samples.layout_metric import LayoutReport, PageReport
-from docgen.samples.page_diagnostics import FROM_TEMPLATE, SourcePage, classify_source_page, diagnose
+from docgen.samples.page_diagnostics import (
+    FROM_TEMPLATE,
+    SourcePage,
+    classify_source_page,
+    diagnose,
+)
 
 _PAGE_W, _PAGE_H = 595.0, 842.0
 _FULL_PAGE_IMAGE = {"x0": 0.0, "top": 0.0, "x1": _PAGE_W, "bottom": _PAGE_H}
@@ -12,20 +16,20 @@ _REAL_TEXT = "Акт приема-передачи первичных докум
 _SHREDDED_OCR = "о т э Ф т Ф Ф Ф Ф о ь х Ё о хз о х т Ё х ь д с Ф Ф Ф о б з Б Б с Е о х о о " * 3
 
 
-def _page(text: str, images: Optional[list] = None) -> SimpleNamespace:
+def _page(text: str, images: list | None = None) -> SimpleNamespace:
     return SimpleNamespace(extract_text=lambda: text, images=images or [], width=_PAGE_W, height=_PAGE_H)
 
 
 def _page_report(index: int, source: int, generated: int, matched: int, score: float,
-                 dx: Optional[float] = None, dy: Optional[float] = None) -> PageReport:
+                 dx: float | None = None, dy: float | None = None) -> PageReport:
     return PageReport(index, source, generated, matched, score, dx, dy)
 
 
-def _report(source_pages: int, generated_pages: int, pages: List[PageReport]) -> LayoutReport:
+def _report(source_pages: int, generated_pages: int, pages: list[PageReport]) -> LayoutReport:
     return LayoutReport(source_pages, generated_pages, 0.5, pages)
 
 
-def _hints_for(hints: List[str], page_index: int) -> str:
+def _hints_for(hints: list[str], page_index: int) -> str:
     return " ".join(h for h in hints if h.startswith(f"page {page_index}:"))
 
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from types import SimpleNamespace
-from typing import Any, Dict, List
+from typing import Any
 
 import pytest
 from PIL import Image
@@ -12,7 +12,7 @@ from docgen.extract.llm_vision_backend import _LLMVisionBackend
 from docgen.extract.schema import TemplateBlock
 
 
-def _tool_use_response(blocks: List[Dict[str, Any]]) -> SimpleNamespace:
+def _tool_use_response(blocks: list[dict[str, Any]]) -> SimpleNamespace:
     return SimpleNamespace(content=[SimpleNamespace(type="tool_use", input={"blocks": blocks})])
 
 
@@ -23,9 +23,9 @@ def _text_response(text: str) -> SimpleNamespace:
 class _FakeMessages:
     """Returns queued canned responses in order, one per `.create()` call."""
 
-    def __init__(self, responses: List[SimpleNamespace]):
+    def __init__(self, responses: list[SimpleNamespace]):
         self._responses = list(responses)
-        self.calls: List[Dict[str, Any]] = []
+        self.calls: list[dict[str, Any]] = []
 
     def create(self, **kwargs: Any) -> SimpleNamespace:
         self.calls.append(kwargs)
@@ -33,7 +33,7 @@ class _FakeMessages:
 
 
 class _FakeClient:
-    def __init__(self, responses: List[SimpleNamespace]):
+    def __init__(self, responses: list[SimpleNamespace]):
         self.messages = _FakeMessages(responses)
 
 
@@ -145,7 +145,7 @@ def test_refine_blocks_retries_once_and_returns_corrected_when_better():
         def __init__(self) -> None:
             self.correction_calls = 0
 
-        def _extract_structured(self, page_image: Any, correction_hint: str = None) -> Any:
+        def _extract_structured(self, page_image: Any, correction_hint: str | None = None) -> Any:
             self.correction_calls += 1
             assert correction_hint is not None
             return corrected

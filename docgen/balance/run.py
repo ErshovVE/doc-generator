@@ -17,20 +17,18 @@ from concurrent.futures import Executor
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import Dict, List, Optional, Tuple
 
 import yaml
 
 from ..config import AppConfig
 from ..convert import find_soffice
-from .config import BalancerConfig
 from .alphabet import Alphabet, CharStats, load_alphabet
 from .checkpoint import Checkpoint, load_checkpoint, save_checkpoint
+from .config import BalancerConfig
 from .extract import make_pool, ocr_markup_root, pdf_candidates, pdf_candidates_parallel
-from .html_report import write_html
-from .timing import Progress, Stopwatch, fmt_duration
 from .feasibility import feasibility_mask
 from .fonts import FontInfo, phase1_fonts, styles_of
+from .html_report import write_html
 from .line_pages import build_line_docs
 from .line_plan import TextPolicy, plan_specs
 from .line_text import TextSource, make_text
@@ -38,9 +36,18 @@ from .output import DatasetWriter, meta_features
 from .planner import generation_shares, plan_joint, required_lines
 from .reference import load_reference
 from .selector import Selector
-from .sources import batch_dir, batch_sources, discover, ensure_pdfs, generate_batch, next_batch, phase1_app_config
+from .sources import (
+    batch_dir,
+    batch_sources,
+    discover,
+    ensure_pdfs,
+    generate_batch,
+    next_batch,
+    phase1_app_config,
+)
 from .state import BalanceState, evaluate, write_atomic
 from .targets import Targets
+from .timing import Progress, Stopwatch, fmt_duration
 
 INGEST_BATCH = -1  # строки из уже готовых документов
 INGEST_PHASE = 0
@@ -66,22 +73,22 @@ class Run:
     selector: Selector
     writer: DatasetWriter
     pdf_extract: ModuleType
-    soffice: Optional[str]
+    soffice: str | None
     parallel: int
-    seed: Optional[int]
+    seed: int | None
     rng: random.Random
     rejected: Counter = field(default_factory=Counter)
     alphabet: Alphabet = field(default_factory=lambda: load_alphabet(None))
-    progress: Optional[Progress] = None
+    progress: Progress | None = None
     # принятые строки по бинам длины с разбивкой по фазам ("0" готовые документы, "1", "2",
     # "restored" -- строки без признаков PDF) -- график длины в отчёте
-    length_phase: Dict[str, List[int]] = field(default_factory=dict)
-    pool: Optional[Executor] = None  # процессы разбора страниц PDF (--parallel > 1), создаются при первом PDF
+    length_phase: dict[str, list[int]] = field(default_factory=dict)
+    pool: Executor | None = None  # процессы разбора страниц PDF (--parallel > 1), создаются при первом PDF
     # начертания и символы шрифтов (fonts.probe_fonts); пусто -- все начертания и символы доступны
-    fonts: Dict[str, FontInfo] = field(default_factory=dict)
+    fonts: dict[str, FontInfo] = field(default_factory=dict)
 
     @property
-    def phase1_fonts(self) -> List[str]:
+    def phase1_fonts(self) -> list[str]:
         return phase1_fonts(self.fonts, self.alphabet.chars) if self.fonts else list(self.cfg.fonts)
 
     def mask(self):
@@ -105,7 +112,7 @@ def source_id(path: Path) -> str:
 
 
 def check_plan(cfg: BalancerConfig, targets: Targets, reference: BalanceState,
-               fonts: Optional[Dict[str, FontInfo]] = None) -> bool:
+               fonts: dict[str, FontInfo] | None = None) -> bool:
     """Пишет в лог расчёт до старта; False -- генерировать нельзя."""
     requirement = required_lines(reference, targets, cfg.tolerance_pp)
     mask = feasibility_mask(targets, cfg.max_page, styles=styles_of(fonts) if fonts else None)
@@ -144,7 +151,7 @@ def _candidates(run: Run, pdf: Path):
         yield from pdf_candidates(pdf, run.pdf_extract, run.cfg.fonts, run.rng, run.rejected, run.cfg.degrade)
 
 
-def _harvest_pdf(run: Run, pdf: Path, phase: int, batch: int, source: str) -> Tuple[int, int]:
+def _harvest_pdf(run: Run, pdf: Path, phase: int, batch: int, source: str) -> tuple[int, int]:
     extracted = accepted = 0
     length_bins = len(run.targets.axes["length"].bins)
     allowed = set(run.alphabet.chars)
@@ -166,19 +173,19 @@ def _harvest_pdf(run: Run, pdf: Path, phase: int, batch: int, source: str) -> Tu
     return extracted, accepted
 
 
-def add_length(by_phase: Dict[str, List[int]], phase: str, indices: List[int], n_bins: int) -> None:
+def add_length(by_phase: dict[str, list[int]], phase: str, indices: list[int], n_bins: int) -> None:
     if indices and indices[0] >= 0:
         by_phase.setdefault(phase, [0] * n_bins)[indices[0]] += 1
 
 
-def _undo_pdf(run: Run, snapshot: BalanceState, length_phase: Dict[str, List[int]]) -> None:
+def _undo_pdf(run: Run, snapshot: BalanceState, length_phase: dict[str, list[int]]) -> None:
     """Откат недочитанного PDF: кропы удаляются, счётчики отбора -- как до него."""
     run.writer.rollback()
     run.selector.generated = snapshot
     run.length_phase = length_phase
 
 
-def harvest(run: Run, pdfs: List[Path], phase: int, batch: int) -> Tuple[int, int]:
+def harvest(run: Run, pdfs: list[Path], phase: int, batch: int) -> tuple[int, int]:
     """Отбор строк из PDF, ещё не прошедших отбор. (извлечено, принято).
     После каждого PDF -- строка прогресса: сколько принято, скорость, сколько осталось."""
     todo = [pdf for pdf in pdfs if source_id(pdf) not in run.writer.harvested]
@@ -190,7 +197,7 @@ def harvest(run: Run, pdfs: List[Path], phase: int, batch: int) -> Tuple[int, in
         try:
             pdf_extracted, pdf_accepted = _harvest_pdf(run, pdf, phase, batch, source)
             run.writer.commit(source)
-        except Exception as exc:  # битый PDF / ошибка извлечения -- пропускаем его, прогон идёт дальше
+        except Exception as exc:  # noqa: BLE001 -- битый PDF / ошибка извлечения, пропускаем его, прогон идёт дальше
             _undo_pdf(run, snapshot, length_snapshot)
             run.writer.mark_failed(source)
             run.rejected["bad_pdf"] += 1
@@ -227,7 +234,7 @@ def count_chars(state: BalanceState, text: str) -> None:
             state.chars[char] = state.chars.get(char, 0) + 1
 
 
-def char_report(run: Run, total: BalanceState) -> Tuple[dict, bool]:
+def char_report(run: Run, total: BalanceState) -> tuple[dict, bool]:
     coverage = CharStats(total.chars).coverage(run.alphabet, run.cfg.alphabet.char_floor)
     for cov in coverage:
         low = " ".join(f"{c}:{n}" for c, n in cov.below)
@@ -243,7 +250,7 @@ def char_report(run: Run, total: BalanceState) -> Tuple[dict, bool]:
     return data, all(cov.ok for cov in coverage)
 
 
-def write_report(run: Run, total: BalanceState, timing: Optional[dict] = None) -> bool:
+def write_report(run: Run, total: BalanceState, timing: dict | None = None) -> bool:
     reports = evaluate(total, run.targets, run.cfg.tolerance_pp, run.cfg.hard_limit_pp)
     data = {
         "n_lines_generated": run.selector.generated.n_lines,
@@ -287,11 +294,11 @@ def write_report(run: Run, total: BalanceState, timing: Optional[dict] = None) -
     return data["balanced"]
 
 
-def length_by_phase(run: Run) -> Dict[str, List[int]]:
+def length_by_phase(run: Run) -> dict[str, list[int]]:
     """Строки по бинам длины с разбивкой по источнику: входной датасет,
     готовые документы (фаза 0), фаза 1, фаза 2 -- для графика длины."""
     n_bins = len(run.targets.axes["length"].bins)
-    result: Dict[str, List[int]] = dict(run.length_phase)
+    result: dict[str, list[int]] = dict(run.length_phase)
     if run.reference.known("length"):
         result["input"] = list(run.reference.counts["length"][:n_bins])
     return {phase: result[phase] for phase in ("input", "0", "1", "2", "restored") if phase in result}
@@ -341,7 +348,7 @@ def starting_phase(run: Run) -> int:
     return 2 if last["phase"] == 2 or rate < run.cfg.phase_switch_yield else 1
 
 
-def run_batch(run: Run, phase: int, batch: int, docx: List[Path], note: str, watch: Stopwatch) -> float:
+def run_batch(run: Run, phase: int, batch: int, docx: list[Path], note: str, watch: Stopwatch) -> float:
     # причины отказов -- за последний пакет: накопленные за весь прогон тонут в фазе 1, где отказов тысячи
     run.selector.blocked_by.clear()
     run.selector.blocked_bins.clear()
@@ -377,7 +384,7 @@ def phase1_loop(run: Run) -> bool:
     return False
 
 
-def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> List[tuple]:
+def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> list[tuple]:
     total = run.reference.combined(run.selector.generated)
     punct, alphabet = run.cfg.punctuation, run.cfg.alphabet
     policy = TextPolicy(
@@ -397,7 +404,7 @@ def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> Li
     return lines
 
 
-def _text_in_font(run: Run, spec, source: TextSource, digit_shares: List[float], rng: random.Random) -> Optional[str]:
+def _text_in_font(run: Run, spec, source: TextSource, digit_shares: list[float], rng: random.Random) -> str | None:
     """Текст под спецификацию из символов, которые есть в шрифте строки: у шрифта
     с неполным алфавитом -- несколько попыток, потом строка пропускается."""
     info = run.fonts.get(spec.font)
@@ -525,8 +532,8 @@ def load_start(cfg: BalancerConfig, targets: Targets) -> BalanceState:
 
 
 def make_run(cfg: BalancerConfig, app: AppConfig, targets: Targets, reference: BalanceState,
-             pdf_extract: ModuleType, parallel: int, seed: Optional[int], use_snapshot: bool = True,
-             fonts: Optional[Dict[str, FontInfo]] = None) -> Run:
+             pdf_extract: ModuleType, parallel: int, seed: int | None, use_snapshot: bool = True,
+             fonts: dict[str, FontInfo] | None = None) -> Run:
     out_dir = Path(cfg.output_dir)
     writer = DatasetWriter(out_dir, checkpoint=load_checkpoint(out_dir, targets) if use_snapshot else None,
                            length_bin=cfg.length.bin, append_crop_size=cfg.append_crop_size)

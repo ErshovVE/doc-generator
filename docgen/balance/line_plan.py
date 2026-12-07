@@ -15,9 +15,8 @@
 from __future__ import annotations
 
 import random
-import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -50,7 +49,7 @@ class TextPolicy:
     leader_share: float = 0.0
     caps_share: float = 0.0
     roman_share: float = 0.0
-    deficits: Dict[str, float] = field(default_factory=dict)  # символ -> сколько не хватает до пола
+    deficits: dict[str, float] = field(default_factory=dict)  # символ -> сколько не хватает до пола
 
 
 @dataclass(frozen=True)
@@ -58,16 +57,16 @@ class LineSpec:
     font: str
     style: str
     size: float
-    length: Tuple[int, int]  # бин длины, включительно
+    length: tuple[int, int]  # бин длины, включительно
     lang: str  # ru | en | none
-    digits: Optional[int]  # длина числа в строке с буквами; None -- без числа
+    digits: int | None  # длина числа в строке с буквами; None -- без числа
     underline: bool
-    marks: Tuple[str, ...] = ()  # знаки препинания для строки с буквами
-    combo: Optional[str] = None  # сочетание знаков (?!, ..., :—)
+    marks: tuple[str, ...] = ()  # знаки препинания для строки с буквами
+    combo: str | None = None  # сочетание знаков (?!, ..., :—)
     cluster: bool = False  # случайная кучка из 2-3 знаков
     leader: bool = False  # отточие перед последним словом или числом (оглавление)
     caps: bool = False  # строка КАПСОМ
-    boost: Optional[str] = None  # редкий символ, который должен войти в строку
+    boost: str | None = None  # редкий символ, который должен войти в строку
     roman: bool = False  # римское число (глава III, XX век)
 
 
@@ -84,7 +83,7 @@ def _shares(selector: Selector, axis: str) -> np.ndarray:
 
 
 def _joint_cells(selector: Selector, targets: Targets, mask: np.ndarray, n: int,
-                 rng: random.Random) -> List[Tuple[int, ...]]:
+                 rng: random.Random) -> list[tuple[int, ...]]:
     """n клеток систематической выборкой по совместной цели: точки
     (u + k) / n на накопленной сумме в порядке font, style, size, length --
     шрифт и стиль выходят точно (±1), остальные оси -- без смещения."""
@@ -105,12 +104,12 @@ def _joint_cells(selector: Selector, targets: Targets, mask: np.ndarray, n: int,
     return [tuple(int(i) for i in np.unravel_index(f, joint.shape)) for f in flat]
 
 
-def _bin_bounds(label: str) -> Tuple[int, int]:
+def _bin_bounds(label: str) -> tuple[int, int]:
     lo, hi = label.split("-", 1)
     return int(lo), int(hi)
 
 
-def _pick_digits(shares: Sequence[float], labels: Sequence[str], max_digits: int, rng: random.Random) -> Optional[int]:
+def _pick_digits(shares: Sequence[float], labels: Sequence[str], max_digits: int, rng: random.Random) -> int | None:
     options = [(int(label), w) for label, w in zip(labels, shares) if int(label) <= max_digits and w > 0]
     if not options:
         return None
@@ -118,7 +117,7 @@ def _pick_digits(shares: Sequence[float], labels: Sequence[str], max_digits: int
     return rng.choices(values, weights=weights)[0]
 
 
-def _order_weights(remaining: Sequence[float], labels: Sequence[str]) -> List[float]:
+def _order_weights(remaining: Sequence[float], labels: Sequence[str]) -> list[float]:
     """Вес заказа знака = сколько раз его надо заказать, чтобы закрыть остаток.
     Пара «(» + «)» заказывается одним знаком-открывающим: вес -- среднее остатков
     обоих (иначе обе скобки заказывались бы по отдельности и пар было бы вдвое
@@ -136,7 +135,7 @@ def _order_weights(remaining: Sequence[float], labels: Sequence[str]) -> List[fl
 
 
 def _marks_per_long_line(orders: float, lines_left: float, punctuated: Sequence[int],
-                         lengths: Sequence[Tuple[int, int]]) -> Optional[float]:
+                         lengths: Sequence[tuple[int, int]]) -> float | None:
     """Сколько заказов знаков нести длинной строке (длиннее 10), чтобы остаток
     знаков разошёлся по остатку строк всего прогона (а не пакета: остаток на
     весь прогон, поделённый на строки одного пакета, всегда упирался бы в потолок
@@ -152,7 +151,7 @@ def _marks_per_long_line(orders: float, lines_left: float, punctuated: Sequence[
     return min(_MAX_MARKS_PER_LINE, max(1.0, (per_line - short_share) / (1.0 - short_share)))
 
 
-def _draw_k(mean: Optional[float], rng: random.Random) -> int:
+def _draw_k(mean: float | None, rng: random.Random) -> int:
     if mean is None:
         return rng.choices(*zip(*MARKS_PER_LINE_WEIGHTS))[0]
     whole = int(mean)
@@ -160,13 +159,13 @@ def _draw_k(mean: Optional[float], rng: random.Random) -> int:
 
 
 def _draw_marks(shares: Sequence[float], labels: Sequence[str], k: int, has_number: bool,
-                rng: random.Random) -> Tuple[str, ...]:
+                rng: random.Random) -> tuple[str, ...]:
     """k знаков по долям. В строке с числом первым идёт знак числа (№ % +), если
     остаток по ним есть; остальные -- обычные знаки: строкам без числа знак числа
     не ставится, и его остаток не должен раздувать долю остальных."""
     plain = [(m, w) for m, w in zip(labels, shares) if w > 0 and m not in _NUMBER_MARKS]
     numeric = [(m, w) for m, w in zip(labels, shares) if w > 0 and m in _NUMBER_MARKS]
-    first: Tuple[str, ...] = ()
+    first: tuple[str, ...] = ()
     if has_number and numeric:
         values, weights = zip(*numeric)
         first = tuple(rng.choices(values, weights=weights))
@@ -178,7 +177,7 @@ def _draw_marks(shares: Sequence[float], labels: Sequence[str], k: int, has_numb
 
 
 def _draw_numeric_marks(shares: Sequence[float], labels: Sequence[str], hi: int,
-                        rng: random.Random) -> Tuple[str, ...]:
+                        rng: random.Random) -> tuple[str, ...]:
     """Строка без букв несёт знаки сама -- любые из плана (знаки чисел, разделители, скобки):
     сколько поместится, зависит от длины бина. Знак берётся по остатку долей, поэтому строки
     без букв остаются источником знаков и когда остаток по № % + кончился."""
@@ -190,7 +189,7 @@ def _draw_numeric_marks(shares: Sequence[float], labels: Sequence[str], hi: int,
     return tuple(rng.choices(values, weights=weights, k=k))
 
 
-def _pick_combo(long_enough: bool, policy: TextPolicy, rng: random.Random, scale: float = 1.0) -> Optional[str]:
+def _pick_combo(long_enough: bool, policy: TextPolicy, rng: random.Random, scale: float = 1.0) -> str | None:
     """Многоточие -- отдельной долей строк: на «сочетание из списка» его не хватило бы, а модель обязана его уметь.
     scale -- во сколько раз доли выше, потому что сочетания ставятся только строкам со знаками."""
     if not long_enough:
@@ -200,10 +199,10 @@ def _pick_combo(long_enough: bool, policy: TextPolicy, rng: random.Random, scale
     return rng.choice(COMBOS) if rng.random() < min(1.0, policy.combo_share * scale) else None
 
 
-def _boosts(letters: List[int], langs: Dict[int, str], deficits: Dict[str, float],
-            rng: random.Random) -> Dict[int, str]:
+def _boosts(letters: list[int], langs: dict[int, str], deficits: dict[str, float],
+            rng: random.Random) -> dict[int, str]:
     """Строкам с буквами -- редкий символ своего языка, по весу дефицита."""
-    result: Dict[int, str] = {}
+    result: dict[int, str] = {}
     budget = min(len(letters) * _MAX_BOOST_SHARE, _BOOST_MARGIN * sum(deficits.values()))
     for i in rng.sample(letters, len(letters)):
         if len(result) >= budget:
@@ -218,7 +217,7 @@ def _boosts(letters: List[int], langs: Dict[int, str], deficits: Dict[str, float
 
 
 def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, underline_share: float,
-               rng: random.Random, policy: Optional[TextPolicy] = None) -> List[LineSpec]:
+               rng: random.Random, policy: TextPolicy | None = None) -> list[LineSpec]:
     policy = policy or TextPolicy()
     axes = targets.axes
     cells = _joint_cells(selector, targets, mask, n, rng)
@@ -229,7 +228,7 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
 
     lang_counts = dict(zip(axes["lang"].bins, apportion(_shares(selector, "lang").tolist(), len(cells))))
     by_length = sorted(range(len(cells)), key=lambda i: lengths[i][1])
-    langs: Dict[int, str] = {i: "none" for i in by_length[: lang_counts["none"]]}
+    langs: dict[int, str] = {i: "none" for i in by_length[: lang_counts["none"]]}
     letters = [i for i in range(len(cells)) if i not in langs]
     ru = set(rng.sample(letters, min(lang_counts["ru"], len(letters))))
     langs.update({i: "ru" if i in ru else "en" for i in letters})
@@ -289,7 +288,7 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
         if i in numbered:
             digits = _pick_digits(digit_shares, axes["number_digits"].bins,
                                   lengths[i][1] - _ROOM_AROUND_NUMBER, rng)
-        marks: Tuple[str, ...] = ()
+        marks: tuple[str, ...] = ()
         if langs[i] == "none":
             marks = none_marks[i]
         elif i in punctuated:

@@ -4,7 +4,12 @@ from pathlib import Path
 
 import yaml
 
-from docgen.content.base import ContentBlock, ListContent, TableCellContent, TableContent
+from docgen.content.base import (
+    ContentBlock,
+    ListContent,
+    TableCellContent,
+    TableContent,
+)
 from docgen.stats import CorpusStats, compute_document_stats
 from docgen.style import RandomStyleConfig, StyleSampler
 

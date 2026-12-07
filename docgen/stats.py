@@ -27,7 +27,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 import yaml
 
@@ -56,7 +56,7 @@ class LanguageBucket:
     table_rows: int = 0
     images: int = 0
 
-    def add(self, other: "LanguageBucket") -> None:
+    def add(self, other: LanguageBucket) -> None:
         self.words += other.words
         self.characters += other.characters
         self.standalone_numbers += other.standalone_numbers
@@ -64,7 +64,7 @@ class LanguageBucket:
         self.table_rows += other.table_rows
         self.images += other.images
 
-    def to_dict(self) -> Dict[str, int]:
+    def to_dict(self) -> dict[str, int]:
         return {
             "words": self.words,
             "characters": self.characters,
@@ -88,7 +88,7 @@ class DocumentStats:
     n_words: int = 0
     n_characters: int = 0
     n_standalone_numbers: int = 0
-    by_language: Dict[str, LanguageBucket] = field(default_factory=dict)
+    by_language: dict[str, LanguageBucket] = field(default_factory=dict)
     font_usage: Counter = field(default_factory=Counter)
     font_size_usage: Counter = field(default_factory=Counter)
 
@@ -130,7 +130,7 @@ class DocumentStats:
     n_styled_runs: int = 0
 
 
-def _text_counts(text: str) -> Dict[str, int]:
+def _text_counts(text: str) -> dict[str, int]:
     return {
         "words": len(_WORD_RE.findall(text)),
         "characters": len(text),
@@ -166,9 +166,9 @@ def _add_text(text: str, bucket: LanguageBucket, doc: DocumentStats) -> None:
     doc.n_standalone_numbers += counts["standalone_numbers"]
 
 
-def compute_document_stats(blocks: List[ContentBlock], sampler: StyleSampler) -> DocumentStats:
+def compute_document_stats(blocks: list[ContentBlock], sampler: StyleSampler) -> DocumentStats:
     doc = DocumentStats(pages_estimated=estimate_pages(blocks))
-    buckets: Dict[str, LanguageBucket] = defaultdict(LanguageBucket)
+    buckets: dict[str, LanguageBucket] = defaultdict(LanguageBucket)
 
     for block in blocks:
         bucket = buckets[block.language or _UNKNOWN_LANGUAGE]
@@ -189,12 +189,12 @@ def compute_document_stats(blocks: List[ContentBlock], sampler: StyleSampler) ->
     # Page-layout decisions are each logged once per document (one
     # StyleSampler call in build_docx) -- take the first occurrence rather
     # than treating them like the per-run Counters below.
-    first_seen: Dict[str, Any] = {}
+    first_seen: dict[str, Any] = {}
     # In log order, one entry per section: needed to attribute estimated
     # *pages* (not just a +1 per section) to each section's orientation --
     # see the page_orientation_pages_estimated computation below.
-    section_starts: List[int] = [0]
-    orientations_in_order: List[str] = []
+    section_starts: list[int] = [0]
+    orientations_in_order: list[str] = []
     for name, value in sampler.log:
         if name in ("body_font", "heading_font"):
             doc.font_usage[value] += 1
@@ -258,14 +258,14 @@ class CorpusStats:
 
     def __init__(self) -> None:
         self.n_documents = 0
-        self.pages_estimated: List[float] = []
+        self.pages_estimated: list[float] = []
         self.n_tables = 0
         self.n_images = 0
         self.n_table_rows = 0
         self.n_words = 0
         self.n_characters = 0
         self.n_standalone_numbers = 0
-        self.by_language: Dict[str, LanguageBucket] = defaultdict(LanguageBucket)
+        self.by_language: dict[str, LanguageBucket] = defaultdict(LanguageBucket)
         self.font_usage: Counter = Counter()
         self.font_size_usage: Counter = Counter()
 
@@ -280,7 +280,7 @@ class CorpusStats:
         self.table_style_usage: Counter = Counter()
         self.style_usage: Counter = Counter()
         self.n_styled_runs = 0
-        self.n_sections: List[int] = []
+        self.n_sections: list[int] = []
         self.n_page_breaks_before_heading1 = 0
 
     def merge(self, doc: DocumentStats) -> None:
@@ -311,7 +311,7 @@ class CorpusStats:
         self.n_sections.append(doc.n_sections)
         self.n_page_breaks_before_heading1 += doc.n_page_breaks_before_heading1
 
-    def to_report_dict(self, config_snapshot: Dict[str, Any]) -> Dict[str, Any]:
+    def to_report_dict(self, config_snapshot: dict[str, Any]) -> dict[str, Any]:
         pages = self.pages_estimated
         pages_summary = {
             "total": round(sum(pages), 2),
@@ -370,7 +370,7 @@ class CorpusStats:
         }
 
     def write(self, path: Path, config_path: Path) -> None:
-        raw_config: Dict[str, Any] = {}
+        raw_config: dict[str, Any] = {}
         if config_path.exists():
             with open(config_path, "r", encoding="utf-8") as f:
                 raw_config = yaml.safe_load(f) or {}

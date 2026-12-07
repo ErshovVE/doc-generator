@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List
 
 import pytest
 from PIL import Image
@@ -96,7 +95,7 @@ def test_extract_template_image_only_with_fake_backend_produces_blocks(tmp_path:
     Image.new("RGB", (200, 100), color="white").save(image_path)
 
     class _FakeBackend:
-        def analyze(self, page_image) -> List[TemplateBlock]:
+        def analyze(self, page_image) -> list[TemplateBlock]:
             return [TemplateBlock(type="paragraph", page_index=0, text="INN 7707083893")]
 
     import docgen.extract.pipeline as pipeline_module

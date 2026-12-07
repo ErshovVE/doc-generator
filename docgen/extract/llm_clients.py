@@ -61,7 +61,7 @@ import json
 import os
 import re
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 _DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5"
 _DEFAULT_OPENAI_MODEL = "gpt-4o"
@@ -99,7 +99,7 @@ def _build_anthropic_client() -> Any:
     return anthropic.Anthropic()
 
 
-def _anthropic_tool_to_openai_function(tool: Dict[str, Any]) -> Dict[str, Any]:
+def _anthropic_tool_to_openai_function(tool: dict[str, Any]) -> dict[str, Any]:
     return {
         "type": "function",
         "function": {
@@ -110,7 +110,7 @@ def _anthropic_tool_to_openai_function(tool: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _anthropic_content_block_to_openai(block: Dict[str, Any]) -> Dict[str, Any]:
+def _anthropic_content_block_to_openai(block: dict[str, Any]) -> dict[str, Any]:
     if block.get("type") == "image":
         media_type = block["source"]["media_type"]
         data = block["source"]["data"]
@@ -127,7 +127,7 @@ class _OpenAICompatibleMessages:
     into the same tool_use/text `content` list shape
     `llm_vision_backend.py` already parses."""
 
-    def __init__(self, raw_client: Any, reasoning_effort: Optional[str] = None):
+    def __init__(self, raw_client: Any, reasoning_effort: str | None = None):
         self._raw_client = raw_client
         self._reasoning_effort = reasoning_effort
 
@@ -136,12 +136,12 @@ class _OpenAICompatibleMessages:
         *,
         model: str,
         max_tokens: int,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]] = None,
-        tool_choice: Optional[Dict[str, Any]] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: dict[str, Any] | None = None,
         **_ignored: Any,
     ) -> SimpleNamespace:
-        kwargs: Dict[str, Any] = {"model": model, "max_tokens": max_tokens, "messages": _to_openai_messages(messages)}
+        kwargs: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "messages": _to_openai_messages(messages)}
         if self._reasoning_effort:
             kwargs["reasoning_effort"] = self._reasoning_effort
         if tools:
@@ -159,11 +159,11 @@ class _OpenAICompatibleMessages:
 
 
 class _OpenAICompatibleClient:
-    def __init__(self, raw_client: Any, reasoning_effort: Optional[str] = None):
+    def __init__(self, raw_client: Any, reasoning_effort: str | None = None):
         self.messages = _OpenAICompatibleMessages(raw_client, reasoning_effort=reasoning_effort)
 
 
-def _to_openai_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _to_openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
             "role": message["role"],
@@ -173,8 +173,8 @@ def _to_openai_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     ]
 
 
-def _tool_calls_to_content(message: Any) -> List[SimpleNamespace]:
-    content: List[SimpleNamespace] = []
+def _tool_calls_to_content(message: Any) -> list[SimpleNamespace]:
+    content: list[SimpleNamespace] = []
     for tool_call in getattr(message, "tool_calls", None) or []:
         try:
             tool_input = json.loads(tool_call.function.arguments or "{}")
@@ -190,7 +190,7 @@ def _tool_calls_to_content(message: Any) -> List[SimpleNamespace]:
     return content
 
 
-def _stop_reason(response: Any) -> Optional[str]:
+def _stop_reason(response: Any) -> str | None:
     # Mapped to the anthropic-shaped stop_reason llm_vision_backend.py
     # checks for truncation.
     finish_reason = getattr(response.choices[0], "finish_reason", None)
@@ -201,8 +201,8 @@ _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECAS
 
 
 def _forced_tool(
-    tools: Optional[List[Dict[str, Any]]], tool_choice: Optional[Dict[str, Any]]
-) -> Optional[Dict[str, Any]]:
+    tools: list[dict[str, Any]] | None, tool_choice: dict[str, Any] | None
+) -> dict[str, Any] | None:
     if not tools:
         return None
     if tool_choice and tool_choice.get("type") == "tool":
@@ -212,7 +212,7 @@ def _forced_tool(
     return tools[0]
 
 
-def _with_json_instruction(openai_messages: List[Dict[str, Any]], tool: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _with_json_instruction(openai_messages: list[dict[str, Any]], tool: dict[str, Any]) -> list[dict[str, Any]]:
     """Returns a copy of `openai_messages` whose last message gets a text
     part asking for the tool's arguments as a bare JSON object -- g4f's
     stand-in for native tool calling."""
@@ -225,7 +225,7 @@ def _with_json_instruction(openai_messages: List[Dict[str, Any]], tool: Dict[str
     return [*openai_messages[:-1], {**last, "content": [*last["content"], {"type": "text", "text": instruction}]}]
 
 
-def _parse_json_object_reply(text: Optional[str], tool_name: str) -> Dict[str, Any]:
+def _parse_json_object_reply(text: str | None, tool_name: str) -> dict[str, Any]:
     """Pulls one JSON object out of a free-form model reply: bare JSON, a
     ```json fenced block, or the outermost {...} span amid chatter."""
     raw = (text or "").strip()
@@ -260,9 +260,9 @@ class _G4FMessages:
         *,
         model: str,
         max_tokens: int,
-        messages: List[Dict[str, Any]],
-        tools: Optional[List[Dict[str, Any]]] = None,
-        tool_choice: Optional[Dict[str, Any]] = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: dict[str, Any] | None = None,
         **_ignored: Any,
     ) -> SimpleNamespace:
         openai_messages = _to_openai_messages(messages)
@@ -327,7 +327,7 @@ def _build_g4f_client() -> G4FClient:
     return G4FClient(Client(**client_kwargs))
 
 
-def build_default_client_and_model() -> Tuple[Any, str]:
+def build_default_client_and_model() -> tuple[Any, str]:
     """The `llm_vision` backend's default factory: reads LLM_PROVIDER
     (default "anthropic") and returns a (client, model) pair, where
     `client` always exposes the anthropic-shaped `.messages.create(...)`

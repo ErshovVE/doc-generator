@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from typing import Dict, List, Optional, Sequence, Tuple
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -39,7 +39,7 @@ REQUIRED_AXES = ("font", "size", "style")
 _ONE_PER_LINE = ("font", "size", "style", "length", "lang", "has_number")
 
 
-def apportion(shares: Sequence[float], total: int) -> List[int]:
+def apportion(shares: Sequence[float], total: int) -> list[int]:
     """Целые количества по долям с суммой ровно total (наибольшие остатки):
     поштучное округление при малом total обнуляло бы все мелкие бины."""
     if total <= 0 or sum(shares) <= 0:
@@ -54,7 +54,7 @@ def apportion(shares: Sequence[float], total: int) -> List[int]:
 
 class Selector:
     def __init__(self, targets: Targets, reference: BalanceState, n_lines: int, tolerance_pp: float = 1.0,
-                 font_style_plan: Optional[np.ndarray] = None):
+                 font_style_plan: np.ndarray | None = None):
         self.targets = targets
         self.reference = reference
         self.n_lines = n_lines
@@ -63,7 +63,7 @@ class Selector:
         self.rejections: Counter = Counter()
         self.blocked_by: Counter = Counter()  # ось, чья квота отказала строке
         self.blocked_bins: Counter = Counter()  # (ось, бин), чья квота отказала строке
-        self._quota: Dict[str, List[int]] = {}
+        self._quota: dict[str, list[int]] = {}
         for name, axis in targets.axes.items():
             extra = n_lines * axis.items_per_line
             total = round(reference.known(name) + extra)
@@ -72,13 +72,13 @@ class Selector:
                 for i, count in enumerate(apportion(axis.shares, total))
             ]
         # совместная квота [font, style] генерируемых строк; None -- не ограничена
-        self._pair_quota: Optional[np.ndarray] = None
+        self._pair_quota: np.ndarray | None = None
         self._pair_count = np.zeros((len(targets.axes["font"].bins), len(targets.axes["style"].bins)), dtype=int)
         if font_style_plan is not None:
             flat = np.asarray(font_style_plan, dtype=float).ravel()
             self._pair_quota = np.array(apportion((flat / flat.sum()).tolist(), n_lines)).reshape(self._pair_count.shape)
 
-    def quota(self, axis: str) -> List[int]:
+    def quota(self, axis: str) -> list[int]:
         return list(self._quota[axis])
 
     def _item_total(self, axis: str, adding: int = 0) -> int:
@@ -86,14 +86,14 @@ class Selector:
         now = self.reference.known(axis) + self.generated.known(axis) + adding
         return max(sum(self._quota[axis]) + self.reference.known(axis), now)
 
-    def remaining(self, axis: str) -> List[int]:
+    def remaining(self, axis: str) -> list[int]:
         if self.targets.axes[axis].per == "item":
             planned = self._item_total(axis)
             have = [r + g for r, g in zip(self.reference.counts[axis], self.generated.counts[axis])]
             return [max(0, round(t * planned) - h) for t, h in zip(self.targets.axes[axis].shares, have)]
         return [max(0, q - c) for q, c in zip(self._quota[axis], self.generated.counts[axis])]
 
-    def _fits(self, axis: str, indices: List[int]) -> bool:
+    def _fits(self, axis: str, indices: list[int]) -> bool:
         need = Counter(indices)
         generated = self.generated.counts[axis]
         if self.targets.axes[axis].per != "item":
@@ -104,14 +104,14 @@ class Selector:
         return all(self.reference.counts[axis][i] + generated[i] + k <= shares[i] * total + slack
                    for i, k in need.items())
 
-    def pair_remaining(self) -> Optional[np.ndarray]:
+    def pair_remaining(self) -> np.ndarray | None:
         """Остаток совместной квоты [font, style]; None -- совместной квоты нет."""
         if self._pair_quota is None:
             return None
         return np.clip(self._pair_quota - self._pair_count, 0, None)
 
     @staticmethod
-    def _pair(located: Located) -> Optional[Tuple[int, int]]:
+    def _pair(located: Located) -> tuple[int, int] | None:
         font, style = located.get("font"), located.get("style")
         return (font[0], style[0]) if font and style else None
 

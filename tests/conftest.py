@@ -4,9 +4,8 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from docx import Document
-
 from _pdf_contract_utils import convert_docx_to_pdf, find_soffice
+from docx import Document
 
 # What soffice prints when it's installed but has no Writer component
 # (e.g. only libreoffice-core, no libreoffice-writer) -- it can't open any

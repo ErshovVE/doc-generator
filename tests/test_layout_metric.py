@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Dict
 
 import pytest
 from docx import Document
@@ -142,7 +141,7 @@ def _two_column_document(document) -> None:
 # Each case's source: a function that fills a python-docx Document, or the
 # name of a docgen.samples built-in (letterhead image, borderless and
 # rule-only tables, fill-in lines, wrapped paragraphs), rendered with seed 7.
-_REGRESSION_CASES: Dict[str, tuple] = {
+_REGRESSION_CASES: dict[str, tuple] = {
     "table": (_table_document, 0.96),
     "two_pages": (_two_page_document, 0.97),
     "two_columns": (_two_column_document, 0.97),

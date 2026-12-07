@@ -4,9 +4,15 @@ import numpy as np
 import pytest
 
 from docgen.balance.config import BalancerConfig
-from docgen.balance.features import LineFeatures, text_features
 from docgen.balance.feasibility import feasibility_mask, max_chars, usable_width_pt
-from docgen.balance.planner import JOINT_AXES, generation_shares, ipf, plan_joint, required_lines
+from docgen.balance.features import LineFeatures, text_features
+from docgen.balance.planner import (
+    JOINT_AXES,
+    generation_shares,
+    ipf,
+    plan_joint,
+    required_lines,
+)
 from docgen.balance.selector import Selector, apportion
 from docgen.balance.state import BalanceState
 from docgen.balance.targets import build_targets
@@ -152,7 +158,7 @@ def test_generation_shares_fill_the_reference_deficit():
 # --- отбор строк --------------------------------------------------------------
 
 def _line(**kw):
-    base = dict(length=20, lang="ru", number_digits=(), font="Carlito", size=10.0, style="regular")
+    base = {"length": 20, "lang": "ru", "number_digits": (), "font": "Carlito", "size": 10.0, "style": "regular"}
     base.update(kw)
     return LineFeatures(**base)
 

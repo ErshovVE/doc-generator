@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import random
 import re
-from typing import List, Optional, Sequence, Tuple
+from collections.abc import Sequence
 
 from .alphabet import PUNCT
 
@@ -48,11 +48,11 @@ def _is_number(word: str) -> bool:
     return bool(_NUMBER_WORD.fullmatch(word))
 
 
-def _pick(rng: random.Random, indices: Sequence[int]) -> Optional[int]:
+def _pick(rng: random.Random, indices: Sequence[int]) -> int | None:
     return rng.choice(list(indices)) if indices else None
 
 
-def _wrap(words: List[str], opener: str, closer: str, rng: random.Random) -> bool:
+def _wrap(words: list[str], opener: str, closer: str, rng: random.Random) -> bool:
     span = rng.randint(1, min(3, len(words)))
     start = rng.randint(0, len(words) - span)
     words[start] = opener + words[start]
@@ -60,7 +60,7 @@ def _wrap(words: List[str], opener: str, closer: str, rng: random.Random) -> boo
     return True
 
 
-def _join(words: List[str], glue: str, rng: random.Random, numeric: bool = False) -> bool:
+def _join(words: list[str], glue: str, rng: random.Random, numeric: bool = False) -> bool:
     """Склеить пару соседних слов знаком; в числовой строке склеиваются и числа («12-34», «5/6»)."""
     i = _pick(rng, [k for k in range(len(words) - 1)
                     if numeric or not _is_number(words[k]) and not _is_number(words[k + 1])])
@@ -70,7 +70,7 @@ def _join(words: List[str], glue: str, rng: random.Random, numeric: bool = False
     return True
 
 
-def _place(words: List[str], mark: str, lang: str, rng: random.Random, numeric: bool = False) -> bool:
+def _place(words: list[str], mark: str, lang: str, rng: random.Random, numeric: bool = False) -> bool:
     """Ставит один знак; False -- в этой строке ему места нет."""
     numbers = [i for i, w in enumerate(words) if _is_number(w)]
     last = len(words) - 1
@@ -136,7 +136,7 @@ def _place(words: List[str], mark: str, lang: str, rng: random.Random, numeric: 
     return False
 
 
-def _combo(words: List[str], combo: str, rng: random.Random) -> None:
+def _combo(words: list[str], combo: str, rng: random.Random) -> None:
     i = len(words) - 1 if rng.random() < 0.7 else rng.randint(0, len(words) - 1)
     closer = combo[0]
     if closer in PAIRS and closer not in OPENERS:
@@ -147,7 +147,7 @@ def _combo(words: List[str], combo: str, rng: random.Random) -> None:
     words[i] += combo
 
 
-def _cluster(words: List[str], rng: random.Random) -> None:
+def _cluster(words: list[str], rng: random.Random) -> None:
     marks = "".join(rng.choice(CLUSTER_CHARS) for _ in range(rng.randint(2, 3)))
     i = rng.randint(0, len(words) - 1)
     if rng.random() < 0.5:
@@ -156,8 +156,8 @@ def _cluster(words: List[str], rng: random.Random) -> None:
         words.insert(i, marks)
 
 
-def decorate(words: Sequence[str], lang: str, marks: Sequence[str], combo: Optional[str], cluster: bool,
-             rng: random.Random, numeric: bool = False) -> Tuple[str, List[str]]:
+def decorate(words: Sequence[str], lang: str, marks: Sequence[str], combo: str | None, cluster: bool,
+             rng: random.Random, numeric: bool = False) -> tuple[str, list[str]]:
     """(строка со знаками, знаки, которые поставить не удалось). numeric -- строка из одних чисел."""
     result = list(words)
     skipped = []
@@ -171,7 +171,7 @@ def decorate(words: Sequence[str], lang: str, marks: Sequence[str], combo: Optio
     return " ".join(result), skipped
 
 
-def add_leader(text: str, length: Tuple[int, int], rng: random.Random, numbered: bool = False) -> Optional[str]:
+def add_leader(text: str, length: tuple[int, int], rng: random.Random, numbered: bool = False) -> str | None:
     """Отточие, как в оглавлении: «Общие положения .......... 12». Точек столько, чтобы
     строка попала в бин длины; None -- не помещается даже LEADER_MIN. numbered -- последнее
     слово строки -- номер страницы, точки всегда перед ним."""

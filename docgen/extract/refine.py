@@ -7,7 +7,7 @@ returning a best-effort result.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, List
+from typing import TYPE_CHECKING
 
 from . import compare
 from .schema import TemplateBlock
@@ -19,13 +19,13 @@ if TYPE_CHECKING:
 
 
 def refine_blocks(
-    structured: List[TemplateBlock],
+    structured: list[TemplateBlock],
     transcript: str,
-    backend: "_LLMVisionBackend",
-    page_image: "Image",
+    backend: _LLMVisionBackend,
+    page_image: Image,
     max_iterations: int = 1,
     threshold: float = 0.90,
-) -> List[TemplateBlock]:
+) -> list[TemplateBlock]:
     """Return `structured` unchanged if it already agrees with `transcript`
     (or no retries are allowed); otherwise issue exactly one corrective
     re-prompt and return whichever attempt scores higher against

@@ -3,13 +3,16 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, List
+from typing import Any
 
 import pytest
 from PIL import Image
 
-import docgen.samples.compare_to_source as compare_to_source
-from docgen.samples.compare_to_source import build_agent_view_png, compare_fill_to_source
+from docgen.samples import compare_to_source
+from docgen.samples.compare_to_source import (
+    build_agent_view_png,
+    compare_fill_to_source,
+)
 
 
 def test_compare_fill_to_source_rejects_unknown_renderer_before_doing_any_work(tmp_path: Path):
@@ -108,7 +111,7 @@ def test_compare_fill_to_source_builds_from_an_edited_template_without_re_extrac
 
     monkeypatch.setattr(compare_to_source, "extract_template", _no_extraction)
     monkeypatch.setattr(compare_to_source, "write_template", _no_extraction)
-    loaded: List[Path] = []
+    loaded: list[Path] = []
     monkeypatch.setattr(compare_to_source, "load_template", lambda path: loaded.append(path) or object())
     out_dir = tmp_path / "out"
     out_dir.mkdir()
@@ -169,7 +172,8 @@ def test_build_agent_view_png_quantization_beats_plain_resize_on_a_real_document
     axis-aligned one, it always picks up a run of distinct in-between
     gray levels under any resampling filter, the same way a resized
     glyph edge does."""
-    from PIL import Image as PILImage, ImageDraw
+    from PIL import Image as PILImage
+    from PIL import ImageDraw
 
     source = tmp_path / "text_like.png"
     canvas = PILImage.new("RGB", (2600, 400), "white")
@@ -192,7 +196,7 @@ def test_compare_fill_to_source_writes_judge_verdict_when_judge_true(
 ):
     _stub_out_the_extract_fill_build_pipeline(monkeypatch)
 
-    calls: List[Any] = []
+    calls: list[Any] = []
 
     def _fake_judge(original_png_path: Path, generated_png_path: Path, diff_png_path: Path) -> str:
         calls.append((original_png_path, generated_png_path, diff_png_path))
@@ -276,7 +280,7 @@ def test_image_source_is_extracted_by_vision_and_diffed_against_the_image_itself
     from docgen.samples.layout_metric import LayoutReport
 
     _stub_out_the_extract_fill_build_pipeline(monkeypatch)
-    extract_calls: List[Any] = []
+    extract_calls: list[Any] = []
     monkeypatch.setattr(
         compare_to_source, "extract_template",
         lambda *a, **k: extract_calls.append((a, k)) or SimpleNamespace(pages=[]),
@@ -286,7 +290,7 @@ def test_image_source_is_extracted_by_vision_and_diffed_against_the_image_itself
     source_image.paste((0, 0, 0), (10, 10, 90, 30))
     source_image.save(source_jpg)
     _stub_libreoffice_side(monkeypatch, [], [source_image.copy()])
-    image_scored: List[Any] = []
+    image_scored: list[Any] = []
     monkeypatch.setattr(
         compare_to_source, "measure_image_layout_fidelity",
         lambda sources, generated_pdf: image_scored.append(sources) or LayoutReport(1, 1, 0.9),

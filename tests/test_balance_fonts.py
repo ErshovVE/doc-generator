@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 from collections import Counter
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -11,7 +12,15 @@ from docgen.balance.config import BalancerConfig
 from docgen.balance.feasibility import feasibility_mask
 from docgen.balance.features import match_family
 from docgen.balance.fonts import (
-    Face, FontInfo, describe, fc_family, parse_charset, parse_face, phase1_fonts, skip_sparse, unrenderable_share,
+    Face,
+    FontInfo,
+    describe,
+    fc_family,
+    parse_charset,
+    parse_face,
+    phase1_fonts,
+    skip_sparse,
+    unrenderable_share,
 )
 from docgen.balance.targets import build_targets
 
@@ -184,8 +193,10 @@ def test_phase2_retries_text_until_font_can_draw_it(monkeypatch):
     monkeypatch.setattr(run_module, "make_text", lambda spec, source, shares, rng: next(texts))
 
     class _Run:
-        rejected: Counter = Counter()
-        fonts = {"TUPIK": FontInfo("TUPIK", frozenset({"regular"}), FULL - {ord("±"), ord("~")})}
+        rejected: ClassVar[Counter] = Counter()
+        fonts: ClassVar[dict[str, FontInfo]] = {
+            "TUPIK": FontInfo("TUPIK", frozenset({"regular"}), FULL - {ord("±"), ord("~")})
+        }
 
     class _Spec:
         font = "TUPIK"

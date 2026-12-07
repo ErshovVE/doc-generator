@@ -15,14 +15,20 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import yaml
 
-from .style import ImageStyleConfig, ParagraphStyleConfig, PageStyleConfig, RandomStyleConfig, TableStyleConfig
+from .style import (
+    ImageStyleConfig,
+    PageStyleConfig,
+    ParagraphStyleConfig,
+    RandomStyleConfig,
+    TableStyleConfig,
+)
 
 
-def _as_rgb_tuples(colors: Any) -> List[Tuple[int, int, int]]:
+def _as_rgb_tuples(colors: Any) -> list[tuple[int, int, int]]:
     """YAML has no tuple syntax -- a color palette overlaid from config.yaml
     is a list of lists, not RandomStyleConfig's list-of-tuples default.
     Several downstream spots (rgb_to_hex's %-formatting, StyleSampler's
@@ -31,7 +37,7 @@ def _as_rgb_tuples(colors: Any) -> List[Tuple[int, int, int]]:
     return [tuple(c) for c in colors]
 
 
-def _overlay(instance: Any, data: Optional[Dict[str, Any]]) -> Any:
+def _overlay(instance: Any, data: dict[str, Any] | None) -> Any:
     if not data:
         return instance
     for key, value in data.items():
@@ -44,7 +50,7 @@ def _overlay(instance: Any, data: Optional[Dict[str, Any]]) -> Any:
 @dataclass
 class GenerationConfig:
     n_documents: int = 10
-    pages_range: Tuple[float, float] = (1, 10)
+    pages_range: tuple[float, float] = (1, 10)
     content_source: str = "wikipedia"  # "wikipedia" | "fake"
     # Faker/Mimesis locale strings (e.g. "ru_RU", "en_US"). For `fake`, one
     # is picked at random per paragraph/table -- mixed-language pages, not
@@ -52,21 +58,21 @@ class GenerationConfig:
     # per fetched batch (i.e. per article): true per-paragraph language
     # switching isn't practical there, since each batch is one API fetch
     # of one whole article in one language.
-    locales: List[str] = field(default_factory=lambda: ["ru_RU", "en_US"])
+    locales: list[str] = field(default_factory=lambda: ["ru_RU", "en_US"])
     output_dir: str = "out"
-    seed: Optional[int] = None
+    seed: int | None = None
     # sentences per paragraph -- for `fake`, drives Faker's nb_sentences
     # directly; for `wikipedia`, clamps real scraped paragraphs (truncated
     # if longer, dropped if shorter than the minimum).
-    paragraph_sentences_range: Tuple[int, int] = (3, 7)
+    paragraph_sentences_range: tuple[int, int] = (3, 7)
 
 
 @dataclass
 class TableModuleConfig:
     enabled: bool = True
     probability_per_page: float = 0.35
-    rows_range: Tuple[int, int] = (3, 12)
-    cols_range: Tuple[int, int] = (2, 5)
+    rows_range: tuple[int, int] = (3, 12)
+    cols_range: tuple[int, int] = (2, 5)
 
 
 @dataclass
@@ -77,7 +83,7 @@ class ImageModuleConfig:
     # (recursively) for image files, sampled from at the same page
     # checkpoints synthetic tables are inserted at. Empty by default --
     # nothing changes unless you point this at real directories.
-    local_dirs: List[str] = field(default_factory=list)
+    local_dirs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -93,7 +99,7 @@ class AppConfig:
     style: RandomStyleConfig = field(default_factory=RandomStyleConfig)
 
 
-def _validate_field(full_name: str, name: str, value: Any, errors: List[str]) -> None:
+def _validate_field(full_name: str, name: str, value: Any, errors: list[str]) -> None:
     """Convention-based checks: any field whose name contains "probability"
     (covers both "*_probability" and TableModuleConfig/ImageModuleConfig's
     "probability_per_page") must be a 0-1 fraction; any "*_range" field
@@ -130,7 +136,7 @@ def _validate_field(full_name: str, name: str, value: Any, errors: List[str]) ->
                 errors.append(f"{full_name} weights must sum to more than 0, got {value!r}")
 
 
-def _validate_recursive(obj: Any, path: str, errors: List[str]) -> None:
+def _validate_recursive(obj: Any, path: str, errors: list[str]) -> None:
     if not dataclasses.is_dataclass(obj):
         return
     for f in dataclasses.fields(obj):
@@ -145,7 +151,7 @@ def _validate_recursive(obj: Any, path: str, errors: List[str]) -> None:
 def validate_config(config: AppConfig) -> None:
     """Raises ValueError listing every problem found (not just the first),
     so fixing a config file is one pass, not one error at a time."""
-    errors: List[str] = []
+    errors: list[str] = []
     _validate_recursive(config, "config", errors)
 
     gen = config.generation
@@ -170,7 +176,7 @@ def validate_config(config: AppConfig) -> None:
 
 
 def load_config(path: Path) -> AppConfig:
-    raw: Dict[str, Any] = {}
+    raw: dict[str, Any] = {}
     if path.exists():
         with open(path, "r", encoding="utf-8") as f:
             raw = yaml.safe_load(f) or {}

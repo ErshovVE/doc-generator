@@ -4,7 +4,12 @@ from docx.enum.section import WD_ORIENT
 from docx.shared import Cm
 
 from docgen.builder import build_docx
-from docgen.content.base import ContentBlock, PageGeometry, TableCellContent, TableContent
+from docgen.content.base import (
+    ContentBlock,
+    PageGeometry,
+    TableCellContent,
+    TableContent,
+)
 from docgen.style import RandomStyleConfig, StyleSampler, fill_style_config
 
 _LANDSCAPE = PageGeometry(orientation="landscape", size_name="A4", margins_cm=(1.0, 1.0, 1.5, 1.5))

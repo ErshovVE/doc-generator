@@ -29,7 +29,7 @@ def test_document_date_is_stable_for_a_seed_and_does_not_consume_sampler_rng():
 
 
 def test_document_date_without_seed_is_today():
-    assert _document_date(StyleSampler(RandomStyleConfig(), seed=None)) == date.today()
+    assert _document_date(StyleSampler(RandomStyleConfig(), seed=None)) == datetime.now(tz=timezone.utc).date()
 
 
 def test_row_span_past_the_last_row_is_clamped():

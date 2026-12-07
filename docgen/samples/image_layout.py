@@ -26,7 +26,7 @@ generated page in the wrong orientation still costs.
 """
 from __future__ import annotations
 
-from typing import List, Tuple
+import itertools
 
 from PIL import Image, ImageChops, ImageFilter
 
@@ -53,7 +53,7 @@ def _ink(image: Image.Image) -> Image.Image:
     return image.convert("L").point(lambda value: 255 if value < _INK_THRESHOLD else 0)
 
 
-def _cells(ink: Image.Image, grid: Tuple[int, int]) -> Image.Image:
+def _cells(ink: Image.Image, grid: tuple[int, int]) -> Image.Image:
     """Ink reduced to grid cells: 255 where a cell has enough ink."""
     cutoff = round(255 * _CELL_INK_SHARE)
     return ink.resize(grid, Image.BOX).point(lambda value: 255 if value >= cutoff else 0)
@@ -77,13 +77,13 @@ def _mask_f1(source: Image.Image, generated: Image.Image) -> float:
     return 0.0 if precision + recall == 0 else 2 * precision * recall / (precision + recall)
 
 
-def _alternation(profile: List[int]) -> float:
+def _alternation(profile: list[int]) -> float:
     """Total variation of an ink profile relative to its total ink: high
     when it alternates between ink and gaps, as across text lines."""
     total = sum(profile)
     if total == 0:
         return 0.0
-    return sum(abs(b - a) for a, b in zip(profile, profile[1:])) / total
+    return sum(abs(b - a) for a, b in itertools.pairwise(profile)) / total
 
 
 def text_is_sideways(ink: Image.Image) -> bool:
@@ -100,7 +100,7 @@ def text_is_sideways(ink: Image.Image) -> bool:
     return row_alternation > 0 and _alternation(columns) > _SIDEWAYS_RATIO * row_alternation
 
 
-def image_layout_score(source: Image.Image, generated: Image.Image) -> Tuple[float, int]:
+def image_layout_score(source: Image.Image, generated: Image.Image) -> tuple[float, int]:
     """(0..1 layout score, rotation in degrees counter-clockwise that was
     applied to `source` to compare it upright -- 0 unless its text runs
     sideways, then 90 or 270)."""

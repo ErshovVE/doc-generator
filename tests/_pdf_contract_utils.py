@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
 
 from docx import Document
 from docx.oxml import OxmlElement
@@ -28,7 +27,10 @@ from docx.shared import Pt, RGBColor
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LTChar, LTContainer, LTCurve, LTTextLine
 
-from docgen.convert import convert_docx_to_pdf, find_soffice  # noqa: F401 -- re-exported for the test files
+from docgen.convert import (  # noqa: F401 -- re-exported for the test files
+    convert_docx_to_pdf,
+    find_soffice,
+)
 
 RGB = tuple  # (int, int, int) -- kept loose to avoid py3.9 generic-alias issues
 
@@ -72,7 +74,7 @@ def make_shaded_table_docx(path: Path, shade_rgb) -> None:
     table = doc.add_table(rows=1, cols=1)
     cell = table.cell(0, 0)
     cell.text = "shaded"
-    set_cell_shading(cell, "%02X%02X%02X" % tuple(shade_rgb))
+    set_cell_shading(cell, "{:02X}{:02X}{:02X}".format(*tuple(shade_rgb)))
     doc.save(str(path))
 
 

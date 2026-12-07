@@ -37,14 +37,28 @@ import random
 import re
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import yaml
 
-from ..content.base import ContentBlock, ImageContent, ListContent, PageGeometry, TableCellContent, TableContent
+from ..content.base import (
+    ContentBlock,
+    ImageContent,
+    ListContent,
+    PageGeometry,
+    TableCellContent,
+    TableContent,
+)
 from ..content.kinds import Providers, column_kinds, slot_only_kinds
 from ..content.local_images import list_local_images, pick_local_image
-from ..extract.schema import BBox, FieldSlot, TemplateBlock, TemplateDocument, TemplatePage, TemplateTableCell
+from ..extract.schema import (
+    BBox,
+    FieldSlot,
+    TemplateBlock,
+    TemplateDocument,
+    TemplatePage,
+    TemplateTableCell,
+)
 
 _unknown_kind_warned: set = set()
 
@@ -71,7 +85,7 @@ def _scramble_like(raw_text: str, rng: random.Random) -> str:
     return "".join(out)
 
 
-def _fill_value(providers: Providers, kinds: Dict[str, Any], slot: FieldSlot) -> str:
+def _fill_value(providers: Providers, kinds: dict[str, Any], slot: FieldSlot) -> str:
     entry = kinds.get(slot.kind)
     if entry is None:
         # Unknown kind (e.g. classify.py grew a new one this registry
@@ -103,7 +117,7 @@ def _with_source_year_separator(value: str, raw_text: str) -> str:
     return value[: generated.start(1)] + source.group(1) + value[generated.end(1):]
 
 
-def _substitute_slots(text: str, slots: List[FieldSlot], providers: Providers, kinds: Dict[str, Any]) -> str:
+def _substitute_slots(text: str, slots: list[FieldSlot], providers: Providers, kinds: dict[str, Any]) -> str:
     if not slots:
         return text
     # Replace from the end of the string backwards so earlier (start, end)
@@ -118,7 +132,7 @@ def _substitute_slots(text: str, slots: List[FieldSlot], providers: Providers, k
     return result
 
 
-def _fill_table_cell(cell: TemplateTableCell, providers: Providers, kinds: Dict[str, Any]) -> TableCellContent:
+def _fill_table_cell(cell: TemplateTableCell, providers: Providers, kinds: dict[str, Any]) -> TableCellContent:
     return TableCellContent(
         text=_substitute_slots(cell.text, cell.slots, providers, kinds),
         row_span=cell.row_span,
@@ -130,8 +144,8 @@ def _fill_table_cell(cell: TemplateTableCell, providers: Providers, kinds: Dict[
 def _fill_block(
     block: TemplateBlock,
     providers: Providers,
-    kinds: Dict[str, Any],
-    local_image_paths: List[Path],
+    kinds: dict[str, Any],
+    local_image_paths: list[Path],
     rng: random.Random,
 ) -> ContentBlock:
     if block.type == "table":
@@ -196,10 +210,10 @@ def _fill_block(
 
 def fill_template(
     doc: TemplateDocument,
-    seed: Optional[int] = None,
+    seed: int | None = None,
     locale: str = "en_US",
-    local_image_dirs: Optional[List[str]] = None,
-) -> List[ContentBlock]:
+    local_image_dirs: list[str] | None = None,
+) -> list[ContentBlock]:
     """Turn every TemplateBlock in `doc` into a ContentBlock, replacing each
     FieldSlot with a synthetic value of the same kind. `seed` drives both
     which values are generated and (when local_image_dirs is given) which
@@ -212,7 +226,7 @@ def fill_template(
     return [_fill_block(block, providers, kinds, local_image_paths, rng) for block in doc.blocks]
 
 
-def dominant_font(blocks: List[ContentBlock], default: str = "Times New Roman") -> str:
+def dominant_font(blocks: list[ContentBlock], default: str = "Times New Roman") -> str:
     """The most common extracted font_name across `blocks`, for use as the
     fallback base font (docgen/style.py::fill_style_config's `base_font`)
     on whichever blocks/cells didn't get their own extracted style -- e.g.
@@ -247,7 +261,7 @@ def page_size_name(doc: TemplateDocument, default: str = "A4") -> str:
     return doc.pages[0].page_size_name or default
 
 
-def page_margins_cm(doc: TemplateDocument, default_cm: float = 2.0) -> Tuple[float, float, float, float]:
+def page_margins_cm(doc: TemplateDocument, default_cm: float = 2.0) -> tuple[float, float, float, float]:
     """(top, bottom, left, right) margins in cm, from the source PDF's own
     extracted content bounding box (docgen/extract/pdf_layout.py::
     compute_page_geometry) -- falls back to `default_cm` per side that
@@ -261,7 +275,7 @@ def page_margins_cm(doc: TemplateDocument, default_cm: float = 2.0) -> Tuple[flo
 _PT_PER_CM = 28.3465
 
 
-def _margins_cm(page: TemplatePage, default_cm: float) -> Tuple[float, float, float, float]:
+def _margins_cm(page: TemplatePage, default_cm: float) -> tuple[float, float, float, float]:
     return tuple(  # type: ignore[return-value]
         (pt / _PT_PER_CM) if pt is not None else default_cm
         for pt in (page.margin_top_pt, page.margin_bottom_pt, page.margin_left_pt, page.margin_right_pt)
@@ -270,7 +284,7 @@ def _margins_cm(page: TemplatePage, default_cm: float) -> Tuple[float, float, fl
 
 def page_geometries(
     doc: TemplateDocument, default_size: str = "A4", default_margin_cm: float = 2.0
-) -> Dict[int, PageGeometry]:
+) -> dict[int, PageGeometry]:
     """Each template page's paper, by page index, for build_docx's
     `page_geometries` -- so a page whose orientation or size differs from
     the one before it (TemplatePage.orientation, editable in the YAML)
@@ -285,11 +299,11 @@ def page_geometries(
     }
 
 
-def _bbox_from_list(raw: Optional[List[float]]) -> Optional[BBox]:
+def _bbox_from_list(raw: list[float] | None) -> BBox | None:
     return tuple(raw) if raw is not None else None  # type: ignore[return-value]
 
 
-def _slot_from_dict(raw: Dict[str, Any]) -> FieldSlot:
+def _slot_from_dict(raw: dict[str, Any]) -> FieldSlot:
     return FieldSlot(
         start=raw["start"],
         end=raw["end"],
@@ -300,7 +314,7 @@ def _slot_from_dict(raw: Dict[str, Any]) -> FieldSlot:
     )
 
 
-def _cell_from_dict(raw: Dict[str, Any]) -> TemplateTableCell:
+def _cell_from_dict(raw: dict[str, Any]) -> TemplateTableCell:
     return TemplateTableCell(
         text=raw["text"],
         row_span=raw.get("row_span", 1),
@@ -310,7 +324,7 @@ def _cell_from_dict(raw: Dict[str, Any]) -> TemplateTableCell:
     )
 
 
-def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
+def _block_from_dict(raw: dict[str, Any]) -> TemplateBlock:
     table_rows = raw.get("table_rows")
     return TemplateBlock(
         type=raw["type"],
@@ -346,7 +360,7 @@ def _block_from_dict(raw: Dict[str, Any]) -> TemplateBlock:
     )
 
 
-def _page_from_dict(raw: Dict[str, Any]) -> TemplatePage:
+def _page_from_dict(raw: dict[str, Any]) -> TemplatePage:
     width_pt = raw["width_pt"]
     height_pt = raw["height_pt"]
     # "orientation" is absent in a YAML written before this field existed --

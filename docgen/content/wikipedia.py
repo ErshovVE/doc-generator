@@ -19,7 +19,6 @@ from __future__ import annotations
 import re
 import time
 from email.utils import parsedate_to_datetime
-from typing import List, Optional, Tuple
 from urllib.parse import quote
 
 import requests
@@ -44,7 +43,7 @@ _THUMB_WIDTH_RE = re.compile(r"/(\d+)px-")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 
-def _clamp_to_sentence_range(text: str, sentences_range: Tuple[int, int]) -> Optional[str]:
+def _clamp_to_sentence_range(text: str, sentences_range: tuple[int, int]) -> str | None:
     """Real Wikipedia paragraphs come in whatever length the article has --
     this makes `paragraph_sentences_range` meaningful for the wikipedia
     source too: too-short paragraphs are dropped, too-long ones truncated
@@ -67,7 +66,7 @@ def _has_skip_class(tag: Tag) -> bool:
 _MAX_RETRY_AFTER_S = 60.0
 
 
-def _retry_after_seconds(header_value: Optional[str], fallback: float) -> float:
+def _retry_after_seconds(header_value: str | None, fallback: float) -> float:
     """Retry-After is either delta-seconds or an HTTP-date (RFC 9110) --
     float() alone raised ValueError on the date form."""
     if not header_value:
@@ -88,7 +87,7 @@ def _get_with_retry(url: str, max_retries: int = 4, base_delay: float = 1.5) -> 
     aggressively -- a corpus generator hitting it in a tight loop *will*
     see 429s in practice, not just in theory. Retry with backoff, honoring
     Retry-After when the server sends one."""
-    last_exc: Optional[Exception] = None
+    last_exc: Exception | None = None
     for attempt in range(max_retries):
         try:
             resp = requests.get(url, headers={"User-Agent": _USER_AGENT}, timeout=20)
@@ -125,7 +124,7 @@ def _upscale_thumb_url(url: str, target_px: int = 640) -> str:
     return _THUMB_WIDTH_RE.sub(f"/{target_px}px-", url, count=1)
 
 
-def _download_image(url: str) -> Optional[bytes]:
+def _download_image(url: str) -> bytes | None:
     try:
         resp = _get_with_retry(url, max_retries=2)
     except (requests.RequestException, RuntimeError):
@@ -135,7 +134,7 @@ def _download_image(url: str) -> Optional[bytes]:
     return resp.content
 
 
-def _download_image_with_fallback(upscaled_url: str, original_url: str) -> Optional[bytes]:
+def _download_image_with_fallback(upscaled_url: str, original_url: str) -> bytes | None:
     """Wikimedia's thumbnail server only serves a fixed whitelist of widths
     and returns 400 Bad Request for anything else -- _upscale_thumb_url's
     fixed target_px lands outside that whitelist often enough that, before
@@ -158,9 +157,7 @@ def _iter_content_tags(root: Tag):
             continue
         if _has_skip_class(child):
             continue
-        if child.name in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol"):
-            yield child
-        elif child.name == "img":
+        if child.name in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol") or child.name == "img":
             yield child
         elif child.name == "figure":
             img = child.find("img")
@@ -170,7 +167,7 @@ def _iter_content_tags(root: Tag):
             yield from _iter_content_tags(child)
 
 
-def _parse_list(list_tag: Tag) -> Optional[ListContent]:
+def _parse_list(list_tag: Tag) -> ListContent | None:
     items = [li.get_text(" ", strip=True) for li in list_tag.find_all("li", recursive=False)]
     items = [item for item in items if item]
     if not items:
@@ -180,11 +177,11 @@ def _parse_list(list_tag: Tag) -> Optional[ListContent]:
 
 def fetch_random_article(
     lang: str = "en",
-    seed: Optional[int] = None,
+    seed: int | None = None,
     max_blocks: int = 40,
     include_images: bool = True,
-    sentences_range: Tuple[int, int] = (3, 7),
-) -> List[ContentBlock]:
+    sentences_range: tuple[int, int] = (3, 7),
+) -> list[ContentBlock]:
     """Fetch a random Wikipedia article and turn it into ContentBlocks.
 
     Note on reproducibility: Wikipedia's own /random endpoint decides which
@@ -200,7 +197,7 @@ def fetch_random_article(
     if body is None:
         return []
 
-    blocks: List[ContentBlock] = [ContentBlock(type="heading", text=title, level=1)]
+    blocks: list[ContentBlock] = [ContentBlock(type="heading", text=title, level=1)]
     heading_levels = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 
     for tag in _iter_content_tags(body):

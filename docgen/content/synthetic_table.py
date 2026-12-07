@@ -21,7 +21,6 @@ FieldSlots using the same kinds).
 from __future__ import annotations
 
 import random
-from typing import List, Optional, Tuple
 
 from .base import TableCellContent, TableContent
 from .kinds import Providers, column_kinds
@@ -29,10 +28,10 @@ from .kinds import Providers, column_kinds
 
 def generate_synthetic_table(
     rng: random.Random,
-    rows_range: Tuple[int, int],
-    cols_range: Tuple[int, int],
+    rows_range: tuple[int, int],
+    cols_range: tuple[int, int],
     locale: str = "en_US",
-    seed: Optional[int] = None,
+    seed: int | None = None,
 ) -> TableContent:
     """Build a table with a random column composition and a random size
     within the given (rows, cols) ranges. `rng` drives structure (which
@@ -52,7 +51,7 @@ def generate_synthetic_table(
     generators = [kinds[k][1] for k in chosen_kinds]
 
     n_rows = rng.randint(*rows_range)
-    rows: List[List[TableCellContent]] = [[TableCellContent(text=h, is_header=True) for h in headers]]
+    rows: list[list[TableCellContent]] = [[TableCellContent(text=h, is_header=True) for h in headers]]
     for _ in range(n_rows):
         rows.append([TableCellContent(text=gen(providers)) for gen in generators])
 

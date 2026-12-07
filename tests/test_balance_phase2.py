@@ -25,8 +25,8 @@ def _selector(n_lines=2000):
 
 
 def _spec(**kw):
-    base = dict(font="Carlito", style="regular", size=10.0, length=(31, 40), lang="ru", digits=None,
-                underline=False)
+    base = {"font": "Carlito", "style": "regular", "size": 10.0, "length": (31, 40), "lang": "ru", "digits": None,
+                "underline": False}
     base.update(kw)
     return LineSpec(**base)
 
@@ -233,8 +233,6 @@ def test_numeric_line_carries_only_ordered_number_marks():
 def test_marks_are_spread_by_target_when_remaining_is_smaller_than_lines():
     import random
     from collections import Counter
-
-    import numpy as np
 
     from docgen.balance import line_plan
     from docgen.balance.config import BalancerConfig

@@ -8,9 +8,9 @@ balance_report.html -- тот же отчёт, что balance_report.yaml, гр�
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from html import escape
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
 
 from .state import write_atomic
 
@@ -57,11 +57,11 @@ td,th{padding:6px 8px;border-bottom:1px solid var(--bd);text-align:left}th{color
 """
 
 
-def _svg_open(height: int = _H) -> List[str]:
+def _svg_open(height: int = _H) -> list[str]:
     return [f'<svg viewBox="0 0 {_W} {height}" role="img">']
 
 
-def _y_axis(parts: List[str], top: float, height: int, fmt: str) -> None:
+def _y_axis(parts: list[str], top: float, height: int, fmt: str) -> None:
     plot_h = height - _PAD_B - _PAD_T
     for k in range(5):
         value = top * k / 4
@@ -70,7 +70,7 @@ def _y_axis(parts: List[str], top: float, height: int, fmt: str) -> None:
         parts.append(f'<text x="{_PAD_L - 6}" y="{y + 4:.1f}" text-anchor="end">{fmt.format(value)}</text>')
 
 
-def _x_labels(parts: List[str], labels: Sequence[str], step: float, height: int) -> None:
+def _x_labels(parts: list[str], labels: Sequence[str], step: float, height: int) -> None:
     rotate = len(labels) > 14 and max(map(len, labels)) > 2
     for i, label in enumerate(labels):
         x = _PAD_L + step * (i + 0.5)
@@ -79,13 +79,13 @@ def _x_labels(parts: List[str], labels: Sequence[str], step: float, height: int)
         parts.append(f'<text x="{x:.1f}" y="{y:.1f}" {attrs}>{escape(label)}</text>')
 
 
-def _polyline(values: Sequence[Optional[float]], step: float, scale, height: int, css: str) -> str:
+def _polyline(values: Sequence[float | None], step: float, scale, height: int, css: str) -> str:
     points = [f"{_PAD_L + step * (i + 0.5):.1f},{height - _PAD_B - scale(v):.1f}"
               for i, v in enumerate(values) if v is not None]
     return f'<polyline points="{" ".join(points)}" fill="none" {css}/>' if len(points) > 1 else ""
 
 
-def _log_axis(parts: List[str], top: float, height: int) -> None:
+def _log_axis(parts: list[str], top: float, height: int) -> None:
     plot_h = height - _PAD_B - _PAD_T
     for power in range(int(math.log10(top)) + 1):
         y = height - _PAD_B - math.log10(10 ** power + 1) / math.log10(top + 1) * plot_h
@@ -93,9 +93,9 @@ def _log_axis(parts: List[str], top: float, height: int) -> None:
         parts.append(f'<text x="{_PAD_L - 6}" y="{y + 4:.1f}" text-anchor="end">{10 ** power:,}</text>'.replace(",", " "))
 
 
-def bars_chart(labels: Sequence[str], series: Sequence[Tuple[str, Sequence[float]]], target: Sequence[float],
-               floor: Optional[Sequence[Optional[float]]] = None, percent: bool = True,
-               bar_colors: Optional[Sequence[str]] = None, height: int = _H, log: bool = False) -> str:
+def bars_chart(labels: Sequence[str], series: Sequence[tuple[str, Sequence[float]]], target: Sequence[float],
+               floor: Sequence[float | None] | None = None, percent: bool = True,
+               bar_colors: Sequence[str] | None = None, height: int = _H, log: bool = False) -> str:
     """Столбцы (одна серия или стопка серий) + пунктир цели (+ точечный пол).
     log=True -- логарифмическая шкала: редкие значения (ъ, ё) не сливаются с нулём."""
     totals = [sum(values[i] for _, values in series) for i in range(len(labels))]
@@ -134,7 +134,7 @@ def bars_chart(labels: Sequence[str], series: Sequence[Tuple[str, Sequence[float
     return "".join(parts)
 
 
-def hbars_chart(rows: Sequence[Tuple[str, float, float]]) -> str:
+def hbars_chart(rows: Sequence[tuple[str, float, float]]) -> str:
     """Горизонтальные пары «цель / факт» для категориальных осей, %."""
     row_h, label_w = 30, 150
     height = row_h * len(rows) + 24
@@ -158,7 +158,7 @@ def _badge(status: str) -> str:
     return f'<span class="badge {css}">{text}</span>'
 
 
-def _legend(items: Sequence[Tuple[str, str]]) -> str:
+def _legend(items: Sequence[tuple[str, str]]) -> str:
     return '<div class="legend">' + "".join(f"<span><i {cls}></i>{escape(t)}</span>" for cls, t in items) + "</div>"
 
 
@@ -174,7 +174,7 @@ def _axis_section(name: str, axis: dict) -> str:
     return head + note + bars_chart(labels, [("act", actual)], target)
 
 
-def _length_section(axis: dict, by_phase: Dict[str, List[int]], floor: float) -> str:
+def _length_section(axis: dict, by_phase: dict[str, list[int]], floor: float) -> str:
     labels = list(axis["bins"])
     total = sum(sum(v) for v in by_phase.values()) or 1
     series = [(phase, [c / total * 100 for c in counts]) for phase, counts in by_phase.items()]
@@ -190,8 +190,8 @@ def _length_section(axis: dict, by_phase: Dict[str, List[int]], floor: float) ->
 
 def _chars_section(chars: dict) -> str:
     parts = ["<h2>Покрытие алфавита</h2>",
-             '<p class="sub">Каждый символ группы — не реже пола (доля от средней частоты символа группы, '
-             'пунктир). Шкала логарифмическая. Красным — символы ниже пола, «нет» — не встретились ни разу.</p>']
+             ('<p class="sub">Каждый символ группы — не реже пола (доля от средней частоты символа группы, '
+             'пунктир). Шкала логарифмическая. Красным — символы ниже пола, «нет» — не встретились ни разу.</p>')]
     for group, data in chars.items():
         counts = data["counts"]
         labels = list(counts)
@@ -215,7 +215,7 @@ def _summary_table(axes: dict, chars: dict) -> str:
             + "".join(rows) + "</table>")
 
 
-def _unique_section(unique: Optional[dict]) -> str:
+def _unique_section(unique: dict | None) -> str:
     if not unique or not unique["lines"]:
         return ""
     rows = "".join(f'<tr><td>{escape(r["bin"])}</td><td>{r["lines"]}</td><td>{r["unique"]}</td>'
@@ -231,7 +231,7 @@ def _unique_section(unique: Optional[dict]) -> str:
 _STAGE_NAMES = {"generate": "генерация docx", "convert": "конвертация в PDF", "harvest": "отбор строк и кропы"}
 
 
-def _timing_table(timing: Optional[dict]) -> str:
+def _timing_table(timing: dict | None) -> str:
     if not timing or not timing["seconds"]:
         return ('<p class="note">Время генерации ещё не записано: оно считается с запусков, где уже есть '
                 '<code>runs.jsonl</code>.</p>')
@@ -243,7 +243,7 @@ def _timing_table(timing: Optional[dict]) -> str:
             f'<table><tr><th>Этап</th><th>Всего</th></tr>{rows}</table>')
 
 
-def render(report: dict, length_by_phase: Dict[str, List[int]], length_floor: float, title: str) -> str:
+def render(report: dict, length_by_phase: dict[str, list[int]], length_floor: float, title: str) -> str:
     axes, chars = report["axes"], report.get("chars", {})
     balanced = report.get("balanced")
     worst = max((v["max_dev_pp"] for v in axes.values() if v["status"] != "empty"), default=0.0)
@@ -278,5 +278,5 @@ def render(report: dict, length_by_phase: Dict[str, List[int]], length_floor: fl
             f"<style>{_CSS}</style></head><body>{''.join(body)}</body></html>")
 
 
-def write_html(path: Path, report: dict, length_by_phase: Dict[str, List[int]], length_floor: float) -> None:
+def write_html(path: Path, report: dict, length_by_phase: dict[str, list[int]], length_floor: float) -> None:
     write_atomic(path, render(report, length_by_phase, length_floor, "Баланс датасета строк"))

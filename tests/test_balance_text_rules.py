@@ -3,18 +3,18 @@ from __future__ import annotations
 import random
 import re
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
 from docgen.balance.alphabet import PUNCT, CharStats, default_alphabet, load_alphabet
 from docgen.balance.config import BalancerConfig
+from docgen.balance.extract import normalize_text
 from docgen.balance.features import text_features
 from docgen.balance.line_plan import LineSpec
 from docgen.balance.line_text import TextSource, make_text, rare_word
-from docgen.balance.extract import normalize_text
 from docgen.balance.punctuation import LEADER_MIN, add_leader, decorate
 from docgen.balance.targets import build_targets
-
 
 # --- алфавит и покрытие -------------------------------------------------------
 
@@ -102,8 +102,8 @@ def test_cluster_adds_two_or_three_marks():
 # --- текст фазы 2 со знаками, КАПСОМ и редкими буквами ------------------------
 
 def _spec(**kw):
-    base = dict(font="Carlito", style="regular", size=10.0, length=(41, 50), lang="ru", digits=None,
-                underline=False)
+    base = {"font": "Carlito", "style": "regular", "size": 10.0, "length": (41, 50), "lang": "ru", "digits": None,
+                "underline": False}
     base.update(kw)
     return LineSpec(**base)
 
@@ -209,9 +209,9 @@ def test_lines_with_symbols_outside_the_model_alphabet_are_rejected(tmp_path: Pa
     class _Run:
         alphabet = default_alphabet()
         targets = build_targets(BalancerConfig())
-        rejected: Counter = Counter()
-        length_phase: dict = {}
-        fonts: dict = {}
+        rejected: ClassVar[Counter] = Counter()
+        length_phase: ClassVar[dict] = {}
+        fonts: ClassVar[dict] = {}
 
         class selector:  # принимает всё, что дошло до отбора
             generated = None
@@ -308,7 +308,7 @@ def test_alphabet_file_in_docs_is_the_built_in_dictionary():
 
 # --- отточия: «Общие положения .......... 12» ------------------------------------
 
-_LEADER = re.compile(r"\.{%d,}" % LEADER_MIN)
+_LEADER = re.compile(rf"\.{{{LEADER_MIN},}}")
 
 
 @pytest.mark.parametrize("length", [(16, 20), (41, 50), (101, 150)])
@@ -327,7 +327,7 @@ def test_leader_puts_the_planned_number_after_the_dots():
     for _ in range(30):
         text = make_text(_spec(leader=True, digits=2, length=(41, 60)), source, [1 / 25] * 25, rng)
         assert text is not None
-        assert re.search(r"\.{%d,} ?\d{2}$" % LEADER_MIN, text), text
+        assert re.search(rf"\.{{{LEADER_MIN},}} ?\d{{2}}$", text), text
 
 
 def test_leader_does_not_count_as_punctuation_or_add_numbers():

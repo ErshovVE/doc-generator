@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Set
 
 import pdfplumber
 
@@ -34,19 +33,19 @@ _MIN_BOTTOM_MARGIN_PT = 18.0
 
 @dataclass(frozen=True)
 class GeneratedPage:
-    words: Set[str]
+    words: set[str]
     content_top_pt: float
     content_bottom_pt: float
 
 
-def page_words(text: str) -> Set[str]:
+def page_words(text: str) -> set[str]:
     return {w.lower() for w in text.split() if len(w) >= _MIN_WORD_LEN and any(c.isalpha() for c in w)}
 
 
-def map_generated_pages(source_words: List[Set[str]], generated: List[GeneratedPage]) -> List[Optional[int]]:
+def map_generated_pages(source_words: list[set[str]], generated: list[GeneratedPage]) -> list[int | None]:
     """The source page index each generated page belongs to (None when it
     shares too few words with every source page)."""
-    mapping: List[Optional[int]] = []
+    mapping: list[int | None] = []
     for page in generated:
         if not page.words:
             mapping.append(None)
@@ -58,10 +57,10 @@ def map_generated_pages(source_words: List[Set[str]], generated: List[GeneratedP
 
 
 def overflow_hints(
-    source_words: List[Set[str]], generated: List[GeneratedPage], bottom_margins_pt: Dict[int, float]
-) -> List[str]:
+    source_words: list[set[str]], generated: list[GeneratedPage], bottom_margins_pt: dict[int, float]
+) -> list[str]:
     mapping = map_generated_pages(source_words, generated)
-    hints: List[str] = []
+    hints: list[str] = []
     for index, source_page in enumerate(mapping):
         if source_page is None or index == 0 or mapping[index - 1] != source_page:
             continue
@@ -96,8 +95,8 @@ def _generated_page(page) -> GeneratedPage:
 
 
 def overflow_hints_for_pdfs(
-    source_pdf: Path, generated_pdf: Path, bottom_margins_pt: Dict[int, float]
-) -> List[str]:
+    source_pdf: Path, generated_pdf: Path, bottom_margins_pt: dict[int, float]
+) -> list[str]:
     with pdfplumber.open(str(source_pdf)) as pdf:
         source_words = [page_words(page.extract_text() or "") for page in pdf.pages]
     with pdfplumber.open(str(generated_pdf)) as pdf:

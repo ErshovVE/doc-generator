@@ -18,7 +18,6 @@ import re
 import shutil
 from collections import Counter
 from pathlib import Path
-from typing import Dict, List, Tuple
 
 import yaml
 
@@ -83,7 +82,7 @@ def track_best(
     return f"BEST: {best:.3f} (this run is equal)"
 
 
-def _block_key(block: dict) -> Tuple[int, str]:
+def _block_key(block: dict) -> tuple[int, str]:
     text = (block.get("text") or "").strip()
     return block.get("page_index", 0), f"{block.get('type')}:{text}"
 
@@ -95,7 +94,7 @@ def _describe(key: str) -> str:
     return f"{kind} {text[:40]!r}"
 
 
-def removed_block_hints(out_dir: Path, yaml_path: Path) -> List[str]:
+def removed_block_hints(out_dir: Path, yaml_path: Path) -> list[str]:
     """Pages whose template now has fewer blocks than the extraction had --
     one hint per page naming the removed blocks. Deleting a block that is
     in the source loses content and shifts everything below it, yet can
@@ -111,7 +110,7 @@ def removed_block_hints(out_dir: Path, yaml_path: Path) -> List[str]:
         (b.get("page_index", 0), b.get("type")) for b in after_blocks
     )
     gone = Counter(_block_key(b) for b in before_blocks) - Counter(_block_key(b) for b in after_blocks)
-    by_page: Dict[int, List[str]] = {}
+    by_page: dict[int, list[str]] = {}
     for (page, kind), count in sorted(missing.items()):
         names = [_describe(key) for (p, key), n in gone.items() if p == page and key.startswith(f"{kind}:") for _ in range(n)]
         by_page.setdefault(page, []).extend((names + [f"a {kind}"] * count)[:count])
@@ -130,9 +129,9 @@ _LOST_WORDS_TOLERANCE = 0.03
 _LOST_LINES_SHOWN = 4
 
 
-def _template_texts(path: Path) -> List[str]:
+def _template_texts(path: Path) -> list[str]:
     """Every text in a template: block texts and table cell texts."""
-    texts: List[str] = []
+    texts: list[str] = []
     for block in yaml.safe_load(path.read_text(encoding="utf-8")).get("blocks") or []:
         texts.append(block.get("text") or "")
         for row in block.get("table_rows") or []:
@@ -140,11 +139,11 @@ def _template_texts(path: Path) -> List[str]:
     return texts
 
 
-def _words(text: str) -> List[str]:
+def _words(text: str) -> list[str]:
     return [word.lower() for word in _WORD_RE.findall(text)]
 
 
-def lost_text_hints(out_dir: Path, yaml_path: Path) -> List[str]:
+def lost_text_hints(out_dir: Path, yaml_path: Path) -> list[str]:
     """One hint when the template has lost text the extraction had --
     counted by words, so rewording a block, merging or splitting blocks,
     or joining lines is not a loss, but deleting a line is (removed_block_hints
@@ -166,9 +165,9 @@ def lost_text_hints(out_dir: Path, yaml_path: Path) -> List[str]:
     shown = "; ".join(repr(line[:50]) for line in lost_lines[:_LOST_LINES_SHOWN])
     more = f" and {len(lost_lines) - _LOST_LINES_SHOWN} more line(s)" if len(lost_lines) > _LOST_LINES_SHOWN else ""
     return [
-        f"document: {n_lost} of {n_total} words of the extracted text are gone from the template -- lost lines: "
+        (f"document: {n_lost} of {n_total} words of the extracted text are gone from the template -- lost lines: "
         f"{shown}{more}. Put them back (see {extracted}): less text scores higher on the page images but "
-        "loses the document's content, so this run can't become the best"
+        "loses the document's content, so this run can't become the best")
     ]
 
 
@@ -176,7 +175,7 @@ def lost_text_hints(out_dir: Path, yaml_path: Path) -> List[str]:
 _SAME_LINE_PT = 3.0
 
 
-def missing_source_text_hints(source_pdf: Path, yaml_path: Path) -> List[str]:
+def missing_source_text_hints(source_pdf: Path, yaml_path: Path) -> list[str]:
     """One hint when the template lacks words of the SOURCE PDF's own text
     layer -- text the extraction never had (lost_text_hints only sees what
     an edit dropped since the extraction). Names the source lines they are
@@ -185,7 +184,7 @@ def missing_source_text_hints(source_pdf: Path, yaml_path: Path) -> List[str]:
 
     if not yaml_path.exists():
         return []
-    lines: Dict[Tuple[int, float], List[str]] = {}
+    lines: dict[tuple[int, float], list[str]] = {}
     with pdfplumber.open(str(source_pdf)) as pdf:
         for page_index, page in enumerate(pdf.pages):
             for word in page.extract_words():
@@ -214,11 +213,11 @@ def missing_source_text_hints(source_pdf: Path, yaml_path: Path) -> List[str]:
     shown = "; ".join(repr(line[:50]) for line in missing_lines[:_LOST_LINES_SHOWN])
     more = f" and {len(missing_lines) - _LOST_LINES_SHOWN} more" if len(missing_lines) > _LOST_LINES_SHOWN else ""
     return [
-        f"document: {n_missing} of {n_total} words of the source PDF's text are missing from the template -- "
+        (f"document: {n_missing} of {n_total} words of the source PDF's text are missing from the template -- "
         f"on source lines: {shown}{more}. Add them to the blocks where they belong (a label left out, a block "
-        "with empty text): the document must contain every word of the source"
+        "with empty text): the document must contain every word of the source")
     ]
 
 
-def removed_block_count(hints: List[str]) -> int:
+def removed_block_count(hints: list[str]) -> int:
     return sum(int(h.split(": ", 1)[1].split(" ", 1)[0]) for h in hints)

@@ -20,7 +20,6 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
 
 from .state import BalanceState, write_atomic
 from .targets import Targets
@@ -37,8 +36,8 @@ class Checkpoint:
     meta_bytes: int = 0
     dataset_tail: str = ""  # sha1 последних байт dataset.tsv до сохранённого размера
     meta_tail: str = ""
-    state: Optional[BalanceState] = None  # принятые строки (без входного датасета)
-    length_by_phase: Dict[str, List[int]] = field(default_factory=dict)
+    state: BalanceState | None = None  # принятые строки (без входного датасета)
+    length_by_phase: dict[str, list[int]] = field(default_factory=dict)
 
 
 def targets_signature(targets: Targets) -> str:
@@ -57,7 +56,7 @@ def tail_hash(path: Path, size: int) -> str:
         return hashlib.sha1(f.read(size - start)).hexdigest()
 
 
-def load_checkpoint(out_dir: Path, targets: Targets) -> Optional[Checkpoint]:
+def load_checkpoint(out_dir: Path, targets: Targets) -> Checkpoint | None:
     """Снапшот, если он годится для этих файлов и этой цели; иначе None."""
     path = out_dir / SNAPSHOT_FILE
     if not path.exists():

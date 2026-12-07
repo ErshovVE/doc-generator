@@ -10,16 +10,20 @@ import numpy as np
 import pytest
 import yaml
 
-from docgen.balance.config import BalancerConfig, SizeTarget, load_balancer_config, validate_balancer_config
+from docgen.balance.config import (
+    BalancerConfig,
+    SizeTarget,
+    load_balancer_config,
+    validate_balancer_config,
+)
 from docgen.balance.extract import reject_reason
+from docgen.balance.features import text_features
 from docgen.balance.line_plan import plan_specs
 from docgen.balance.planner import required_lines
 from docgen.balance.selector import Selector, apportion
 from docgen.balance.sources import SourceDoc, discover, ensure_pdfs
 from docgen.balance.state import BalanceState
 from docgen.balance.targets import build_targets
-from docgen.balance.features import text_features
-
 
 # --- п.3: фаза 1 не должна крутиться бесконечно --------------------------------
 

@@ -15,9 +15,7 @@ from docgen.balance.state import BalanceState
 from docgen.balance.targets import build_targets
 from docgen.balance.unique import UniqueTexts
 from docgen.config import AppConfig
-
 from tests.test_balance_pipeline import OCR_MARKUP, _candidate, _styled_pdf
-
 
 # --- уникальные тексты ---------------------------------------------------------
 
@@ -111,7 +109,13 @@ def test_checkpoint_is_ignored_when_it_does_not_fit_the_files(tmp_path: Path, da
 @pytest.mark.skipif(not (OCR_MARKUP / "backend" / "pdf_extract.py").exists(), reason="ocr_markup not checked out")
 def test_run_resumes_from_snapshot_with_the_same_counters_as_a_full_read(tmp_path: Path, monkeypatch):
     from docgen.balance.extract import load_pdf_extract
-    from docgen.balance.run import harvest, length_by_phase, make_run, restore_generated, write_state
+    from docgen.balance.run import (
+        harvest,
+        length_by_phase,
+        make_run,
+        restore_generated,
+        write_state,
+    )
 
     monkeypatch.chdir(tmp_path)
     pdf = tmp_path / "doc.pdf"
@@ -155,8 +159,13 @@ def _three_page_pdf(path: Path) -> None:
 
 @pytest.mark.skipif(not (OCR_MARKUP / "backend" / "pdf_extract.py").exists(), reason="ocr_markup not checked out")
 def test_parallel_page_extraction_gives_the_same_candidates_in_the_same_order(tmp_path: Path):
-    from docgen.balance.extract import (load_pdf_extract, make_pool, ocr_markup_root, pdf_candidates,
-                                        pdf_candidates_parallel)
+    from docgen.balance.extract import (
+        load_pdf_extract,
+        make_pool,
+        ocr_markup_root,
+        pdf_candidates,
+        pdf_candidates_parallel,
+    )
 
     pdf = tmp_path / "three.pdf"
     _three_page_pdf(pdf)

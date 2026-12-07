@@ -10,10 +10,11 @@ whether to fall back to a vision backend instead (see docgen/extract/pipeline.py
 """
 from __future__ import annotations
 
+import itertools
 import re
 import unicodedata
 from collections import Counter
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from .schema import TableBorderStyle, TemplateBlock, TemplatePage, TemplateTableCell
 
@@ -24,7 +25,7 @@ _HEADING_SIZE_RATIO = 1.3
 # Known ISO/US paper sizes, in PDF points (72pt/inch), portrait
 # orientation -- matched against a page's own (width, height) regardless
 # of which way round they come in (see _match_page_size_name).
-KNOWN_PAGE_SIZES_PT: Dict[str, Tuple[float, float]] = {
+KNOWN_PAGE_SIZES_PT: dict[str, tuple[float, float]] = {
     "A3": (841.89, 1190.55),
     "A4": (595.28, 841.89),
     "A5": (419.53, 595.28),
@@ -34,7 +35,7 @@ KNOWN_PAGE_SIZES_PT: Dict[str, Tuple[float, float]] = {
 _PAGE_SIZE_MATCH_TOLERANCE_PT = 5.0
 
 
-def _match_page_size_name(width_pt: float, height_pt: float) -> Optional[str]:
+def _match_page_size_name(width_pt: float, height_pt: float) -> str | None:
     """The known paper size (A3/A4/A5/Letter/Legal) this page's own
     dimensions match within a few points, in either orientation, or None
     if it doesn't correspond to one at all (a screenshot padded to an odd
@@ -53,7 +54,7 @@ def _match_page_size_name(width_pt: float, height_pt: float) -> Optional[str]:
 _MAX_TRAILING_MARGIN_FRACTION = 0.15
 
 
-def compute_page_geometry(page: TemplatePage, page_blocks: List[TemplateBlock]) -> None:
+def compute_page_geometry(page: TemplatePage, page_blocks: list[TemplateBlock]) -> None:
     """Fill in `page`'s orientation/page_size_name/margin_*_pt fields in
     place, from its own width/height and the bounding box of everything
     docgen.extract found on it. Margins are approximated as the gap
@@ -124,7 +125,7 @@ def compute_page_geometry(page: TemplatePage, page_blocks: List[TemplateBlock]) 
 # unrecognized font -- made every line of such a document visibly narrower
 # than the source. Those families are installed in docker/Dockerfile; a
 # Word machine without them substitutes a similar font.
-_FONT_NAME_HINTS: List[Tuple[str, str]] = [
+_FONT_NAME_HINTS: list[tuple[str, str]] = [
     ("ptastraserif", "Times New Roman"),
     ("ptastrasans", "Arial"),
     ("times", "Times New Roman"),
@@ -162,7 +163,7 @@ _FONT_NAME_HINTS: List[Tuple[str, str]] = [
 ]
 
 
-def _normalize_font_name(raw_fontname: Optional[str]) -> Optional[str]:
+def _normalize_font_name(raw_fontname: str | None) -> str | None:
     """Map a raw PDF /BaseFont name (often subsetted, e.g. "ABCDEF+Arial-
     BoldMT") to one of docgen/style.py's known-safe font families, or None
     if it doesn't recognizably match any of them -- callers fall back to a
@@ -179,7 +180,7 @@ def _normalize_font_name(raw_fontname: Optional[str]) -> Optional[str]:
     return None
 
 
-def _is_italic_fontname(fontname: Optional[str]) -> bool:
+def _is_italic_fontname(fontname: str | None) -> bool:
     lowered = (fontname or "").lower()
     return "italic" in lowered or "oblique" in lowered
 
@@ -188,7 +189,7 @@ def _channel_to_255(value: float) -> int:
     return max(0, min(255, round(value * 255)))
 
 
-def _color_from_non_stroking(value: Any) -> Optional[Tuple[int, int, int]]:
+def _color_from_non_stroking(value: Any) -> tuple[int, int, int] | None:
     """pdfplumber's `non_stroking_color` char attribute is colorspace-
     dependent: a single float (grayscale), a 3-tuple (RGB), or a 4-tuple
     (CMYK), each channel in 0.0-1.0 -- convert whichever shows up to an
@@ -212,7 +213,7 @@ def _color_from_non_stroking(value: Any) -> Optional[Tuple[int, int, int]]:
     return None
 
 
-def _modal(values: List[Any]) -> Optional[Any]:
+def _modal(values: list[Any]) -> Any | None:
     present = [v for v in values if v is not None]
     return Counter(present).most_common(1)[0][0] if present else None
 
@@ -262,7 +263,7 @@ _BLANK_BAR_ATTACH_OVERLAP_PT = 2.0
 _BLANK_BAR_X_OVERLAP_TOLERANCE_PT = 5.0
 
 
-def _text_margins(lines: List[List[Dict[str, Any]]]) -> Tuple[float, float]:
+def _text_margins(lines: list[list[dict[str, Any]]]) -> tuple[float, float]:
     """(left_margin, right_edge) for the page's body text -- the minimum
     x0 and maximum x1 across every line. Deliberately simple (not a modal/
     majority vote): a single full-width paragraph line is enough to pin
@@ -275,7 +276,7 @@ def _text_margins(lines: List[List[Dict[str, Any]]]) -> Tuple[float, float]:
     return left_margin, right_edge
 
 
-def _detect_alignment(x0: float, x1: float, left_margin: float, right_edge: float) -> Optional[str]:
+def _detect_alignment(x0: float, x1: float, left_margin: float, right_edge: float) -> str | None:
     """None means "don't override" -- leave the existing StyleSampler-driven
     left/justify roll in place, which is right for the common case (a
     normal paragraph anchored to the left margin). Only overrides for the
@@ -308,7 +309,7 @@ def _detect_alignment(x0: float, x1: float, left_margin: float, right_edge: floa
 _LEFT_INDENT_MIN_PT = 1.0
 
 
-def _detect_left_indent(x0: float, left_margin: float, alignment: Optional[str]) -> Optional[float]:
+def _detect_left_indent(x0: float, left_margin: float, alignment: str | None) -> float | None:
     if alignment is not None:
         return None  # left_indent and CENTER/RIGHT jc would just fight each other
     indent = x0 - left_margin
@@ -413,7 +414,7 @@ def _rendered_bottom_pt(block: TemplateBlock) -> float:
     return block.bbox[3]
 
 
-def _assign_space_before(blocks: List[TemplateBlock]) -> None:
+def _assign_space_before(blocks: list[TemplateBlock]) -> None:
     """Sets, in place and in document order (blocks sorted by top), each
     text block's exact line height (line_pitch_pt, see the model above) and
     every block's space_before_pt: the gap from the previous block's
@@ -432,10 +433,10 @@ def _assign_space_before(blocks: List[TemplateBlock]) -> None:
         if block.bbox is not None and _is_text_block(block) and block.line_pitch_pt is None:
             block.line_pitch_pt = round(_font_size(block) * _RENDERED_LINE_HEIGHT_FACTOR, 2)
 
-    flow_prev: Optional[TemplateBlock] = None
-    flow_bottom: Optional[float] = None
-    column_prev: Dict[int, TemplateBlock] = {}
-    region_start_prev: Optional[TemplateBlock] = None
+    flow_prev: TemplateBlock | None = None
+    flow_bottom: float | None = None
+    column_prev: dict[int, TemplateBlock] = {}
+    region_start_prev: TemplateBlock | None = None
     region_top = 0.0
 
     def bottom_after(prev: TemplateBlock, next_block: TemplateBlock) -> float:
@@ -456,7 +457,7 @@ def _assign_space_before(blocks: List[TemplateBlock]) -> None:
     for block in blocks:
         if block.bbox is None:
             continue
-        top = block.bbox[1]
+        block.bbox[1]
         if block.column is None:
             if column_prev:
                 bottoms = [_rendered_bottom_pt(b) for b in column_prev.values()]
@@ -503,7 +504,7 @@ _MIN_COLUMN_OFFSET_PT = 80.0
 # line that runs almost up to the right column).
 _MIN_SPLIT_WORD_GAP_PT = 8.0
 
-_BBox = Tuple[float, float, float, float]
+_BBox = tuple[float, float, float, float]
 
 
 # Two independently flowing columns' baselines can be offset by up to
@@ -512,7 +513,7 @@ _BBox = Tuple[float, float, float, float]
 _BESIDE_LINE_HEIGHTS = 1.5
 
 
-def _has_neighbor_beside(bbox: _BBox, others: List[_BBox]) -> bool:
+def _has_neighbor_beside(bbox: _BBox, others: list[_BBox]) -> bool:
     """Some bbox in `others` sits at about the same height as `bbox` --
     their vertical centers within _BESIDE_LINE_HEIGHTS line heights."""
     height = bbox[3] - bbox[1]
@@ -522,16 +523,16 @@ def _has_neighbor_beside(bbox: _BBox, others: List[_BBox]) -> bool:
     )
 
 
-def _wide_gap_word_starts(lines: List[List[Dict[str, Any]]], left_margin: float) -> List[float]:
+def _wide_gap_word_starts(lines: list[list[dict[str, Any]]], left_margin: float) -> list[float]:
     """x0 of every word that follows a gap wider than normal word spacing
     (_MIN_SPLIT_WORD_GAP_PT) well right of the margin -- where a second
     column starts INSIDE a line that _split_line_by_column_gap left whole
     because the gap was under _COLUMN_GAP_MIN_PT (a two-column requisites
     table whose left cells run to within a few dozen points of the right)."""
-    starts: List[float] = []
+    starts: list[float] = []
     for line in lines:
         ordered = sorted(line, key=lambda w: w["x0"])
-        for prev_word, word in zip(ordered, ordered[1:]):
+        for prev_word, word in itertools.pairwise(ordered):
             if (
                 word["x0"] - prev_word["x1"] >= _MIN_SPLIT_WORD_GAP_PT
                 and word["x0"] - left_margin >= _MIN_COLUMN_OFFSET_PT
@@ -541,8 +542,8 @@ def _wide_gap_word_starts(lines: List[List[Dict[str, Any]]], left_margin: float)
 
 
 def _detect_column_split(
-    bboxes: List[_BBox], left_margin: float, inline_starts: Optional[List[float]] = None
-) -> Optional[float]:
+    bboxes: list[_BBox], left_margin: float, inline_starts: list[float] | None = None
+) -> float | None:
     """The x where a side-by-side right column starts, or None. Also
     considers `inline_starts` (_wide_gap_word_starts): a column start
     shared by at least _MIN_COLUMN_PAIR_ROWS lines' inner words counts
@@ -553,7 +554,7 @@ def _detect_column_split(
             if sum(1 for x in ordered[i:] if x - start <= _COLUMN_X_TOLERANCE_PT) >= _MIN_COLUMN_PAIR_ROWS:
                 return start
     starts = sorted(b[0] for b in bboxes if b[0] - left_margin >= _MIN_COLUMN_OFFSET_PT)
-    best: Optional[float] = None
+    best: float | None = None
     best_pairs = 0
     for i, start in enumerate(starts):
         cluster_top = start + _COLUMN_X_TOLERANCE_PT
@@ -567,7 +568,7 @@ def _detect_column_split(
     return best if best_pairs >= _MIN_COLUMN_PAIR_ROWS else None
 
 
-def _split_line_at_column(line: List[Dict[str, Any]], split: float) -> List[List[Dict[str, Any]]]:
+def _split_line_at_column(line: list[dict[str, Any]], split: float) -> list[list[dict[str, Any]]]:
     """Cut a line whose words straddle the column split at the word gap
     that contains it, when that gap is wider than normal word spacing."""
     ordered = sorted(line, key=lambda w: w["x0"])
@@ -581,7 +582,7 @@ def _split_line_at_column(line: List[Dict[str, Any]], split: float) -> List[List
     return [line]
 
 
-def _assign_side_by_side_columns(blocks: List[TemplateBlock], left_margin: float, split: Optional[float]) -> None:
+def _assign_side_by_side_columns(blocks: list[TemplateBlock], left_margin: float, split: float | None) -> None:
     """Tags the blocks of each two-column region with `column` 0/1 plus
     `column_x0_pt`, so docgen/builder.py renders the two sides next to
     each other (a borderless layout table) instead of stacking every
@@ -599,7 +600,7 @@ def _assign_side_by_side_columns(blocks: List[TemplateBlock], left_margin: float
     if split is None:
         return
 
-    def side(block: TemplateBlock) -> Optional[int]:
+    def side(block: TemplateBlock) -> int | None:
         if block.type not in ("paragraph", "heading") or block.bbox is None or block.right_tab_stop_pt is not None:
             return None
         if block.bbox[0] >= split - _COLUMN_X_TOLERANCE_PT:
@@ -608,7 +609,7 @@ def _assign_side_by_side_columns(blocks: List[TemplateBlock], left_margin: float
             return 0
         return None
 
-    def flush(region: List[TemplateBlock]) -> None:
+    def flush(region: list[TemplateBlock]) -> None:
         left = [b.bbox for b in region if side(b) == 0]
         right = [b for b in region if side(b) == 1 and _has_neighbor_beside(b.bbox, left)]
         if len(right) < _MIN_COLUMN_PAIR_ROWS:
@@ -635,7 +636,7 @@ def _assign_side_by_side_columns(blocks: List[TemplateBlock], left_margin: float
                 block.alignment = None
             block.left_indent_pt = _detect_left_indent(block.bbox[0], column_x0, block.alignment)
 
-    region: List[TemplateBlock] = []
+    region: list[TemplateBlock] = []
     for block in blocks:
         if side(block) is not None:
             region.append(block)
@@ -645,7 +646,7 @@ def _assign_side_by_side_columns(blocks: List[TemplateBlock], left_margin: float
     flush(region)
 
 
-def _merge_row_fragments(blocks: List[TemplateBlock], column_split: Optional[float] = None) -> List[TemplateBlock]:
+def _merge_row_fragments(blocks: list[TemplateBlock], column_split: float | None = None) -> list[TemplateBlock]:
     """Joins the text fragments of one visual row (same band, same column)
     into a single line: "\t" between fragments and a left tab stop at each
     later fragment's own x. _split_line_by_column_gap cuts a row at every
@@ -670,7 +671,7 @@ def _merge_row_fragments(blocks: List[TemplateBlock], column_split: Optional[flo
             and (block.alignment is None or at_split(block))
         )
 
-    merged: List[TemplateBlock] = []
+    merged: list[TemplateBlock] = []
     for block in blocks:
         prev = merged[-1] if merged else None
         if (
@@ -714,7 +715,7 @@ def _next_word_fits(line: TemplateBlock, next_line: TemplateBlock, right_edge: f
     return line.bbox[2] + char_width * (1 + len(first_word)) <= right_edge
 
 
-def _merge_wrapped_lines(blocks: List[TemplateBlock], right_edge: float) -> List[TemplateBlock]:
+def _merge_wrapped_lines(blocks: list[TemplateBlock], right_edge: float) -> list[TemplateBlock]:
     """Re-joins a paragraph that the PDF wrapped over several lines -- each
     line was its own block, so a longer fake value in line 1 wrapped IN THE
     .DOCX onto an extra line of its own and pushed everything below down a
@@ -734,8 +735,8 @@ def _merge_wrapped_lines(blocks: List[TemplateBlock], right_edge: float) -> List
             and block.right_tab_stop_pt is None and block.alignment is None
         )
 
-    merged: List[TemplateBlock] = []
-    last_line: Optional[TemplateBlock] = None  # the previous block's LAST line, for the wrap test
+    merged: list[TemplateBlock] = []
+    last_line: TemplateBlock | None = None  # the previous block's LAST line, for the wrap test
     for block in blocks:
         prev = merged[-1] if merged else None
         if (
@@ -764,7 +765,7 @@ def _merge_wrapped_lines(blocks: List[TemplateBlock], right_edge: float) -> List
 _DUPLICATE_BAR_TOLERANCE_PT = 1.0
 
 
-def _collect_blank_bars(page: Any) -> List[Dict[str, float]]:
+def _collect_blank_bars(page: Any) -> list[dict[str, float]]:
     """Fill-in-the-blank underlines in a real form are drawn as thin filled
     vector rectangles (pdfplumber `page.rects`) OR as true zero-height
     vector line segments (`page.lines`) -- pdfplumber's word/line
@@ -791,7 +792,7 @@ def _collect_blank_bars(page: Any) -> List[Dict[str, float]]:
     # One visual rule is sometimes drawn twice -- a thin rect AND a line
     # segment on top of it (LibreOffice does this for a paragraph border) --
     # which produced two standalone blank lines for one rule. Keep one.
-    unique: List[Dict[str, float]] = []
+    unique: list[dict[str, float]] = []
     for bar in bars:
         if not any(
             abs(bar["x0"] - u["x0"]) <= _DUPLICATE_BAR_TOLERANCE_PT and abs(bar["x1"] - u["x1"]) <= _DUPLICATE_BAR_TOLERANCE_PT
@@ -811,20 +812,20 @@ _CHECKBOX_MAX_SIDE_DIFF_PT = 1.5
 _CHECKBOX_MARK_CHARS = {"x", "X", "\u00d7", "v", "V", "\u2713", "\u2714", "\u2715", "\u2716", "\u2717", "\u2718"}
 
 
-def _inside(inner: Dict[str, float], outer: Dict[str, float], tolerance: float = 1.0) -> bool:
+def _inside(inner: dict[str, float], outer: dict[str, float], tolerance: float = 1.0) -> bool:
     return (
         inner["x0"] >= outer["x0"] - tolerance and inner["x1"] <= outer["x1"] + tolerance
         and inner["top"] >= outer["top"] - tolerance and inner["bottom"] <= outer["bottom"] + tolerance
     )
 
 
-def _same_bbox(a: Dict[str, float], b: Dict[str, float], tolerance: float = 1.0) -> bool:
+def _same_bbox(a: dict[str, float], b: dict[str, float], tolerance: float = 1.0) -> bool:
     return all(abs(a[key] - b[key]) <= tolerance for key in ("x0", "x1", "top", "bottom"))
 
 
 def _collect_checkbox_words(
-    page: Any, words: List[Dict[str, Any]], exclude_bboxes: List[tuple], font_size: float
-) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    page: Any, words: list[dict[str, Any]], exclude_bboxes: list[tuple], font_size: float
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Checkboxes are drawn, not typed -- pdfplumber's word extraction never
     sees them, and the schema had no way to represent one, so a form's
     "☐ Male ☐ Female" came out as "Male Female". Each checkbox rect becomes
@@ -853,7 +854,7 @@ def _collect_checkbox_words(
     # mark drawn as its own inner rect) is seen after its outer box and
     # marks it checked instead of becoming a second checkbox.
     candidates.sort(key=lambda b: (b["x1"] - b["x0"]) * (b["bottom"] - b["top"]), reverse=True)
-    boxes: List[Dict[str, Any]] = []
+    boxes: list[dict[str, Any]] = []
     for candidate in candidates:
         outer = next((box for box in boxes if _inside(candidate, box)), None)
         if outer is not None:
@@ -978,7 +979,7 @@ def _point_in_bbox(x: float, y: float, bbox: tuple) -> bool:
 _TABLE_BAR_TOLERANCE_PT = 2.0
 
 
-def _bar_in_bbox(bar: Dict[str, float], bbox: tuple) -> bool:
+def _bar_in_bbox(bar: dict[str, float], bbox: tuple) -> bool:
     x0, top, x1, bottom = bbox
     t = _TABLE_BAR_TOLERANCE_PT
     center_x = (bar["x0"] + bar["x1"]) / 2
@@ -1004,7 +1005,7 @@ def _bar_in_bbox(bar: Dict[str, float], bbox: tuple) -> bool:
 _COLUMN_GAP_MIN_PT = 50.0
 
 
-def _gap_has_blank_bar(gap_x0: float, gap_x1: float, band_top: float, band_bottom: float, blank_bars: List[Dict[str, float]]) -> bool:
+def _gap_has_blank_bar(gap_x0: float, gap_x1: float, band_top: float, band_bottom: float, blank_bars: list[dict[str, float]]) -> bool:
     """True if a fill-in-the-blank underline (see _collect_blank_bars)
     already fills this horizontal gap on this row -- a real form's
     compound line ("«___» ________ 20__ г.        _____") can have gaps
@@ -1017,13 +1018,13 @@ def _gap_has_blank_bar(gap_x0: float, gap_x1: float, band_top: float, band_botto
 
 
 def _split_line_by_column_gap(
-    line: List[Dict[str, Any]], blank_bars: List[Dict[str, float]]
-) -> List[List[Dict[str, Any]]]:
+    line: list[dict[str, Any]], blank_bars: list[dict[str, float]]
+) -> list[list[dict[str, Any]]]:
     ordered = sorted(line, key=lambda w: w["x0"])
     band_top = min(w["top"] for w in line)
     band_bottom = max(w["bottom"] for w in line)
-    fragments: List[List[Dict[str, Any]]] = []
-    current: List[Dict[str, Any]] = []
+    fragments: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
     prev_x1 = None
     for word in ordered:
         if (
@@ -1044,8 +1045,8 @@ def _split_line_by_column_gap(
 
 
 def _group_words_into_lines(
-    words: List[Dict[str, Any]], blank_bars: List[Dict[str, float]]
-) -> List[List[Dict[str, Any]]]:
+    words: list[dict[str, Any]], blank_bars: list[dict[str, float]]
+) -> list[list[dict[str, Any]]]:
     """Cluster words into lines by y-proximity, then left-to-right within a
     line -- pdfplumber gives individual words, not lines, when font metadata
     (needed for the heading heuristic below) is requested. A y-band whose
@@ -1054,10 +1055,10 @@ def _group_words_into_lines(
     than joined into one garbled string, unless a fill-in-the-blank
     underline already accounts for the gap (_gap_has_blank_bar)."""
     ordered = sorted(words, key=lambda w: (round(w["top"], 1), w["x0"]))
-    y_bands: List[List[Dict[str, Any]]] = []
-    current: List[Dict[str, Any]] = []
-    band_top: Optional[float] = None
-    band_bottom: Optional[float] = None
+    y_bands: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    band_top: float | None = None
+    band_bottom: float | None = None
     for word in ordered:
         # A word belongs to the current line when it's within tolerance of
         # the line's FIRST word's top, or its vertical center falls inside
@@ -1078,18 +1079,18 @@ def _group_words_into_lines(
     if current:
         y_bands.append(current)
 
-    lines: List[List[Dict[str, Any]]] = []
+    lines: list[list[dict[str, Any]]] = []
     for band in y_bands:
         lines.extend(_split_line_by_column_gap(band, blank_bars))
     return lines
 
 
-def _modal_body_size(words: List[Dict[str, Any]]) -> float:
+def _modal_body_size(words: list[dict[str, Any]]) -> float:
     sizes = Counter(round(w["size"], 1) for w in words)
     return sizes.most_common(1)[0][0] if sizes else 11.0
 
 
-def _is_heading_line(line: List[Dict[str, Any]], modal_size: float) -> bool:
+def _is_heading_line(line: list[dict[str, Any]], modal_size: float) -> bool:
     """A larger-than-body line is a heading regardless of weight; a bold
     line only counts if it's at least body-sized -- bold alone (without the
     size check) misclassified small bold field labels ("Дата:", "ФИО:"),
@@ -1105,14 +1106,14 @@ _CHECKBOX_GLYPHS = ("\u2610", "\u2612")
 _CHECKBOX_TAB_GAP_PT = 6.0  # clearly wider than a word space (~3pt at 11pt)
 
 
-def _line_text_and_tab_stops(line: List[Dict[str, Any]]) -> Tuple[str, Optional[List[float]]]:
+def _line_text_and_tab_stops(line: list[dict[str, Any]]) -> tuple[str, list[float] | None]:
     """The line's words joined by spaces -- except that a wide gap before
     a checkbox glyph becomes a tab, with a left tab stop at that
     checkbox's own x (PDF points from the page's left edge), so a form
     row's options keep their source columns."""
     ordered = sorted(line, key=lambda w: w["x0"])
-    parts: List[str] = []
-    stops: List[float] = []
+    parts: list[str] = []
+    stops: list[float] = []
     for i, word in enumerate(ordered):
         if i:
             gap = word["x0"] - ordered[i - 1]["x1"]
@@ -1126,7 +1127,7 @@ def _line_text_and_tab_stops(line: List[Dict[str, Any]]) -> Tuple[str, Optional[
 
 
 def _line_to_block(
-    line: List[Dict[str, Any]], page_index: int, modal_size: float, left_margin: float, right_edge: float
+    line: list[dict[str, Any]], page_index: int, modal_size: float, left_margin: float, right_edge: float
 ) -> TemplateBlock:
     text, tab_stops_pt = _line_text_and_tab_stops(line)
     x0 = min(w["x0"] for w in line)
@@ -1163,8 +1164,8 @@ def _line_to_block(
 
 
 def _merge_same_row_right_aligned_pairs(
-    blocks: List[TemplateBlock], column_split: Optional[float] = None
-) -> List[TemplateBlock]:
+    blocks: list[TemplateBlock], column_split: float | None = None
+) -> list[TemplateBlock]:
     """A label-left/date-or-location-right line (a resume's "JSC GREENATOM
     ... Moscow, Russia", or "Senior MLE ... July 2024 - August 2026")
     lands in pdfplumber's word extraction as two unrelated same-y-band
@@ -1188,7 +1189,7 @@ def _merge_same_row_right_aligned_pairs(
     repeats over many rows, and none of THOSE rows' right fragments are
     individually flagged right-aligned to begin with, so this narrow
     trigger doesn't fire on it."""
-    merged: List[TemplateBlock] = []
+    merged: list[TemplateBlock] = []
     skip_next = False
     for i, block in enumerate(blocks):
         if skip_next:
@@ -1252,7 +1253,7 @@ def _classify_table_border_style(page: Any, table: Any) -> TableBorderStyle:
     return "full"  # both present, or vertical-only (degenerate, see docstring)
 
 
-def _table_column_widths_pt(table: Any) -> Optional[List[float]]:
+def _table_column_widths_pt(table: Any) -> list[float] | None:
     """Each column's real width in the source PDF, from pdfplumber's own
     detected column boundaries (table.columns, each a CellGroup whose bbox
     spans every cell actually placed in that column) -- without this,
@@ -1273,7 +1274,7 @@ def _table_column_widths_pt(table: Any) -> Optional[List[float]]:
         return None
 
 
-def _table_row_heights_pt(table: Any) -> Optional[List[float]]:
+def _table_row_heights_pt(table: Any) -> list[float] | None:
     """Each row's real height in the source PDF, from pdfplumber's own
     detected row boundaries (table.rows, each a CellGroup spanning that
     row's cells) -- the row counterpart of _table_column_widths_pt."""
@@ -1288,7 +1289,7 @@ def _table_row_heights_pt(table: Any) -> Optional[List[float]]:
         return None
 
 
-def _table_border_width_pt(page: Any, table: Any) -> Optional[float]:
+def _table_border_width_pt(page: Any, table: Any) -> float | None:
     """The table's most common rule thickness: stroked lines' linewidth,
     or the short side of thin filled rects (how some producers draw rules)."""
     cropped = page.crop(table.bbox)
@@ -1300,7 +1301,7 @@ def _table_border_width_pt(page: Any, table: Any) -> Optional[float]:
     return _modal(widths)
 
 
-def _table_header_bold(page: Any, table: Any) -> Optional[bool]:
+def _table_header_bold(page: Any, table: Any) -> bool | None:
     """Whether most words in the table's first row use a bold font."""
     rows = table.rows
     if not rows:
@@ -1316,7 +1317,7 @@ def _table_header_bold(page: Any, table: Any) -> Optional[bool]:
     return bold * 2 > len(words)
 
 
-def _table_font_size_pt(page: Any, table: Any) -> Optional[float]:
+def _table_font_size_pt(page: Any, table: Any) -> float | None:
     """This table's own modal font size, from the real words inside its
     bbox -- a real form/receipt routinely sets a table's text noticeably
     smaller than the surrounding body text (e.g. 6-8pt vs 11-12pt) to
@@ -1332,7 +1333,7 @@ def _table_font_size_pt(page: Any, table: Any) -> Optional[float]:
 
 def _table_to_block(table: Any, page_index: int, page: Any) -> TemplateBlock:
     extracted = table.extract() or []
-    rows: List[List[TemplateTableCell]] = []
+    rows: list[list[TemplateTableCell]] = []
     for row_index, row in enumerate(extracted):
         cells = [TemplateTableCell(text=(cell or ""), is_header=(row_index == 0)) for cell in row]
         rows.append(cells)
@@ -1350,7 +1351,7 @@ def _table_to_block(table: Any, page_index: int, page: Any) -> TemplateBlock:
     )
 
 
-def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
+def extract_page_blocks(page: Any, page_index: int) -> list[TemplateBlock]:
     """Words -> lines -> paragraph/heading blocks (heading heuristic: a
     line's max font size >= 1.3x the page's modal body size, or bold);
     tables via page.find_tables() (a known limitation: this misfires on
@@ -1408,7 +1409,7 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
     # form's compound line rendering as 3 stray extra blank lines
     # underneath it looked far worse than one wider-than-real blank.
     attached_bar_indices: set = set()
-    standalone_blanks: List[TemplateBlock] = []
+    standalone_blanks: list[TemplateBlock] = []
     for block in line_blocks:
         candidates = [
             i for i, bar in enumerate(blank_bars)
@@ -1441,7 +1442,7 @@ def extract_page_blocks(page: Any, page_index: int) -> List[TemplateBlock]:
             )
         )
 
-    entries: List[tuple] = []  # (top, TemplateBlock)
+    entries: list[tuple] = []  # (top, TemplateBlock)
     for block in line_blocks:
         entries.append((block.bbox[1], block))
     for block in standalone_blanks:

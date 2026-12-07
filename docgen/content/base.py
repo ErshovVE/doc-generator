@@ -11,8 +11,9 @@ was generated.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import List, Literal, Optional, Tuple
+import builtins
+from dataclasses import dataclass
+from typing import Literal
 
 BlockType = Literal["heading", "paragraph", "table", "image", "list"]
 
@@ -25,20 +26,20 @@ class TableCellContent:
     is_header: bool = False
     # a cell can hold a small table instead of text (nested_table set) --
     # when set, `text` is ignored by the builder.
-    nested_table: Optional[TableContent] = None
+    nested_table: TableContent | None = None
 
 
 @dataclass
 class TableContent:
-    rows: List[List[TableCellContent]]
-    caption: Optional[str] = None
+    rows: list[list[TableCellContent]]
+    caption: str | None = None
     # Forces docgen/builder.py::_render_table's border pattern to one of
     # "none"/"full"/"horizontal_only" instead of sampling one via
     # StyleSampler -- set by docgen/fill/pipeline.py when the table came
     # from an extracted TemplateBlock with a classified border style; left
     # None (the default) for every table docgen.generate/synthetic_table.py
     # builds from scratch, which keeps today's fully-random behavior.
-    border_style: Optional[str] = None
+    border_style: str | None = None
     # Each column's real width (PDF points), from docgen/extract/pdf_layout.py's
     # own extracted column boundaries -- set the same way border_style is,
     # for the same reason: without it, docgen/builder.py had no way to size
@@ -47,21 +48,21 @@ class TableContent:
     # many lines and inflate the whole table's rendered height. None (the
     # default) for every table docgen.generate/synthetic_table.py builds
     # from scratch, which keeps today's even-split behavior there.
-    column_widths_pt: Optional[List[float]] = None
+    column_widths_pt: list[float] | None = None
     # This table's own modal font size (PDF points) -- see
     # docgen/extract/schema.py's matching field for why a table's real
     # font size (routinely smaller than the surrounding body text) has to
     # be reproduced, not left to the sampler's normal body font size.
-    font_size_pt: Optional[float] = None
+    font_size_pt: float | None = None
     # Each row's real minimum height (PDF points) -- see
     # docgen/extract/schema.py's table_row_heights_pt. None keeps the
     # builder's normal auto-height rows.
-    row_heights_pt: Optional[List[float]] = None
+    row_heights_pt: list[float] | None = None
     # Whether the header row is bold in the source (see docgen/extract/
     # schema.py's table_header_bold); None falls back to the style config.
-    header_bold: Optional[bool] = None
+    header_bold: bool | None = None
     # The source's rule thickness (points); None lets the sampler pick.
-    border_width_pt: Optional[float] = None
+    border_width_pt: float | None = None
 
 
 @dataclass(frozen=True)
@@ -73,9 +74,9 @@ class PageGeometry:
 
     orientation: str  # "portrait" | "landscape"
     size_name: str  # a docgen.oxml_extras page size: A4, A3, A5, Letter, Legal
-    margins_cm: Tuple[float, float, float, float]  # top, bottom, left, right
+    margins_cm: tuple[float, float, float, float]  # top, bottom, left, right
 
-    def same_paper(self, other: "PageGeometry") -> bool:
+    def same_paper(self, other: PageGeometry) -> bool:
         """Whether both fit one section without a break -- margins alone
         don't force a new section (the first page's margins apply)."""
         return self.orientation == other.orientation and self.size_name == other.size_name
@@ -85,29 +86,29 @@ class PageGeometry:
 class ImageContent:
     source_url: str
     alt_text: str = ""
-    data: Optional[bytes] = None
+    data: bytes | None = None
 
 
 @dataclass
 class ListContent:
-    items: List[str]
+    items: list[str]
     ordered: bool = False
 
 
 @dataclass
 class ContentBlock:
     type: BlockType
-    text: Optional[str] = None
+    text: str | None = None
     level: int = 1
-    table: Optional[TableContent] = None
-    image: Optional[ImageContent] = None
-    list: Optional[ListContent] = None
+    table: TableContent | None = None
+    image: ImageContent | None = None
+    list: ListContent | None = None
     # short language code (e.g. "en", "ru") the block's text was generated
     # in -- set by the content source, consumed by docgen/stats.py to break
     # counts down per language. None when a source doesn't know/care (kept
     # optional rather than defaulting to a fake language so stats can
     # report it honestly as "unknown").
-    language: Optional[str] = None
+    language: str | None = None
     # Real text styling carried over from an extracted TemplateBlock (see
     # docgen/extract/schema.py's matching fields) -- set only by
     # docgen/fill/pipeline.py for a heading/paragraph/list block that came
@@ -116,27 +117,27 @@ class ContentBlock:
     # not None instead of sampling that axis from StyleSampler, so a filled
     # document reproduces its source's actual font/size/color/weight
     # rather than a generic fallback.
-    font_name: Optional[str] = None
-    font_size_pt: Optional[float] = None
-    bold: Optional[bool] = None
-    italic: Optional[bool] = None
-    color_rgb: Optional[Tuple[int, int, int]] = None
+    font_name: str | None = None
+    font_size_pt: float | None = None
+    bold: bool | None = None
+    italic: bool | None = None
+    color_rgb: tuple[int, int, int] | None = None
     # Same idea, for the two structural facts an extracted form/letter needs
     # that aren't a font axis: "left"/"center"/"right" alignment (None
     # leaves it to StyleSampler, same as today), and the width (points) of
     # a fill-in blank to render as an underlined run of spaces after this
     # block's text (or as the block's whole content, for a standalone blank
     # line with no label) -- see docgen/extract/schema.py's matching fields.
-    alignment: Optional[str] = None
-    trailing_blank_width_pt: Optional[float] = None
+    alignment: str | None = None
+    trailing_blank_width_pt: float | None = None
     # Real left-indent (points), for a block indented into the page
     # without being right-aligned/centered -- always None alongside a set
     # `alignment` (docgen/extract/pdf_layout.py::_detect_left_indent never
     # sets both at once).
-    left_indent_pt: Optional[float] = None
+    left_indent_pt: float | None = None
     # Real vertical gap above this block (points), beyond a normal single-
     # line advance -- see docgen/extract/schema.py's matching field.
-    space_before_pt: Optional[float] = None
+    space_before_pt: float | None = None
     # None (default): render in the normal top-to-bottom flow, exactly as
     # today. A non-None value groups this block with every other
     # contiguous block sharing the same non-None column AND the same
@@ -147,7 +148,7 @@ class ContentBlock:
     # (see the "Known limitations" section of the compare-fill skill): set
     # by docgen/fill/pipeline.py from the extracted TemplateBlock.column,
     # or directly by a hand-built ContentBlock list.
-    column: Optional[int] = None
+    column: int | None = None
     # Which source page this block came from (docgen/extract/schema.py's
     # TemplateBlock.page_index, carried through by docgen/fill/pipeline.py).
     # Only consulted by the column-grouping check above -- two blocks with
@@ -156,26 +157,26 @@ class ContentBlock:
     # into one). None for docgen.generate's from-scratch content, which has
     # no page concept; two None values are treated as "same page" so
     # unset-everywhere content keeps today's behavior.
-    page_index: Optional[int] = None
+    page_index: int | None = None
     # PDF points from the page's left edge for a right-flush tab stop,
     # when `text` already contains a literal "\t" -- see
     # docgen/extract/schema.py's matching field for why this exists (a
     # same-row label-left/date-or-location-right line pdfplumber's own
     # extraction always sees as two unrelated fragments).
-    right_tab_stop_pt: Optional[float] = None
+    right_tab_stop_pt: float | None = None
     # Where this block's column starts (PDF points from the page's left
     # edge), for a block pdf_layout.py placed in a side-by-side column --
     # see docgen/extract/schema.py's matching field. Used by
     # docgen/builder.py::_render_column_group to size the layout table.
-    column_x0_pt: Optional[float] = None
+    column_x0_pt: float | None = None
     # Left tab stops (PDF points from the page's left edge) for the "\t"s
     # in `text` -- see docgen/extract/schema.py's matching field.
-    tab_stops_pt: Optional[List[float]] = None
+    tab_stops_pt: builtins.list[float] | None = None
     # For an image block filled from an extracted template: the source
     # picture's (width, height) in points -- the builder inserts the
     # picture (or, with no image bytes, a same-size placeholder) at exactly
     # this size, so the page keeps the source's layout around it.
-    image_size_pt: Optional[Tuple[float, float]] = None
+    image_size_pt: tuple[float, float] | None = None
     # Exact line height (points) -- see docgen/extract/schema.py's
     # matching field. None keeps the style config's line spacing.
-    line_pitch_pt: Optional[float] = None
+    line_pitch_pt: float | None = None

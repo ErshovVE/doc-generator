@@ -9,7 +9,8 @@
 from __future__ import annotations
 
 import math
-from typing import AbstractSet, Dict, Mapping, Optional, Tuple
+from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 
 import numpy as np
 
@@ -19,7 +20,7 @@ from .targets import Targets
 # en. Замерено на 757 страницах разведки (docs/BALANCER.md, этап 0):
 # ширина рамки строки из pdfium / (число символов × кегль), рендер -- Docker,
 # LibreOffice. У кириллицы символ шире латиницы на 10-20 %.
-EM_PER_CHAR: Dict[Tuple[str, str], float] = {
+EM_PER_CHAR: dict[tuple[str, str], float] = {
     ("Carlito", "regular"): 0.478, ("Carlito", "italic"): 0.501,
     ("Carlito", "bold"): 0.491, ("Carlito", "bold_italic"): 0.516,
     ("Liberation Mono", "regular"): 0.608, ("Liberation Mono", "italic"): 0.608,
@@ -126,7 +127,7 @@ def max_chars(
     style: str,
     size: float,
     width_pt: float,
-    widths: Mapping[Tuple[str, str], float] = EM_PER_CHAR,
+    widths: Mapping[tuple[str, str], float] = EM_PER_CHAR,
 ) -> int:
     em = widths.get((font, style), DEFAULT_EM_PER_CHAR)
     return math.floor(width_pt * FIT_SAFETY / (em * size))
@@ -139,8 +140,8 @@ def _bin_start(label: str) -> int:
 def feasibility_mask(
     targets: Targets,
     max_page: str,
-    widths: Mapping[Tuple[str, str], float] = EM_PER_CHAR,
-    styles: Optional[Mapping[str, AbstractSet[str]]] = None,
+    widths: Mapping[tuple[str, str], float] = EM_PER_CHAR,
+    styles: Mapping[str, AbstractSet[str]] | None = None,
 ) -> np.ndarray:
     """bool[font, style, size, length]: True -- в бин длины попадает хотя бы
     одна строка, которая влезает (начало бина <= максимума символов).

@@ -19,7 +19,7 @@ from __future__ import annotations
 import base64
 import io
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 from ..extract.llm_clients import build_default_client_and_model
 
@@ -49,7 +49,7 @@ _JUDGE_PROMPT = (
 _JUDGE_MAX_DIMENSION_PX = 1568
 
 
-def _image_block(png_path: Path, max_dimension: int = _JUDGE_MAX_DIMENSION_PX) -> Dict[str, Any]:
+def _image_block(png_path: Path, max_dimension: int = _JUDGE_MAX_DIMENSION_PX) -> dict[str, Any]:
     from PIL import Image
 
     with Image.open(png_path) as source:

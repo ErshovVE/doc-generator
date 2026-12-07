@@ -13,8 +13,8 @@ balancer.pages_per_batch страниц (по высоте строк); оста
 from __future__ import annotations
 
 import random
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -44,7 +44,7 @@ def estimate_width_pt(text: str, spec: LineSpec) -> float:
     return len(text) * EM_PER_CHAR.get((spec.font, spec.style), DEFAULT_EM_PER_CHAR) * spec.size
 
 
-def page_class(width_pt: float, max_page: str) -> Optional[Tuple[str, str]]:
+def page_class(width_pt: float, max_page: str) -> tuple[str, str] | None:
     """Наименьший лист, где строка помещается с запасом; None -- нигде."""
     allowed = [c for c in _PAGE_CLASSES if max_page == "A3" or c[0] == "A4"]
     for size, orientation, page_mm in allowed:
@@ -54,7 +54,7 @@ def page_class(width_pt: float, max_page: str) -> Optional[Tuple[str, str]]:
     return (size, orientation) if width_pt <= (page_mm - 2 * MIN_MARGIN_MM) * _PT_PER_MM else None
 
 
-def _add_line(doc, spec: LineSpec, text: str, color: Tuple[int, int, int], rng: random.Random) -> None:
+def _add_line(doc, spec: LineSpec, text: str, color: tuple[int, int, int], rng: random.Random) -> None:
     paragraph = doc.add_paragraph()
     fmt = paragraph.paragraph_format
     fmt.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -75,7 +75,7 @@ def _line_height_pt(spec: LineSpec) -> float:
     return spec.size * _LINE_HEIGHT + max(_SPACE_AFTER_PT)
 
 
-def fit_pages(lines: Sequence[Tuple[LineSpec, str]], sheet: Tuple[str, str], max_pages: int) -> int:
+def fit_pages(lines: Sequence[tuple[LineSpec, str]], sheet: tuple[str, str], max_pages: int) -> int:
     """Сколько первых строк влезает в max_pages листов sheet (с запасом по высоте)."""
     page_pt = (_PAGE_HEIGHT_MM[sheet] - 2 * MIN_MARGIN_MM) * _PT_PER_MM
     used, pages = 0.0, 1
@@ -89,9 +89,9 @@ def fit_pages(lines: Sequence[Tuple[LineSpec, str]], sheet: Tuple[str, str], max
     return len(lines)
 
 
-def build_line_docs(lines: Sequence[Tuple[LineSpec, str]], out_dir: Path, batch: int, max_page: str,
-                    palette: Sequence[Tuple[int, int, int]], rng: random.Random,
-                    max_pages: int) -> Tuple[List[Path], int, int]:
+def build_line_docs(lines: Sequence[tuple[LineSpec, str]], out_dir: Path, batch: int, max_page: str,
+                    palette: Sequence[tuple[int, int, int]], rng: random.Random,
+                    max_pages: int) -> tuple[list[Path], int, int]:
     """Один docx на пакет. (пути, строк не влезло по ширине, строк не влезло в max_pages)."""
     sheet = ("A3", "landscape") if max_page == "A3" else ("A4", "landscape")
     fitting = [(spec, text) for spec, text in lines if page_class(estimate_width_pt(text, spec), max_page)]

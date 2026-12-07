@@ -10,7 +10,7 @@ none -- строка из чисел и знаков (даты, номера, с
 from __future__ import annotations
 
 import random
-from typing import Dict, List, Optional, Sequence
+from collections.abc import Sequence
 
 from faker import Faker
 
@@ -45,14 +45,14 @@ _WORD_SAMPLE = 300
 class TextSource:
     """Поток слов Faker по языкам; воспроизводим при заданном seed."""
 
-    def __init__(self, seed: Optional[int]):
-        self._fakers: Dict[str, Faker] = {}
+    def __init__(self, seed: int | None):
+        self._fakers: dict[str, Faker] = {}
         for lang, locale in _LOCALES.items():
             faker = Faker(locale)
             faker.seed_instance(seed)
             self._fakers[lang] = faker
 
-    def words(self, lang: str, n: int) -> List[str]:
+    def words(self, lang: str, n: int) -> list[str]:
         return self._fakers[lang].words(n)
 
 
@@ -61,7 +61,7 @@ def _number(digits: int, rng: random.Random) -> str:
     return first + "".join(str(rng.randint(0, 9)) for _ in range(digits - 1))
 
 
-def _fit_words(words: Sequence[str], lo: int, hi: int, target: int) -> Optional[List[str]]:
+def _fit_words(words: Sequence[str], lo: int, hi: int, target: int) -> list[str] | None:
     """Префикс слов с длиной (через пробел) в [lo, hi], ближайший к target."""
     best, length = None, -1
     for k, word in enumerate(words, start=1):
@@ -73,7 +73,7 @@ def _fit_words(words: Sequence[str], lo: int, hi: int, target: int) -> Optional[
     return best
 
 
-def rare_word(char: str, lang: str, source: TextSource, rng: random.Random) -> Optional[str]:
+def rare_word(char: str, lang: str, source: TextSource, rng: random.Random) -> str | None:
     """Слово с символом char: из выборки Faker или запасного списка; заглавная
     буква -- слово, которое с неё начинается."""
     lower = char.lower()
@@ -96,8 +96,8 @@ def _leader_reserve(spec: LineSpec, rng: random.Random) -> int:
     return rng.randint(lo, max(lo, min(LEADER_MAX, 2 * spec.length[1] // 3)))
 
 
-def _base_words(spec: LineSpec, source: TextSource, rng: random.Random, number: Optional[str]) -> List[str]:
-    lo, hi = spec.length
+def _base_words(spec: LineSpec, source: TextSource, rng: random.Random, number: str | None) -> list[str]:
+    _lo, hi = spec.length
     words = source.words(spec.lang, hi // 3 + 4) if hi > 2 else rng.sample(_SHORT[spec.lang], 3)
     if rng.random() < 0.5:
         words[0] = words[0].capitalize()
@@ -109,7 +109,7 @@ def _base_words(spec: LineSpec, source: TextSource, rng: random.Random, number: 
     return words
 
 
-def _letters_line(spec: LineSpec, source: TextSource, rng: random.Random) -> Optional[str]:
+def _letters_line(spec: LineSpec, source: TextSource, rng: random.Random) -> str | None:
     lo, hi = spec.length
     reserve = _mark_reserve(spec) + _leader_reserve(spec, rng)
     target = rng.randint(lo, hi) - reserve
@@ -141,7 +141,7 @@ def _numeric_line(spec: LineSpec, digit_shares: Sequence[float], rng: random.Ran
     target = rng.randint(lo, hi) - reserve
     lo = max(1, lo - reserve)
     digits_pool = list(range(1, len(digit_shares) + 1))
-    numbers: List[str] = []
+    numbers: list[str] = []
     used = 0
     while True:
         room = target - used - (1 if numbers else 0)
@@ -161,7 +161,7 @@ _ATTEMPTS = 8
 
 
 def make_text(spec: LineSpec, source: TextSource, digit_shares: Sequence[float],
-              rng: random.Random) -> Optional[str]:
+              rng: random.Random) -> str | None:
     """Текст строки или None, если под спецификацию не собрать (редко: очень
     короткий бин с длинными словами). Каждая попытка -- с новой целевой длиной."""
     lo, hi = spec.length

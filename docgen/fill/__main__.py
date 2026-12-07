@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import List, Optional
 
 from ..builder import build_docx
 from ..style import StyleSampler, fill_style_config
@@ -24,9 +23,9 @@ from .pipeline import (
 def _fill_one_document(
     template_path: Path,
     index: int,
-    doc_seed: Optional[int],
+    doc_seed: int | None,
     locale: str,
-    local_image_dirs: List[str],
+    local_image_dirs: list[str],
     out_dir: Path,
 ) -> str:
     doc = load_template(template_path)

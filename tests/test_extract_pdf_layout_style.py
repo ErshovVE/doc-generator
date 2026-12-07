@@ -296,7 +296,7 @@ def test_extract_page_blocks_merges_multiple_same_row_blanks_into_one():
         {"x0": 367.0, "x1": 552.9, "top": 664.8, "bottom": 665.3},
     ]
     page = SimpleNamespace(
-        find_tables=lambda: [],
+        find_tables=list,
         extract_words=lambda extra_attrs=None: words,
         images=[],
         rects=rects,
@@ -363,7 +363,7 @@ def test_extract_page_blocks_rejects_a_bar_that_starts_before_the_line_begins():
         {"x0": 302.6, "x1": 552.9, "top": 189.4, "bottom": 189.9},
     ]
     page = SimpleNamespace(
-        find_tables=lambda: [],
+        find_tables=list,
         extract_words=lambda extra_attrs=None: words,
         images=[],
         rects=rects,
@@ -395,7 +395,7 @@ def test_extract_page_blocks_indents_a_standalone_blank_under_an_indented_label(
         {"x0": 302.6, "x1": 552.9, "top": 664.8, "bottom": 665.3},
     ]
     page = SimpleNamespace(
-        find_tables=lambda: [],
+        find_tables=list,
         extract_words=lambda extra_attrs=None: words,
         images=[],
         rects=rects,
@@ -425,7 +425,7 @@ def test_extract_page_blocks_merges_a_same_row_right_aligned_label_pair():
         {"text": "Russia", "x0": 527.0, "x1": 552.9, "top": 100.0, "bottom": 112.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
     ]
     page = SimpleNamespace(
-        find_tables=lambda: [],
+        find_tables=list,
         extract_words=lambda extra_attrs=None: words,
         images=[],
         rects=[],
@@ -462,7 +462,7 @@ def test_extract_page_blocks_does_not_merge_two_left_aligned_lines():
         {"text": "wide", "x0": 56.6, "x1": 552.9, "top": 130.0, "bottom": 142.0, "size": 12.0, "fontname": "TimesNewRomanPSMT", "non_stroking_color": (0.0,)},
     ]
     page = SimpleNamespace(
-        find_tables=lambda: [],
+        find_tables=list,
         extract_words=lambda extra_attrs=None: words,
         images=[],
         rects=[],
@@ -551,7 +551,7 @@ def _checkbox_page(rects, words, lines=(), curves=()):
     from types import SimpleNamespace
 
     return SimpleNamespace(
-        find_tables=lambda: [],
+        find_tables=list,
         extract_words=lambda extra_attrs=None: list(words),
         images=[], rects=list(rects), lines=list(lines), curves=list(curves),
     )
@@ -618,8 +618,8 @@ def test_small_square_inside_a_table_is_not_a_checkbox(monkeypatch):
 
 def test_fill_rerolls_checkbox_state():
     from docgen.extract.classify import classify_text
-    from docgen.fill.pipeline import fill_template
     from docgen.extract.schema import TemplateDocument
+    from docgen.fill.pipeline import fill_template
 
     text = " ".join(["☐"] * 40)
     doc = TemplateDocument(
@@ -702,7 +702,7 @@ def _column_page(word_rows):
     from types import SimpleNamespace
 
     words = [_plain_word(text, x0, x1, top, top + 11.0) for text, x0, x1, top in word_rows]
-    return SimpleNamespace(find_tables=lambda: [], extract_words=lambda extra_attrs=None: words,
+    return SimpleNamespace(find_tables=list, extract_words=lambda extra_attrs=None: words,
                            images=[], rects=[], lines=[], curves=[])
 
 

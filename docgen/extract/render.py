@@ -10,7 +10,6 @@ expose that control.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Optional, Tuple
 
 import pypdfium2 as pdfium
 from PIL import Image
@@ -18,7 +17,7 @@ from PIL import Image
 from .schema import TemplatePage
 
 
-def render_pages(pdf_path: Path, out_dir: Optional[Path], dpi: int = 200) -> Tuple[List[TemplatePage], List[Image.Image]]:
+def render_pages(pdf_path: Path, out_dir: Path | None, dpi: int = 200) -> tuple[list[TemplatePage], list[Image.Image]]:
     """Rasterize every page to a PIL Image (always, in memory -- the
     pipeline needs these for the vision-backend fallback on pages with no
     text layer, regardless of whether --save-renders was passed) and,
@@ -27,8 +26,8 @@ def render_pages(pdf_path: Path, out_dir: Optional[Path], dpi: int = 200) -> Tup
     Returns (pages, images) -- same length and order, images[i] is the
     in-memory rasterization backing pages[i]."""
     pdf = pdfium.PdfDocument(str(pdf_path))
-    pages: List[TemplatePage] = []
-    images: List[Image.Image] = []
+    pages: list[TemplatePage] = []
+    images: list[Image.Image] = []
     try:
         if out_dir is not None:
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -40,7 +39,7 @@ def render_pages(pdf_path: Path, out_dir: Optional[Path], dpi: int = 200) -> Tup
             rotation = page.get_rotation()
             bitmap = page.render(scale=dpi / 72, rotation=rotation)
             image = bitmap.to_pil()
-            render_path: Optional[Path] = None
+            render_path: Path | None = None
             if out_dir is not None:
                 render_path = out_dir / f"page_{index:03d}.png"
                 image.save(render_path)
@@ -62,7 +61,7 @@ def render_pages(pdf_path: Path, out_dir: Optional[Path], dpi: int = 200) -> Tup
     return pages, images
 
 
-def pdf_point_to_pixel(x: float, y: float, page_height_pt: float, dpi: int) -> Tuple[float, float]:
+def pdf_point_to_pixel(x: float, y: float, page_height_pt: float, dpi: int) -> tuple[float, float]:
     """PDF origin is bottom-left, image origin is top-left -- see
     docs/research-synthetic-document-generation.html section 04."""
     scale = dpi / 72

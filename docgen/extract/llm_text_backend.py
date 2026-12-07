@@ -14,11 +14,15 @@ page, from text when there is text and from the image when there isn't.
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from . import compare
 from .llm_clients import build_default_client_and_model
-from .llm_vision_backend import _coerce_border_style, _parse_table_rows, _warn_if_truncated
+from .llm_vision_backend import (
+    _coerce_border_style,
+    _parse_table_rows,
+    _warn_if_truncated,
+)
 from .pdf_layout import _normalize_font_name
 from .schema import TemplateBlock
 
@@ -155,7 +159,7 @@ def _color(value: Any) -> str:
     return "0,0,0"
 
 
-def _style(fontname: Optional[str]) -> str:
+def _style(fontname: str | None) -> str:
     """B/I/BI/- read off a PDF font name ("TimesNewRomanPS-BoldMT" -> B):
     spelled out, because a model does not reliably parse it from the name."""
     name = (fontname or "").lower()
@@ -187,7 +191,7 @@ def serialize_text_layer(page: Any) -> str:
     return "\n".join(lines)
 
 
-def _text(value: Any) -> Optional[str]:
+def _text(value: Any) -> str | None:
     """Some models escape control characters inside the tool's JSON twice,
     so a line break arrives as a literal backslash + n."""
     if not isinstance(value, str):
@@ -195,18 +199,18 @@ def _text(value: Any) -> Optional[str]:
     return value.replace("\\n", "\n").replace("\\t", "\t")
 
 
-def _number(value: Any) -> Optional[float]:
+def _number(value: Any) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
-def _numbers(value: Any) -> Optional[List[float]]:
+def _numbers(value: Any) -> list[float] | None:
     if not isinstance(value, list):
         return None
     numbers = [float(v) for v in value if _number(v) is not None]
     return numbers or None
 
 
-def _bbox(value: Any) -> Optional[tuple]:
+def _bbox(value: Any) -> tuple | None:
     numbers = _numbers(value)
     return tuple(numbers) if numbers and len(numbers) == 4 else None
 
@@ -219,14 +223,14 @@ _MARGIN_KEYS = ("margin_top_pt", "margin_bottom_pt", "margin_left_pt", "margin_r
 _MAX_MARGIN_FRACTION = 0.4
 
 
-def parse_margins(raw: Any, page_width: float, page_height: float) -> Dict[str, float]:
+def parse_margins(raw: Any, page_width: float, page_height: float) -> dict[str, float]:
     """The model's page margins, keeping only values that can be margins:
     non-negative (a negative one crashes python-docx) and under
     _MAX_MARGIN_FRACTION of the page -- a rejected one is reported and left
     unset, instead of squeezing the text area to nothing."""
     if not isinstance(raw, dict):
         return {}
-    margins: Dict[str, float] = {}
+    margins: dict[str, float] = {}
     for key in _MARGIN_KEYS:
         value = _number(raw.get(key))
         if value is None:
@@ -239,11 +243,11 @@ def parse_margins(raw: Any, page_width: float, page_height: float) -> Dict[str, 
     return margins
 
 
-def parse_blocks(raw_blocks: Any, page_index: int) -> List[TemplateBlock]:
+def parse_blocks(raw_blocks: Any, page_index: int) -> list[TemplateBlock]:
     """The tool payload -> TemplateBlocks, skipping malformed entries."""
     if not isinstance(raw_blocks, list):
         return []
-    blocks: List[TemplateBlock] = []
+    blocks: list[TemplateBlock] = []
     for raw in raw_blocks:
         if not isinstance(raw, dict) or raw.get("type") not in _VALID_BLOCK_TYPES:
             continue
@@ -275,7 +279,7 @@ def parse_blocks(raw_blocks: Any, page_index: int) -> List[TemplateBlock]:
 
 
 class LLMTextBackend:
-    def __init__(self, client: Any = None, model: Optional[str] = None):
+    def __init__(self, client: Any = None, model: str | None = None):
         if client is None:
             client, resolved_model = build_default_client_and_model()
             model = model or resolved_model
@@ -283,9 +287,9 @@ class LLMTextBackend:
         self._model = model or "claude-sonnet-5"
         # How much of the page's words made it into the model's blocks, per
         # page -- for --refine-log, like llm_vision's own log.
-        self.refine_log: List[Dict[str, Any]] = []
+        self.refine_log: list[dict[str, Any]] = []
 
-    def analyze_text_layer(self, page: Any, page_index: int) -> Tuple[List[TemplateBlock], Dict[str, float]]:
+    def analyze_text_layer(self, page: Any, page_index: int) -> tuple[list[TemplateBlock], dict[str, float]]:
         """(the page's blocks, its margins {margin_top_pt: ...}) as the model built them."""
         text_layer = serialize_text_layer(page)
         response = self._client.messages.create(
@@ -296,8 +300,8 @@ class LLMTextBackend:
             messages=[{"role": "user", "content": [{"type": "text", "text": _PROMPT + text_layer}]}],
         )
         _warn_if_truncated(response, "text-layer template")
-        blocks: List[TemplateBlock] = []
-        margins: Dict[str, float] = {}
+        blocks: list[TemplateBlock] = []
+        margins: dict[str, float] = {}
         for content in response.content:
             if getattr(content, "type", None) == "tool_use":
                 blocks = parse_blocks(content.input.get("blocks", []), page_index)

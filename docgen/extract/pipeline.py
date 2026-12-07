@@ -11,13 +11,13 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import pdfplumber
 import yaml
 from PIL import Image
 
 from .classify import classify_text
+from .llm_text_backend import LLMTextBackend
 from .pdf_layout import (
     KNOWN_PAGE_SIZES_PT,
     compute_page_geometry,
@@ -25,7 +25,6 @@ from .pdf_layout import (
     has_text_layer,
     text_layer_is_garbled,
 )
-from .llm_text_backend import LLMTextBackend
 from .render import render_pages
 from .schema import TemplateBlock, TemplateDocument, TemplatePage
 from .vision_backends import get_vision_backend
@@ -40,7 +39,7 @@ def _classify_block_in_place(block: TemplateBlock) -> None:
                 cell.slots = classify_text(cell.text)
 
 
-def _on_page(page_blocks: List[TemplateBlock], page_index: int) -> List[TemplateBlock]:
+def _on_page(page_blocks: list[TemplateBlock], page_index: int) -> list[TemplateBlock]:
     """A vision backend reports every block on page 0 (it only sees one
     image); the caller knows which page that image was."""
     for block in page_blocks:
@@ -94,14 +93,14 @@ def screenshot_dpi(image: Image.Image, default_dpi: int) -> int:
 
 
 def extract_template(
-    pdf_path: Optional[Path] = None,
-    screenshots: Optional[List[Path]] = None,
+    pdf_path: Path | None = None,
+    screenshots: list[Path] | None = None,
     vision_backend_name: str = "none",
     dpi: int = 200,
     save_renders: bool = False,
-    render_dir: Optional[Path] = None,
+    render_dir: Path | None = None,
     max_refine_iterations: int = 1,
-    refine_log_path: Optional[Path] = None,
+    refine_log_path: Path | None = None,
 ) -> TemplateDocument:
     screenshots = screenshots or []
     backend = get_vision_backend(vision_backend_name)
@@ -113,7 +112,7 @@ def extract_template(
     # model (vision backend "none").
     text_backend = LLMTextBackend() if vision_backend_name == "llm_vision" else None
 
-    blocks: List[TemplateBlock] = []
+    blocks: list[TemplateBlock] = []
 
     if pdf_path is not None:
         out_dir = render_dir if save_renders else None
@@ -124,7 +123,7 @@ def extract_template(
                 usable_text = has_text_layer(plumber_page) and not _use_vision_for_garbled_page(
                     plumber_page, page_index, vision_backend_name
                 )
-                model_margins: Dict[str, float] = {}
+                model_margins: dict[str, float] = {}
                 if usable_text and text_backend is not None:
                     page_blocks, model_margins = text_backend.analyze_text_layer(plumber_page, page_index)
                 elif usable_text:

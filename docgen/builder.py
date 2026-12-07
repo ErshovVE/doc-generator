@@ -11,15 +11,23 @@ from __future__ import annotations
 import io
 import math
 import random
-from datetime import date, timedelta
-from typing import Dict, List, Optional, Tuple
+from datetime import date, datetime, timedelta, timezone
 
 from docx import Document
 from docx.document import Document as DocumentObject
 from docx.enum.section import WD_SECTION_START
 from docx.enum.table import WD_ROW_HEIGHT_RULE
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING, WD_TAB_ALIGNMENT, WD_TAB_LEADER
-from docx.image.exceptions import InvalidImageStreamError, UnexpectedEndOfFileError, UnrecognizedImageError
+from docx.enum.text import (
+    WD_ALIGN_PARAGRAPH,
+    WD_LINE_SPACING,
+    WD_TAB_ALIGNMENT,
+    WD_TAB_LEADER,
+)
+from docx.image.exceptions import (
+    InvalidImageStreamError,
+    UnexpectedEndOfFileError,
+    UnrecognizedImageError,
+)
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
@@ -46,7 +54,7 @@ from .style import StyleSampler
 
 
 def _style_run(
-    run, sampler: StyleSampler, is_heading: bool, level: int = 1, style_override: Optional[ContentBlock] = None
+    run, sampler: StyleSampler, is_heading: bool, level: int = 1, style_override: ContentBlock | None = None
 ) -> None:
     """Apply run-level styling, preferring whatever `style_override` (the
     source ContentBlock) actually carries -- real font/size/weight/color
@@ -76,13 +84,13 @@ def _style_run(
 def _style_paragraph_format(
     paragraph,
     sampler: StyleSampler,
-    alignment_override: Optional[str] = None,
-    left_indent_pt: Optional[float] = None,
-    space_before_pt: Optional[float] = None,
-    right_tab_stop_pt: Optional[float] = None,
-    tab_stops_pt: Optional[List[float]] = None,
+    alignment_override: str | None = None,
+    left_indent_pt: float | None = None,
+    space_before_pt: float | None = None,
+    right_tab_stop_pt: float | None = None,
+    tab_stops_pt: list[float] | None = None,
     tab_origin_pt: float = 0.0,
-    line_pitch_pt: Optional[float] = None,
+    line_pitch_pt: float | None = None,
 ) -> None:
     pf = paragraph.paragraph_format
     for stop_pt in tab_stops_pt or []:
@@ -274,10 +282,10 @@ def _add_list_block(
         _style_run(run, sampler, is_heading=False, style_override=block)
 
 
-Placement = Tuple[int, int, int, int, TableCellContent]
+Placement = tuple[int, int, int, int, TableCellContent]
 
 
-def _layout_table_grid(table_content: TableContent) -> Tuple[int, int, List[Placement]]:
+def _layout_table_grid(table_content: TableContent) -> tuple[int, int, list[Placement]]:
     """Resolve HTML-style row/colspans into a dense occupancy grid.
 
     Returns (n_rows, n_cols, placements), where each placement is
@@ -286,8 +294,8 @@ def _layout_table_grid(table_content: TableContent) -> Tuple[int, int, List[Plac
     .merge(docx_table.cell(row+row_span-1, col+col_span-1)) expects.
     """
     rows = table_content.rows
-    occupied: Dict[Tuple[int, int], bool] = {}
-    placements: List[Placement] = []
+    occupied: dict[tuple[int, int], bool] = {}
+    placements: list[Placement] = []
     max_col = 0
 
     for r, row_cells in enumerate(rows):
@@ -432,9 +440,7 @@ def _render_table(container, table_content: TableContent, sampler: StyleSampler)
                         run.font.bold = True
 
         shade = None
-        if cell_content.is_header and sampler.header_row_should_shade():
-            shade = sampler.cell_shading_color()
-        elif sampler.cell_should_shade():
+        if cell_content.is_header and sampler.header_row_should_shade() or sampler.cell_should_shade():
             shade = sampler.cell_shading_color()
         if shade is not None:
             set_cell_shading(target, shade)
@@ -589,12 +595,12 @@ _DISPATCH = {
 }
 
 
-def _column_group_widths_pt(doc: DocumentObject, group: List[ContentBlock], n_cols: int) -> Optional[List[float]]:
+def _column_group_widths_pt(doc: DocumentObject, group: list[ContentBlock], n_cols: int) -> list[float] | None:
     """Each layout column's width (points) from the group's extracted
     column start positions and the current section's text area, or None
     when the blocks don't carry them (a hand-built/vision template) or they
     don't describe n_cols increasing columns inside the text area."""
-    starts: Dict[int, float] = {}
+    starts: dict[int, float] = {}
     for block in group:
         if block.column is not None and block.column_x0_pt is not None:
             starts[block.column] = min(starts.get(block.column, block.column_x0_pt), block.column_x0_pt)
@@ -612,7 +618,7 @@ def _column_group_widths_pt(doc: DocumentObject, group: List[ContentBlock], n_co
     return widths
 
 
-def _render_column_group(doc: DocumentObject, group: List[ContentBlock], sampler: StyleSampler) -> None:
+def _render_column_group(doc: DocumentObject, group: list[ContentBlock], sampler: StyleSampler) -> None:
     """Renders a run of contiguous blocks that share a non-None `column`
     (and the same page_index -- see build_docx's caller) into one
     borderless multi-column table -- the generic, source-agnostic
@@ -703,7 +709,7 @@ def _document_date(sampler: StyleSampler) -> date:
     byte-for-byte reproducible regardless of when it's generated (it used
     to embed date.today()). Unseeded runs keep today's date."""
     if sampler.seed is None:
-        return date.today()
+        return datetime.now(tz=timezone.utc).date()
     offset = random.Random(f"docgen-document-date-{sampler.seed}").randrange(_DOCUMENT_DATE_SPAN_DAYS)
     return _DOCUMENT_DATE_START + timedelta(days=offset)
 
@@ -749,7 +755,7 @@ def _configure_header_footer(doc: DocumentObject, section, title: str, sampler: 
             add_page_number_field(footer_paragraph)
 
 
-def _add_toc(doc: DocumentObject, blocks: List[ContentBlock], sampler: StyleSampler) -> None:
+def _add_toc(doc: DocumentObject, blocks: list[ContentBlock], sampler: StyleSampler) -> None:
     """A static table of contents built from the headings we already know
     about, not a live Word TOC field: a real TOC field renders blank until
     something (Word on open, or LibreOffice) actually computes it, which
@@ -799,7 +805,7 @@ def _start_new_page_at(doc: DocumentObject, element) -> None:
     paragraph_format.line_spacing = Pt(1)
 
 
-def _apply_pending_page_break(doc: DocumentObject, page_break_from: Optional[int]) -> Optional[int]:
+def _apply_pending_page_break(doc: DocumentObject, page_break_from: int | None) -> int | None:
     """Put a pending source-page break (see build_docx) on the first body
     element added since it was requested; stays pending if nothing was."""
     if page_break_from is None:
@@ -832,9 +838,9 @@ def _start_page_section(doc: DocumentObject, geometry: PageGeometry) -> None:
 
 
 def build_docx(
-    blocks: List[ContentBlock],
+    blocks: list[ContentBlock],
     sampler: StyleSampler,
-    page_geometries: Optional[Dict[int, PageGeometry]] = None,
+    page_geometries: dict[int, PageGeometry] | None = None,
 ) -> DocumentObject:
     """Build an in-memory python-docx Document from content blocks, sampling
     every style decision through the given StyleSampler. Pass in your own
@@ -871,8 +877,8 @@ def build_docx(
     # every page's content flowing together onto as few pages as fit.
     # Deferred until something is actually rendered (a skipped empty block
     # or image adds nothing to put the break on).
-    last_page_index: Optional[int] = None
-    page_break_from: Optional[int] = None
+    last_page_index: int | None = None
+    page_break_from: int | None = None
     while block_index < n_blocks:
         block = blocks[block_index]
 

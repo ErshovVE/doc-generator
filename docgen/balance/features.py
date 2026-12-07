@@ -10,8 +10,8 @@ from __future__ import annotations
 import dataclasses
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable, Optional, Tuple
 
 from .roman import ROMAN_WORD
 
@@ -37,12 +37,12 @@ _NON_ALNUM = re.compile(r"[^0-9a-z]")
 class LineFeatures:
     length: int
     lang: str  # ru | en | none
-    number_digits: Tuple[int, ...]  # длина каждого числа в строке
-    font: Optional[str] = None  # семейство из balancer.fonts
-    size: Optional[float] = None  # кегль в пунктах
-    style: Optional[str] = None  # regular | italic | bold | bold_italic
-    underline: Optional[bool] = None
-    punct_marks: Tuple[str, ...] = ()  # каждый знак препинания/символ (P*, S*) по вхождениям
+    number_digits: tuple[int, ...]  # длина каждого числа в строке
+    font: str | None = None  # семейство из balancer.fonts
+    size: float | None = None  # кегль в пунктах
+    style: str | None = None  # regular | italic | bold | bold_italic
+    underline: bool | None = None
+    punct_marks: tuple[str, ...] = ()  # каждый знак препинания/символ (P*, S*) по вхождениям
 
     @property
     def has_number(self) -> bool:
@@ -90,7 +90,7 @@ def _family_key(name: str) -> str:
     return _NON_ALNUM.sub("", name.lower())
 
 
-def match_family(pdf_font_name: str, families: Iterable[str]) -> Optional[str]:
+def match_family(pdf_font_name: str, families: Iterable[str]) -> str | None:
     """Имя шрифта из PDF -> семейство из списка или None (подмена, символьный
     шрифт LibreOffice и т.п.). Сравнение по буквам-цифрам без регистра, после
     отрезания стиля (`-BoldItalic`); хвосты PostScript-имён `PS`/`MT` тоже

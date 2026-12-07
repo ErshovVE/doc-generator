@@ -12,7 +12,6 @@ import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Tuple
 
 from .targets import OUT_OF_RANGE, Axis, Located, Targets
 
@@ -28,12 +27,12 @@ def write_atomic(path: Path, text: str) -> None:
 
 @dataclass
 class BalanceState:
-    counts: Dict[str, List[int]] = field(default_factory=dict)
+    counts: dict[str, list[int]] = field(default_factory=dict)
     n_lines: int = 0
-    chars: Dict[str, int] = field(default_factory=dict)  # символ -> вхождений (покрытие алфавита)
+    chars: dict[str, int] = field(default_factory=dict)  # символ -> вхождений (покрытие алфавита)
 
     @classmethod
-    def empty(cls, targets: Targets) -> "BalanceState":
+    def empty(cls, targets: Targets) -> BalanceState:
         return cls(counts={name: [0] * (len(axis.bins) + 1) for name, axis in targets.axes.items()})
 
     def add(self, located: Located) -> None:
@@ -45,7 +44,7 @@ class BalanceState:
     def known(self, axis: str) -> int:
         return sum(self.counts[axis])
 
-    def shares(self, axis: str) -> List[float]:
+    def shares(self, axis: str) -> list[float]:
         """Доли бинов (без «вне цели») от числа известных значений оси."""
         total = self.known(axis)
         return [c / total if total else 0.0 for c in self.counts[axis][:-1]]
@@ -54,7 +53,7 @@ class BalanceState:
         total = self.known(axis)
         return self.counts[axis][-1] / total if total else 0.0
 
-    def copy(self) -> "BalanceState":
+    def copy(self) -> BalanceState:
         """Независимая копия -- снимок перед PDF, чтобы откатить его при сбое."""
         return BalanceState(
             counts={name: list(counts) for name, counts in self.counts.items()},
@@ -62,7 +61,7 @@ class BalanceState:
             chars=dict(self.chars),
         )
 
-    def combined(self, other: "BalanceState") -> "BalanceState":
+    def combined(self, other: BalanceState) -> BalanceState:
         """Новое состояние -- сумма двух (вход + сгенерированное)."""
         chars = dict(self.chars)
         for char, n in other.chars.items():
@@ -91,11 +90,11 @@ class BalanceState:
         write_atomic(path, json.dumps(data, ensure_ascii=False, indent=1))
 
     @classmethod
-    def read(cls, path: Path, targets: Targets) -> "BalanceState":
+    def read(cls, path: Path, targets: Targets) -> BalanceState:
         data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("version") != STATE_VERSION:
             raise ValueError(f"{path}: unsupported balance state version {data.get('version')!r}")
-        counts: Dict[str, List[int]] = {}
+        counts: dict[str, list[int]] = {}
         for name, axis in targets.axes.items():
             saved = data["axes"].get(name)
             if saved is None:
@@ -117,7 +116,7 @@ class AxisReport:
     status: str  # ok | warn | fail | empty
     max_dev_pp: float
     tv: float  # total variation между фактом и целью, 0..1
-    rows: Tuple[Tuple[str, float, float], ...]  # (бин, цель, факт)
+    rows: tuple[tuple[str, float, float], ...]  # (бин, цель, факт)
     note: str = ""
 
 
@@ -127,8 +126,8 @@ def _grade(max_dev_pp: float, tolerance_pp: float, hard_limit_pp: float) -> str:
     return "warn" if max_dev_pp <= hard_limit_pp else "fail"
 
 
-def _evaluate_length(axis: Axis, actual: List[float], out_pp: float, tolerance_pp: float,
-                     hard_limit_pp: float) -> Tuple[str, float, str]:
+def _evaluate_length(axis: Axis, actual: list[float], out_pp: float, tolerance_pp: float,
+                     hard_limit_pp: float) -> tuple[str, float, str]:
     """Плато -- ровное (каждый бин в пределах допуска от среднего плато),
     хвост -- не ниже floor x среднее плато; сверху хвост не ограничен."""
     plateau_mean = sum(actual[i] for i in axis.plateau_bins) / len(axis.plateau_bins)
@@ -139,7 +138,7 @@ def _evaluate_length(axis: Axis, actual: List[float], out_pp: float, tolerance_p
     return _grade(max_dev, tolerance_pp, hard_limit_pp), max_dev, ""
 
 
-def evaluate(state: BalanceState, targets: Targets, tolerance_pp: float, hard_limit_pp: float) -> List[AxisReport]:
+def evaluate(state: BalanceState, targets: Targets, tolerance_pp: float, hard_limit_pp: float) -> list[AxisReport]:
     reports = []
     for name, axis in targets.axes.items():
         actual = state.shares(name)

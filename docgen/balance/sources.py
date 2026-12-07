@@ -11,10 +11,10 @@ from __future__ import annotations
 import copy
 import math
 import subprocess
+from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from ..config import AppConfig
 from ..convert import convert_docx_to_pdf
@@ -30,29 +30,29 @@ PHASE1_BOLD_ITALIC_PROBABILITY = 0.35
 @dataclass(frozen=True)
 class SourceDoc:
     stem: str
-    docx: Optional[Path]
-    pdf: Optional[Path]
+    docx: Path | None
+    pdf: Path | None
     subdir: str = ""  # подпапка источника («a/b» -> «a__b»): куда класть PDF, сконвертированный из docx
 
 
 _KIND_DIRS = {"docx", "pdf"}  # docx/x.docx и pdf/x.pdf одного источника -- один документ
 
 
-def _doc_key(file: Path, root: Path) -> Tuple[str, ...]:
+def _doc_key(file: Path, root: Path) -> tuple[str, ...]:
     """Документ = путь относительно источника без расширения; папки docx/ и pdf/
     не различаются (docx/x.docx + pdf/x.pdf -- пара), остальные подпапки -- да."""
     parts = file.relative_to(root).with_suffix("").parts if root.is_dir() else (file.stem,)
     return tuple(part for part in parts[:-1] if part not in _KIND_DIRS) + (parts[-1],)
 
 
-def discover(paths: Iterable[Path]) -> List[SourceDoc]:
+def discover(paths: Iterable[Path]) -> list[SourceDoc]:
     """docx и PDF по указанным файлам/папкам (рекурсивно). Пара x.docx + x.pdf
     ищется только внутри одного указанного пути и одной его подпапки:
     одноимённые документы из разных источников или подпапок -- разные."""
-    docs: List[SourceDoc] = []
+    docs: list[SourceDoc] = []
     for path in paths:
         files = [path] if path.is_file() else sorted(path.rglob("*")) if path.is_dir() else []
-        found: Dict[Tuple[str, ...], Tuple[Optional[Path], Optional[Path]]] = {}
+        found: dict[tuple[str, ...], tuple[Path | None, Path | None]] = {}
         for file in files:
             suffix = file.suffix.lower()
             if suffix not in (".docx", ".pdf") or file.name.startswith("~$"):
@@ -64,23 +64,23 @@ def discover(paths: Iterable[Path]) -> List[SourceDoc]:
     return docs
 
 
-def batch_sources(out_dir: Path) -> List[Path]:
+def batch_sources(out_dir: Path) -> list[Path]:
     """Папки пакетов по отдельности -- чтобы пары docx/PDF не смешивались между пакетами."""
     root = out_dir / BATCHES_DIR
     return sorted(p for p in root.iterdir() if p.is_dir()) if root.exists() else []
 
 
-def ensure_pdfs(docs: List[SourceDoc], pdf_dir: Path, soffice: Optional[str],
-                parallel: int) -> Tuple[List[Path], List[str]]:
+def ensure_pdfs(docs: list[SourceDoc], pdf_dir: Path, soffice: str | None,
+                parallel: int) -> tuple[list[Path], list[str]]:
     """PDF каждого документа; docx без PDF конвертируется в pdf_dir.
     Возвращает (pdf, ошибки) -- упавший документ не роняет весь прогон."""
     ready = [d.pdf for d in docs if d.pdf is not None]
     todo = [d for d in docs if d.pdf is None and d.docx is not None]
     if todo and not soffice:
         return ready, [f"{len(todo)} docx without PDF, but LibreOffice (soffice) is not available"]
-    errors: List[str] = []
+    errors: list[str] = []
 
-    def convert(doc: SourceDoc) -> Optional[Path]:
+    def convert(doc: SourceDoc) -> Path | None:
         try:
             return convert_docx_to_pdf(doc.docx, pdf_dir / doc.subdir if doc.subdir else pdf_dir, soffice)
         except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
@@ -92,8 +92,8 @@ def ensure_pdfs(docs: List[SourceDoc], pdf_dir: Path, soffice: Optional[str],
     return sorted(ready + converted), errors
 
 
-def phase1_app_config(base: AppConfig, cfg: BalancerConfig, seed: Optional[int],
-                      fonts: Optional[Sequence[str]] = None) -> AppConfig:
+def phase1_app_config(base: AppConfig, cfg: BalancerConfig, seed: int | None,
+                      fonts: Sequence[str] | None = None) -> AppConfig:
     """Настройки обычной генерации на время фазы 1 (общий config.yaml не
     меняется): 10-страничные документы, fake-контент, шрифты и кегли цели,
     частый жирный/курсив, короткие абзацы, A3 в весах листа. fonts -- шрифты
@@ -130,7 +130,7 @@ def next_batch(out_dir: Path) -> int:
     return max(existing, default=-1) + 1
 
 
-def generate_batch(app: AppConfig, docx_dir: Path, batch: int, parallel: int) -> List[Path]:
+def generate_batch(app: AppConfig, docx_dir: Path, batch: int, parallel: int) -> list[Path]:
     """Один пакет документов фазы 1 тем же кодом, что docgen.generate."""
     docx_dir.mkdir(parents=True, exist_ok=True)
     gen = app.generation

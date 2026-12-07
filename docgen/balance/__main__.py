@@ -14,16 +14,25 @@ import argparse
 import dataclasses
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
 
 from ..config import load_config
-from .config import load_balancer_config, validate_balancer_config
 from .alphabet import load_alphabet
+from .config import load_balancer_config, validate_balancer_config
 from .extract import check_degrade_effects, load_pdf_extract
 from .fonts import font_summary, probe_fonts, skip_sparse
-from .run import check_plan, generate, ingest_existing, load_start, log, make_run, restore_generated, write_report, write_state
+from .run import (
+    check_plan,
+    generate,
+    ingest_existing,
+    load_start,
+    log,
+    make_run,
+    restore_generated,
+    write_report,
+    write_state,
+)
 from .targets import build_targets
 from .timing import append_run, fmt_duration, timing_report
 
@@ -35,7 +44,7 @@ def _positive_int(value: str) -> int:
     return number
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
     parser.add_argument("--source", action="append", default=[],
@@ -89,7 +98,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     run = make_run(cfg, load_config(args.config), targets, reference, pdf_extract, args.parallel, args.seed,
                    use_snapshot=not args.no_snapshot, fonts=fonts)
-    started, clock = datetime.now(), time.monotonic()
+    started, clock = datetime.now(tz=timezone.utc), time.monotonic()
     lines_before = 0
     try:
         restore_generated(run)

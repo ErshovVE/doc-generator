@@ -16,10 +16,11 @@ from __future__ import annotations
 
 import random
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
-RGB = Tuple[int, int, int]
+RGB = tuple[int, int, int]
 
 # Fonts assumed to be present -- or safely metric-substituted -- on both a
 # Word install and a LibreOffice conversion host. Verify against your own
@@ -38,16 +39,16 @@ NAMED_BLUE = (0, 51, 153)
 NAMED_GREY = (89, 89, 89)
 NAMED_BLACK = (0, 0, 0)
 NAMED_RED = (192, 0, 0)
-NAMED_COLORS: List[RGB] = [NAMED_BLUE, NAMED_GREY, NAMED_BLACK, NAMED_RED]
+NAMED_COLORS: list[RGB] = [NAMED_BLUE, NAMED_GREY, NAMED_BLACK, NAMED_RED]
 
-DEFAULT_TEXT_COLORS: List[RGB] = list(NAMED_COLORS)
+DEFAULT_TEXT_COLORS: list[RGB] = list(NAMED_COLORS)
 
-DEFAULT_FILL_COLORS: List[RGB] = [
+DEFAULT_FILL_COLORS: list[RGB] = [
     (255, 255, 255), (240, 240, 240), (222, 235, 245), (255, 246, 221),
     (232, 245, 226), (250, 231, 236),
 ]
 
-DEFAULT_BORDER_COLORS: List[RGB] = list(NAMED_COLORS)
+DEFAULT_BORDER_COLORS: list[RGB] = list(NAMED_COLORS)
 
 BORDER_STYLES = ["single", "double", "dashed", "dotted", "thick"]
 
@@ -55,7 +56,7 @@ BORDER_STYLES = ["single", "double", "dashed", "dotted", "thick"]
 # (verified against Document().styles at WD_STYLE_TYPE.TABLE) -- covers
 # grid/list/shading looks across light/medium/colorful weight so tables
 # don't all default to the same one or two styles.
-DEFAULT_TABLE_STYLE_NAMES: List[str] = [
+DEFAULT_TABLE_STYLE_NAMES: list[str] = [
     "Table Grid",
     "Light Shading", "Light Shading Accent 1", "Light Shading Accent 4",
     "Light List", "Light List Accent 2", "Light List Accent 5",
@@ -67,31 +68,31 @@ DEFAULT_TABLE_STYLE_NAMES: List[str] = [
 
 
 def rgb_to_hex(rgb: RGB) -> str:
-    return "%02X%02X%02X" % rgb
+    return "{:02X}{:02X}{:02X}".format(*rgb)
 
 
 @dataclass
 class ParagraphStyleConfig:
-    font_choices: List[str] = field(default_factory=lambda: list(DEFAULT_FONTS))
-    heading_font_choices: Optional[List[str]] = None  # falls back to font_choices if None
-    body_font_size_pt_range: Tuple[float, float] = (9, 13)
-    heading_font_size_pt_range: Tuple[float, float] = (14, 24)
+    font_choices: list[str] = field(default_factory=lambda: list(DEFAULT_FONTS))
+    heading_font_choices: list[str] | None = None  # falls back to font_choices if None
+    body_font_size_pt_range: tuple[float, float] = (9, 13)
+    heading_font_size_pt_range: tuple[float, float] = (14, 24)
     # Step between sampled body/heading sizes: 1.0 keeps whole points (and the
     # exact same random draws as before this knob existed); 0.5 also gives
     # 10.5, 11.5... -- the OCR line balancer (docgen/balance) needs those.
     font_size_step_pt: float = 1.0
-    color_palette: List[RGB] = field(default_factory=lambda: list(DEFAULT_TEXT_COLORS))
+    color_palette: list[RGB] = field(default_factory=lambda: list(DEFAULT_TEXT_COLORS))
     random_color_probability: float = 0.08  # chance of a fully random RGB instead of the named palette
     bold_probability: float = 0.04
     italic_probability: float = 0.04
     underline_probability: float = 0.02
-    alignment_weights: Dict[str, float] = field(
+    alignment_weights: dict[str, float] = field(
         default_factory=lambda: {"LEFT": 0.6, "JUSTIFY": 0.25, "CENTER": 0.15}
     )
-    first_line_indent_cm_range: Tuple[float, float] = (0.0, 1.25)
-    space_before_pt_range: Tuple[float, float] = (0.0, 10.0)
-    space_after_pt_range: Tuple[float, float] = (0.0, 10.0)
-    line_spacing_range: Tuple[float, float] = (1.0, 1.5)
+    first_line_indent_cm_range: tuple[float, float] = (0.0, 1.25)
+    space_before_pt_range: tuple[float, float] = (0.0, 10.0)
+    space_after_pt_range: tuple[float, float] = (0.0, 10.0)
+    line_spacing_range: tuple[float, float] = (1.0, 1.5)
     border_probability: float = 0.03  # rare decorative box around a paragraph
     # Chance a heading paragraph also gets python-docx's built-in "Heading N"
     # paragraph style (direct run formatting -- size/color/bold/etc -- is
@@ -111,28 +112,28 @@ class TableStyleConfig:
     # The manual per-side border logic below only kicks in on the
     # remaining (1 - named_style_probability) roll, as a distinct look.
     named_style_probability: float = 0.8
-    style_names: List[str] = field(default_factory=lambda: list(DEFAULT_TABLE_STYLE_NAMES))
+    style_names: list[str] = field(default_factory=lambda: list(DEFAULT_TABLE_STYLE_NAMES))
 
     border_probability: float = 0.85
-    border_style_choices: List[str] = field(default_factory=lambda: list(BORDER_STYLES))
-    border_width_pt_range: Tuple[float, float] = (0.5, 2.0)
-    border_color_palette: List[RGB] = field(default_factory=lambda: list(DEFAULT_BORDER_COLORS))
+    border_style_choices: list[str] = field(default_factory=lambda: list(BORDER_STYLES))
+    border_width_pt_range: tuple[float, float] = (0.5, 2.0)
+    border_color_palette: list[RGB] = field(default_factory=lambda: list(DEFAULT_BORDER_COLORS))
     random_border_color_probability: float = 0.08
 
     # Manual per-cell background fill -- opt-in, off by default now that a
     # named table style is the default look and already carries its own
     # shading; turn this on for the older "hand-painted cells" look.
     cell_shading_probability: float = 0.0
-    cell_shading_palette: List[RGB] = field(default_factory=lambda: list(DEFAULT_FILL_COLORS))
+    cell_shading_palette: list[RGB] = field(default_factory=lambda: list(DEFAULT_FILL_COLORS))
     header_row_shading_probability: float = 0.0
 
     header_row_bold: bool = True
-    cell_padding_cm_range: Tuple[float, float] = (0.05, 0.2)
+    cell_padding_cm_range: tuple[float, float] = (0.05, 0.2)
     # Sampled once per cell (header and data alike) -- without this, every
     # table cell renders left-aligned regardless of what the paragraph-level
     # `alignment_weights` config says, since a cell's paragraph is created
     # fresh by python-docx and never goes through _style_paragraph_format.
-    cell_alignment_weights: Dict[str, float] = field(
+    cell_alignment_weights: dict[str, float] = field(
         default_factory=lambda: {"LEFT": 0.45, "CENTER": 0.4, "JUSTIFY": 0.15}
     )
 
@@ -140,27 +141,27 @@ class TableStyleConfig:
 @dataclass
 class PageStyleConfig:
     landscape_probability: float = 0.25
-    margin_cm_range: Tuple[float, float] = (1.5, 3.0)
+    margin_cm_range: tuple[float, float] = (1.5, 3.0)
     # Each side falls back to margin_cm_range when left None (the default,
     # and docgen.generate's behavior is unchanged: 4 independent samples of
     # the same shared range) -- set all four explicitly to reproduce a real
     # document's own actual per-side margins instead (see
     # docgen/style.py::fill_style_config).
-    margin_top_cm_range: Optional[Tuple[float, float]] = None
-    margin_bottom_cm_range: Optional[Tuple[float, float]] = None
-    margin_left_cm_range: Optional[Tuple[float, float]] = None
-    margin_right_cm_range: Optional[Tuple[float, float]] = None
-    page_size_weights: Dict[str, float] = field(default_factory=lambda: {"A4": 0.7, "Letter": 0.3})
+    margin_top_cm_range: tuple[float, float] | None = None
+    margin_bottom_cm_range: tuple[float, float] | None = None
+    margin_left_cm_range: tuple[float, float] | None = None
+    margin_right_cm_range: tuple[float, float] | None = None
+    page_size_weights: dict[str, float] = field(default_factory=lambda: {"A4": 0.7, "Letter": 0.3})
     header_probability: float = 0.3
-    header_content_weights: Dict[str, float] = field(
+    header_content_weights: dict[str, float] = field(
         default_factory=lambda: {"title": 0.55, "title_and_date": 0.25, "date": 0.2}
     )
     footer_probability: float = 0.5
-    footer_content_weights: Dict[str, float] = field(
+    footer_content_weights: dict[str, float] = field(
         default_factory=lambda: {"page_number": 0.5, "page_of_total": 0.3, "page_and_date": 0.2}
     )
     page_border_probability: float = 0.08
-    column_count_weights: Dict[int, float] = field(default_factory=lambda: {1: 0.8, 2: 0.15, 3: 0.05})
+    column_count_weights: dict[int, float] = field(default_factory=lambda: {1: 0.8, 2: 0.15, 3: 0.05})
     toc_probability: float = 0.2  # only ever added when the document has >=2 headings to list
 
     # Structural breaks, rolled at every level-1 heading after the first
@@ -175,8 +176,8 @@ class PageStyleConfig:
 @dataclass
 class ImageStyleConfig:
     insertion_probability: float = 0.4
-    width_cm_range: Tuple[float, float] = (4.0, 14.0)
-    alignment_weights: Dict[str, float] = field(
+    width_cm_range: tuple[float, float] = (4.0, 14.0)
+    alignment_weights: dict[str, float] = field(
         default_factory=lambda: {"CENTER": 0.5, "LEFT": 0.3, "RIGHT": 0.2}
     )
 
@@ -193,7 +194,7 @@ def fill_style_config(
     base_font: str = "Times New Roman",
     landscape: bool = False,
     page_size: str = "A4",
-    margins_cm: Optional[Tuple[float, float, float, float]] = None,
+    margins_cm: tuple[float, float, float, float] | None = None,
 ) -> RandomStyleConfig:
     """A low-variance style config for docgen.fill/docgen.samples, as
     opposed to the wide-open randomization RandomStyleConfig()'s defaults
@@ -294,7 +295,7 @@ class StyleSampler:
     makes. Reuse one instance per document, never share it across
     documents generated in parallel (each needs its own seed)."""
 
-    def __init__(self, config: RandomStyleConfig, seed: Optional[int] = None):
+    def __init__(self, config: RandomStyleConfig, seed: int | None = None):
         self.config = config
         self.rng = random.Random(seed)
         self.seed = seed
@@ -302,7 +303,7 @@ class StyleSampler:
         # summarize() for a human-readable "what varied" report built from
         # this log. Recorded here, not in the builder, so nothing that
         # calls StyleSampler needs to remember to log anything itself.
-        self.log: List[Tuple[str, Any]] = []
+        self.log: list[tuple[str, Any]] = []
 
     def _record(self, name: str, value: Any) -> Any:
         self.log.append((name, value))
@@ -321,15 +322,15 @@ class StyleSampler:
     def choice(self, options: Sequence):
         return self.rng.choice(list(options))
 
-    def weighted_choice(self, weights: Dict[Any, float]) -> Any:
+    def weighted_choice(self, weights: dict[Any, float]) -> Any:
         values = list(weights.keys())
         return self.rng.choices(values, weights=list(weights.values()), k=1)[0]
 
-    def uniform(self, value_range: Tuple[float, float]) -> float:
+    def uniform(self, value_range: tuple[float, float]) -> float:
         lo, hi = value_range
         return self.rng.uniform(lo, hi)
 
-    def randint(self, value_range: Tuple[int, int]) -> int:
+    def randint(self, value_range: tuple[int, int]) -> int:
         lo, hi = value_range
         return self.rng.randint(int(lo), int(hi))
 
@@ -348,7 +349,7 @@ class StyleSampler:
         step = self.config.paragraph.font_size_step_pt
         if step == 1:
             return self.rng.randint(int(lo), int(hi))
-        return lo + self.rng.randint(0, int(round((hi - lo) / step))) * step
+        return lo + self.rng.randint(0, round((hi - lo) / step)) * step
 
     def body_font_size(self) -> float:
         lo, hi = self.config.paragraph.body_font_size_pt_range
@@ -523,7 +524,7 @@ class StyleSampler:
         from the same log the builder produced it from -- not a
         re-inspection of the .docx, so it reflects intent even for
         decisions (like a hidden border) that are hard to eyeball later."""
-        grouped: Dict[str, List[Any]] = defaultdict(list)
+        grouped: dict[str, list[Any]] = defaultdict(list)
         for name, value in self.log:
             grouped[name].append(value)
 

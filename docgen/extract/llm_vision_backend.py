@@ -18,10 +18,10 @@ import base64
 import io
 import os
 import warnings
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any
 
 from . import compare, refine
-from .llm_clients import VisionBackendConfigError, build_default_client_and_model
+from .llm_clients import build_default_client_and_model
 from .schema import TableBorderStyle, TemplateBlock, TemplateTableCell
 
 if TYPE_CHECKING:
@@ -89,13 +89,13 @@ _TRANSCRIPTION_PROMPT = (
 )
 
 
-def _image_to_base64_png(image: "Image") -> str:
+def _image_to_base64_png(image: Image) -> str:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def _image_content_block(image: "Image") -> Dict[str, Any]:
+def _image_content_block(image: Image) -> dict[str, Any]:
     return {
         "type": "image",
         "source": {
@@ -106,13 +106,13 @@ def _image_content_block(image: "Image") -> Dict[str, Any]:
     }
 
 
-def _coerce_border_style(value: Any) -> Optional[TableBorderStyle]:
+def _coerce_border_style(value: Any) -> TableBorderStyle | None:
     if value in _VALID_BORDER_STYLES:
         return value
     return None
 
 
-def _parse_table_rows(raw_rows: Any) -> Optional[List[List[TemplateTableCell]]]:
+def _parse_table_rows(raw_rows: Any) -> list[list[TemplateTableCell]] | None:
     # Defensive against a malformed tool-use payload (the JSON schema
     # constrains shape but not enough to rule out the model nesting the
     # wrong type somewhere) -- skip a malformed row/cell rather than
@@ -121,7 +121,7 @@ def _parse_table_rows(raw_rows: Any) -> Optional[List[List[TemplateTableCell]]]:
     # _coerce_border_style below.
     if not raw_rows or not isinstance(raw_rows, list):
         return None
-    rows: List[List[TemplateTableCell]] = []
+    rows: list[list[TemplateTableCell]] = []
     for raw_row in raw_rows:
         if not isinstance(raw_row, list):
             continue
@@ -139,10 +139,10 @@ def _parse_table_rows(raw_rows: Any) -> Optional[List[List[TemplateTableCell]]]:
     return rows or None
 
 
-def _parse_blocks(raw_blocks: Any) -> List[TemplateBlock]:
+def _parse_blocks(raw_blocks: Any) -> list[TemplateBlock]:
     if not isinstance(raw_blocks, list):
         return []
-    blocks: List[TemplateBlock] = []
+    blocks: list[TemplateBlock] = []
     for raw in raw_blocks:
         if not isinstance(raw, dict):
             continue
@@ -192,7 +192,7 @@ def _warn_if_truncated(response: Any, what: str) -> None:
 
 
 class _LLMVisionBackend:
-    def __init__(self, client: Any = None, model: Optional[str] = None):
+    def __init__(self, client: Any = None, model: str | None = None):
         if client is None:
             client, resolved_model = build_default_client_and_model()
             model = model or resolved_model
@@ -203,12 +203,12 @@ class _LLMVisionBackend:
         # Per-page similarity scores/diffs, for --refine-log; pipeline.py
         # reads this attribute via hasattr (duck-typed, not part of the
         # VisionBackend Protocol -- other backends have no log to offer).
-        self.refine_log: List[Dict[str, Any]] = []
+        self.refine_log: list[dict[str, Any]] = []
 
     def configure_refine(self, max_iterations: int) -> None:
         self._max_refine_iterations = max_iterations
 
-    def analyze(self, page_image: "Image") -> List[TemplateBlock]:
+    def analyze(self, page_image: Image) -> list[TemplateBlock]:
         structured = self._extract_structured(page_image)
         transcript = self._extract_raw_text(page_image)
         score_before = compare.similarity(compare.block_text(structured), transcript)
@@ -233,7 +233,7 @@ class _LLMVisionBackend:
         )
         return result
 
-    def _extract_structured(self, page_image: "Image", correction_hint: Optional[str] = None) -> List[TemplateBlock]:
+    def _extract_structured(self, page_image: Image, correction_hint: str | None = None) -> list[TemplateBlock]:
         prompt = _STRUCTURED_PROMPT
         if correction_hint:
             prompt += (
@@ -263,7 +263,7 @@ class _LLMVisionBackend:
                 return _parse_blocks(raw_blocks)
         return []
 
-    def _extract_raw_text(self, page_image: "Image") -> str:
+    def _extract_raw_text(self, page_image: Image) -> str:
         response = self._client.messages.create(
             model=self._model,
             max_tokens=_max_tokens(),

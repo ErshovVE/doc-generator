@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 import yaml
 
@@ -23,28 +23,28 @@ _SHARE_EPS = 1e-6
 
 @dataclass
 class SizeTarget:
-    range: Tuple[float, float] = (8.0, 24.0)
+    range: tuple[float, float] = (8.0, 24.0)
     step: float = 0.5
-    plateau: Tuple[float, float] = (8.0, 14.0)
+    plateau: tuple[float, float] = (8.0, 14.0)
     tail_end_weight: float = 0.2  # вес последнего бина относительно плато
 
 
 @dataclass
 class LengthTarget:
-    range: Tuple[int, int] = (1, 250)
+    range: tuple[int, int] = (1, 250)
     bin: int = 10
-    plateau: Tuple[int, int] = (1, 125)
+    plateau: tuple[int, int] = (1, 125)
     tail_floor: float = 0.2  # бин хвоста не ниже этой доли от среднего плато
 
 
 @dataclass
 class NumbersTarget:
     line_share: float = 0.10  # доля строк, где есть хотя бы одно число
-    digits_range: Tuple[int, int] = (1, 25)  # длина числа, равномерно
+    digits_range: tuple[int, int] = (1, 25)  # длина числа, равномерно
     roman_share: float = 0.02  # доля строк фазы 2 с римским числом (глава III, XX век, Part IV)
 
 
-def _default_marks() -> Dict[str, float]:
+def _default_marks() -> dict[str, float]:
     """Точка и запятая по 15 %, остальные 35 знаков словаря поровну (2 %): редкие
     знаки выровнены, чтобы модель видела каждый из них."""
     rare = [m for m in PUNCT if m not in ".,"]
@@ -58,7 +58,7 @@ def _default_marks() -> Dict[str, float]:
 @dataclass
 class PunctuationTarget:
     line_share: float = 0.75  # доля строк, где есть хотя бы один знак
-    marks: Dict[str, float] = field(default_factory=_default_marks)  # доли по вхождениям знаков
+    marks: dict[str, float] = field(default_factory=_default_marks)  # доли по вхождениям знаков
     combo_share: float = 0.03  # доля строк с сочетанием знаков (?!, ?.., :—, »!)
     ellipsis_share: float = 0.02  # доля строк с многоточием из трёх точек подряд (отдельного символа … в словаре нет)
     cluster_share: float = 0.01  # доля строк со случайной кучкой из 2-3 знаков
@@ -67,7 +67,7 @@ class PunctuationTarget:
 
 @dataclass
 class AlphabetTarget:
-    file: Optional[str] = None  # полный алфавит модели (все символы файла); None -- ru + en + цифры + знаки
+    file: str | None = None  # полный алфавит модели (все символы файла); None -- ru + en + цифры + знаки
     char_floor: float = 0.05  # символ -- не реже этой доли от средней частоты символа своей группы
     caps_line_share: float = 0.03  # строки КАПСОМ: иначе заглавных Ъ, Ы, Ь не бывает
 
@@ -81,16 +81,16 @@ class DegradeTarget:
     min_contrast: float = 25.0
     # Эффекты {ink: [...], paper: [...], post: [...]} в формате ocr_markup ({name, p, params} или
     # {one_of: [...], p}); null -- набор по умолчанию ocr_markup (DEFAULT_EFFECTS).
-    effects: Optional[Dict[str, Any]] = None
+    effects: dict[str, Any] | None = None
 
 
 @dataclass
 class BalancerConfig:
     n_lines: int = 10000
-    reference: Optional[str] = None  # dataset.tsv | balance_state.json
+    reference: str | None = None  # dataset.tsv | balance_state.json
     # Уже готовые docx/PDF (файлы или папки): их строки отбираются первыми,
     # новые документы генерируются, только если строк не хватило.
-    sources: List[str] = field(default_factory=list)
+    sources: list[str] = field(default_factory=list)
     ocr_markup_path: str = "../ocr_markup"
     output_dir: str = "out/balance"
     # Дописывать в строку dataset.tsv ширину и высоту кропа в пикселях
@@ -104,25 +104,25 @@ class BalancerConfig:
     tolerance_pp: float = 1.0
     hard_limit_pp: float = 3.0
     max_page: str = "A3"
-    fonts: List[str] = field(default_factory=lambda: [
+    fonts: list[str] = field(default_factory=lambda: [
         "Liberation Sans", "Liberation Serif", "Liberation Mono", "Carlito", "PT Serif",
     ])
     # шрифт, который не может нарисовать большую долю строк (нет цифр, знаков, букв), исключается до старта
     font_max_unrenderable: float = 0.30
     size: SizeTarget = field(default_factory=SizeTarget)
-    style: Dict[str, float] = field(default_factory=lambda: {
+    style: dict[str, float] = field(default_factory=lambda: {
         "regular": 0.40, "italic": 0.25, "bold": 0.25, "bold_italic": 0.10,
     })
     underline: float = 0.02
     length: LengthTarget = field(default_factory=LengthTarget)
-    lang: Dict[str, float] = field(default_factory=lambda: {"ru": 0.475, "en": 0.475, "none": 0.05})
+    lang: dict[str, float] = field(default_factory=lambda: {"ru": 0.475, "en": 0.475, "none": 0.05})
     numbers: NumbersTarget = field(default_factory=NumbersTarget)
     punctuation: PunctuationTarget = field(default_factory=PunctuationTarget)
     alphabet: AlphabetTarget = field(default_factory=AlphabetTarget)
     degrade: DegradeTarget = field(default_factory=DegradeTarget)
 
 
-def _overlay(instance: Any, data: Optional[Dict[str, Any]], path: str) -> Any:
+def _overlay(instance: Any, data: dict[str, Any] | None, path: str) -> Any:
     """Накладывает словарь из YAML на dataclass; вложенные dataclass-поля --
     рекурсивно, списки-пары -> кортежи. Неизвестный ключ -- ошибка."""
     if not data:
@@ -144,14 +144,14 @@ def _overlay(instance: Any, data: Optional[Dict[str, Any]], path: str) -> Any:
     return instance
 
 
-def _check_shares(name: str, shares: Dict[str, float], keys: Tuple[str, ...], errors: List[str]) -> None:
+def _check_shares(name: str, shares: dict[str, float], keys: tuple[str, ...], errors: list[str]) -> None:
     if set(shares) != set(keys):
         errors.append(f"balancer.{name} must have exactly keys {list(keys)}, got {sorted(shares)}")
     elif any(v < 0 for v in shares.values()) or abs(sum(shares.values()) - 1.0) > _SHARE_EPS:
         errors.append(f"balancer.{name} shares must be non-negative and sum to 1, got {shares}")
 
 
-def _check_range(name: str, outer: Tuple[float, float], inner: Tuple[float, float], errors: List[str]) -> None:
+def _check_range(name: str, outer: tuple[float, float], inner: tuple[float, float], errors: list[str]) -> None:
     lo, hi = outer
     if not lo < hi:
         errors.append(f"balancer.{name}.range must be [min, max] with min < max, got {list(outer)}")
@@ -163,7 +163,7 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _check_degrade(degrade: DegradeTarget, errors: List[str]) -> None:
+def _check_degrade(degrade: DegradeTarget, errors: list[str]) -> None:
     """Числа и форма; сами эффекты проверяет ocr_markup при загрузке (check_degrade_effects)."""
     if not _is_number(degrade.page_share) or not 0 <= degrade.page_share <= 1:
         errors.append(f"balancer.degrade.page_share must be a number between 0 and 1, got {degrade.page_share!r}")
@@ -175,7 +175,7 @@ def _check_degrade(degrade: DegradeTarget, errors: List[str]) -> None:
 
 def validate_balancer_config(cfg: BalancerConfig) -> None:
     """ValueError со списком всех ошибок сразу."""
-    errors: List[str] = []
+    errors: list[str] = []
     if not isinstance(cfg.n_lines, int) or cfg.n_lines < 1:
         errors.append(f"balancer.n_lines must be an integer >= 1, got {cfg.n_lines!r}")
     if not cfg.fonts or len(set(cfg.fonts)) != len(cfg.fonts):
@@ -235,7 +235,7 @@ def validate_balancer_config(cfg: BalancerConfig) -> None:
 
 
 def load_balancer_config(path: Path) -> BalancerConfig:
-    raw: Dict[str, Any] = {}
+    raw: dict[str, Any] = {}
     if path.exists():
         with open(path, "r", encoding="utf-8") as f:
             raw = yaml.safe_load(f) or {}

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import io
 import random
-from typing import List, Optional, Tuple
 
 from faker import Faker
 from PIL import Image, ImageDraw
@@ -55,12 +54,12 @@ def _make_placeholder_image(rng: random.Random, caption: str) -> bytes:
 
 
 def generate_fake_article(
-    seed: Optional[int] = None,
-    locales: Tuple[str, ...] = ("ru_RU", "en_US"),
+    seed: int | None = None,
+    locales: tuple[str, ...] = ("ru_RU", "en_US"),
     n_sections: int = 4,
     include_images: bool = True,
-    sentences_range: Tuple[int, int] = (3, 7),
-) -> List[ContentBlock]:
+    sentences_range: tuple[int, int] = (3, 7),
+) -> list[ContentBlock]:
     """One Faker instance per configured locale, built once up front; every
     paragraph/table-adjacent block below picks a random locale and uses
     that instance -- mixed-language pages, not one language for the whole
@@ -78,7 +77,7 @@ def generate_fake_article(
         return loc.split("_")[0].lower()
 
     loc0, faker0, _ = pick()
-    blocks: List[ContentBlock] = [
+    blocks: list[ContentBlock] = [
         ContentBlock(type="heading", text=faker0.catch_phrase(), level=1, language=lang_code(loc0))
     ]
 

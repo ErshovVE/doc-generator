@@ -19,7 +19,6 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
 
 RU_LOWER = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
 EN_LOWER = "abcdefghijklmnopqrstuvwxyz"
@@ -31,7 +30,7 @@ CAPS_ONLY_UPPER = "ЪЫЬ"  # с этих букв слова не начина�
 
 @dataclass(frozen=True)
 class Alphabet:
-    groups: Dict[str, str]  # группа -> символы в порядке
+    groups: dict[str, str]  # группа -> символы в порядке
 
     @property
     def chars(self) -> str:
@@ -58,12 +57,12 @@ def default_alphabet() -> Alphabet:
     })
 
 
-def load_alphabet(path: Optional[str]) -> Alphabet:
+def load_alphabet(path: str | None) -> Alphabet:
     """Алфавит из файла (любые символы, пробельные игнорируются) или встроенный."""
     if not path:
         return default_alphabet()
     text = Path(path).read_text(encoding="utf-8")
-    seen: Dict[str, List[str]] = {}
+    seen: dict[str, list[str]] = {}
     for char in dict.fromkeys(ch for ch in text if not ch.isspace()):
         seen.setdefault(_group_of(char), []).append(char)
     return Alphabet({g: "".join(seen[g]) for g in GROUP_ORDER if g in seen})
@@ -75,7 +74,7 @@ class GroupCoverage:
     total: int
     floor: float  # минимум вхождений символа
     missing: str  # символы, которых нет вовсе
-    below: Tuple[Tuple[str, int], ...]  # (символ, сколько есть) -- есть, но ниже пола
+    below: tuple[tuple[str, int], ...]  # (символ, сколько есть) -- есть, но ниже пола
 
     @property
     def ok(self) -> bool:
@@ -85,13 +84,13 @@ class GroupCoverage:
 class CharStats:
     """Счётчик символов датасета (без пробельных)."""
 
-    def __init__(self, counts: Optional[Dict[str, int]] = None):
+    def __init__(self, counts: dict[str, int] | None = None):
         self.counts: Counter = Counter(counts or {})
 
     def add(self, text: str) -> None:
         self.counts.update(ch for ch in text if not ch.isspace())
 
-    def coverage(self, alphabet: Alphabet, floor: float) -> List[GroupCoverage]:
+    def coverage(self, alphabet: Alphabet, floor: float) -> list[GroupCoverage]:
         report = []
         for group, chars in alphabet.groups.items():
             total = sum(self.counts[c] for c in chars)
@@ -101,7 +100,7 @@ class CharStats:
             report.append(GroupCoverage(group, total, minimum, missing, below))
         return report
 
-    def deficits(self, alphabet: Alphabet, floor: float) -> Dict[str, float]:
+    def deficits(self, alphabet: Alphabet, floor: float) -> dict[str, float]:
         """Сколько вхождений не хватает каждому символу до пола (>0 -- дефицит)."""
         result = {}
         for cov in self.coverage(alphabet, floor):

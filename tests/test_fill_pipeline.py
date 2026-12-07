@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional
 
 import pytest
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -12,11 +11,31 @@ from docgen.builder import build_docx
 from docgen.content.base import ContentBlock, TableCellContent, TableContent
 from docgen.content.kinds import Providers, column_kinds
 from docgen.convert import convert_docx_to_pdf
-from docgen.extract.pdf_layout import _classify_table_border_style, _table_column_widths_pt, _table_font_size_pt
+from docgen.extract.pdf_layout import (
+    _classify_table_border_style,
+    _table_column_widths_pt,
+    _table_font_size_pt,
+)
 from docgen.extract.pipeline import extract_template, write_template
-from docgen.extract.schema import FieldSlot, TemplateBlock, TemplateDocument, TemplatePage, TemplateTableCell
-from docgen.fill.pipeline import _fill_value, _substitute_slots, fill_template, load_template
-from docgen.style import ParagraphStyleConfig, RandomStyleConfig, StyleSampler, TableStyleConfig, fill_style_config
+from docgen.extract.schema import (
+    FieldSlot,
+    TemplateBlock,
+    TemplateDocument,
+    TemplatePage,
+    TemplateTableCell,
+)
+from docgen.fill.pipeline import (
+    _fill_value,
+    _substitute_slots,
+    fill_template,
+    load_template,
+)
+from docgen.style import (
+    ParagraphStyleConfig,
+    RandomStyleConfig,
+    StyleSampler,
+    fill_style_config,
+)
 
 
 def _providers_and_kinds(seed: int = 1, locale: str = "en_US"):
@@ -180,7 +199,7 @@ def test_page_size_name_and_margins_from_extracted_page():
         blocks=[],
     )
     assert page_size_name(doc) == "A4"
-    top, bottom, left, right = page_margins_cm(doc)
+    top, _bottom, left, _right = page_margins_cm(doc)
     assert top == pytest.approx(2.0, abs=0.01)
     assert left == pytest.approx(1.0, abs=0.01)
 
@@ -488,7 +507,7 @@ def test_fill_template_table_block_propagates_column_widths():
     assert blocks[0].table.column_widths_pt == [30.0, 200.0]
 
 
-def _table_content(border_style: Optional[str] = None) -> TableContent:
+def _table_content(border_style: str | None = None) -> TableContent:
     return TableContent(
         rows=[
             [TableCellContent(text="Name", is_header=True), TableCellContent(text="Value", is_header=True)],

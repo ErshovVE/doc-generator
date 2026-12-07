@@ -58,7 +58,9 @@ def _fake_extract():
                            extract_page_text_lines=lambda page, width, height, rng=None: [line])
 
 
-def _candidates(monkeypatch, layer, degrade=DegradeTarget(page_share=1.0), rng=None):
+def _candidates(monkeypatch, layer, degrade=None, rng=None):
+    if degrade is None:
+        degrade = DegradeTarget(page_share=1.0)
     monkeypatch.setattr(extract_module, "_degrade_layer", layer)
     rejected: Counter = Counter()
     found = extract_module.page_candidates(None, 0, _fake_extract(), ["Carlito"], rng or random.Random(0),

@@ -11,16 +11,15 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
 
 RUNS_LOG = "runs.jsonl"
 STAGES = ("generate", "convert", "harvest")
 
 
 def fmt_duration(seconds: float) -> str:
-    seconds = int(round(seconds))
+    seconds = round(seconds)
     hours, rest = divmod(seconds, 3600)
     minutes, secs = divmod(rest, 60)
     if hours:
@@ -32,9 +31,9 @@ def fmt_duration(seconds: float) -> str:
 class Stopwatch:
     """Секунды по этапам: with watch.stage("harvest"): ..."""
 
-    seconds: Dict[str, float] = field(default_factory=dict)
+    seconds: dict[str, float] = field(default_factory=dict)
 
-    def stage(self, name: str) -> "_Stage":
+    def stage(self, name: str) -> _Stage:
         return _Stage(self, name)
 
     def summary(self) -> str:
@@ -72,14 +71,15 @@ class Progress:
 def append_run(out_dir: Path, started: datetime, seconds: float, lines_before: int, lines_after: int,
                mode: str) -> None:
     record = {
-        "started": started.isoformat(timespec="seconds"), "finished": datetime.now().isoformat(timespec="seconds"),
+        "started": started.isoformat(timespec="seconds"),
+        "finished": datetime.now(tz=timezone.utc).isoformat(timespec="seconds"),
         "seconds": round(seconds, 1), "lines_before": lines_before, "lines_after": lines_after, "mode": mode,
     }
     with open(out_dir / RUNS_LOG, "a", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(record) + "\n")
 
 
-def _read_jsonl(path: Path) -> List[dict]:
+def _read_jsonl(path: Path) -> list[dict]:
     if not path.exists():
         return []
     records = []
@@ -91,7 +91,7 @@ def _read_jsonl(path: Path) -> List[dict]:
     return records
 
 
-def timing_report(out_dir: Path, current_seconds: Optional[float] = None, current_added: int = 0) -> dict:
+def timing_report(out_dir: Path, current_seconds: float | None = None, current_added: int = 0) -> dict:
     """Суммарное время генерирующих запусков (включая текущий) и этапов пакетов."""
     runs = [r for r in _read_jsonl(out_dir / RUNS_LOG) if r.get("mode") == "generate"]
     seconds = sum(r["seconds"] for r in runs) + (current_seconds or 0.0)

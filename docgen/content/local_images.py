@@ -11,19 +11,18 @@ from __future__ import annotations
 
 import random
 from pathlib import Path
-from typing import List, Optional
 
 from .base import ImageContent
 
 _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff"}
 
 
-def list_local_images(dirs: List[str]) -> List[Path]:
+def list_local_images(dirs: list[str]) -> list[Path]:
     """Scan `dirs` (recursively) for image files. Silently skips a
     directory that doesn't exist rather than raising -- a typo'd path in
     config.yaml should degrade to "no local images," not crash a whole
     generation run."""
-    paths: List[Path] = []
+    paths: list[Path] = []
     for d in dirs:
         base = Path(d)
         if not base.is_dir():
@@ -38,7 +37,7 @@ def list_local_images(dirs: List[str]) -> List[Path]:
     return sorted(paths)
 
 
-def pick_local_image(paths: List[Path], rng: random.Random) -> Optional[ImageContent]:
+def pick_local_image(paths: list[Path], rng: random.Random) -> ImageContent | None:
     if not paths:
         return None
     path = rng.choice(paths)

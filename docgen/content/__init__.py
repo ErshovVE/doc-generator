@@ -1,8 +1,14 @@
 from __future__ import annotations
 
-from typing import Callable, Optional
+from collections.abc import Callable
 
-from .base import ContentBlock, ImageContent, ListContent, TableCellContent, TableContent
+from .base import (
+    ContentBlock,
+    ImageContent,
+    ListContent,
+    TableCellContent,
+    TableContent,
+)
 
 __all__ = [
     "ContentBlock",

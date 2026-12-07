@@ -13,8 +13,6 @@ change them if your RandomStyleConfig departs a lot from those defaults.
 """
 from __future__ import annotations
 
-from typing import List
-
 from .content.base import ContentBlock
 
 WORDS_PER_PAGE = 500
@@ -23,7 +21,7 @@ IMAGE_PAGE_FRACTION = 0.15
 HEADING_PAGE_FRACTION = 0.05
 
 
-def estimate_pages(blocks: List[ContentBlock]) -> float:
+def estimate_pages(blocks: list[ContentBlock]) -> float:
     words = 0
     table_rows = 0
     n_images = 0
