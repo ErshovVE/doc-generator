@@ -18,16 +18,15 @@ evaluating document-parsing and text-recognition models.
 
 ## Operating Modes
 
-`docgen` has **four distinct modes** with different goals and maturity levels:
+`docgen` has **three distinct modes** with different goals and maturity levels:
 
 | Mode | Entry Point | Status | API Keys? | Input → Output | Guide |
 |---|---|---|---|---|---|
-| **1. Balanced OCR line dataset** | `docgen.balance` | **Production-ready** | No | `config.yaml` (+ optional existing `dataset.tsv` / docx / PDFs) → `dataset.tsv` + lossless WebP line crops + `balance_report.html` | [docs/BALANCER.md](docs/BALANCER.md) |
+| **1. Balanced OCR line dataset** | `docgen.balance` | **Ready** | No | `config.yaml` (+ optional existing `dataset.tsv` / docx / PDFs) → `dataset.tsv` + lossless WebP line crops + `balance_report.html` | [docs/BALANCER.md](docs/BALANCER.md) |
 | **2. Random documents from scratch** | `docgen.generate` | **Ready** | No (`--source fake`) | `config.yaml` (Wikipedia / Faker) → diverse `.docx` corpus + `stats_report.yaml` | [docs/RANDOM_GENERATION.md](docs/RANDOM_GENERATION.md) |
-| **3. Built-in document samples** | `docgen.samples` | **Ready** | No | `--kind <type>` → structured `.docx` samples (letters, invoices, contracts, etc.) | See below |
-| **4. Real-document template cloning & iterative agent refinement (Skill)** | `docgen.extract` → `docgen.fill` / Coddy `/compare-fill` | **Experimental** (iterative skill loop is currently unreliable) | Optional (required for scans & agent) | PDF/scan → `template.yaml` → N `.docx` files with the same layout and fake slot values | [docs/TEMPLATE_PIPELINE.md](docs/TEMPLATE_PIPELINE.md) |
+| **3. Template-based generation & iterative refinement (Skill)** | `docgen.extract` → `docgen.fill` / `docgen.samples` / Coddy `/compare-fill` | **Experimental** (tested on 7 built-in templates; iterative skill loop is currently unreliable) | Optional (required for scans & agent) | Built-in template or PDF/scan → `template.yaml` → N `.docx` files with the same layout and fake slot values | [docs/TEMPLATE_PIPELINE.md](docs/TEMPLATE_PIPELINE.md) |
 
-### Mode 1 — Balanced OCR Line Dataset (`docgen.balance`) — *Production-ready*
+### Mode 1 — Balanced OCR Line Dataset (`docgen.balance`) — *Ready*
 
 Generates a line-crop dataset (`path\ttext` or `path\ttext\tw\th` for PaddleOCR `MultiScaleDataSet`)
 whose distribution matches exact targets across **43 free fonts**, font sizes (`8–24 pt`), styles
@@ -43,20 +42,20 @@ colors, margins, landscape/portrait, multi-column sections, headers/footers, TOC
 with Faker/Mimesis fields, images). Designed for general document-layout training and testing;
 outputs `stats_report.yaml` to verify corpus balance before training.
 
-### Mode 3 — Built-in Document Samples (`docgen.samples`) — *Ready*
+### Mode 3 — Template-Based Generation & Iterative Skill Refinement (`docgen.extract` / `docgen.fill` / `docgen.samples` / `/compare-fill`) — *Experimental*
 
-Generates realistic structured `.docx` documents from hardcoded Python templates with Faker/Mimesis
-values: `letter`, `bank_statement`, `receipt`, `delivery_note`, `contract`, `service_act`,
-`rental_agreement`. Supports `--preview` (PNG render) and `--local-image-dir` (real logos/stamps).
+Generates structured `.docx` files from a template with synthetic slot values. Currently
+experimental and tested on **7 built-in synthetic templates** (`docgen.samples`: `letter`,
+`bank_statement`, `receipt`, `delivery_note`, `contract`, `service_act`, `rental_agreement`) as well
+as a small set of real PDFs:
 
-### Mode 4 — Template Cloning & Iterative Skill Refinement (`docgen.extract` / `/compare-fill`) — *Experimental*
-
-Splits into two sub-workflows:
-
-- **One-shot extraction & fill (`docgen.extract` → `docgen.fill` → `compare_to_source`)**: extracts
-  page geometry, text blocks, tables, blanks (`____`), and regex-classified field slots into
-  `template.yaml`, then refills slots with fake data. Works well on clean text-layer PDFs, while
-  complex tables or scans still need manual YAML cleanup.
+- **Built-in sample templates (`docgen.samples`, no PDF / no API keys):** exercises the `fill →
+  build` path on the 7 hardcoded document templates above; supports `--preview` (PNG render) and
+  `--local-image-dir` (logos/stamps).
+- **One-shot cloning from a real PDF (`docgen.extract` → `docgen.fill` → `compare_to_source`):**
+  extracts page geometry, text blocks, tables, blanks (`____`), and regex-classified field slots into
+  `template.yaml`, then refills slots with fake data. Works reasonably well on clean text-layer PDFs,
+  while complex tables or scans still need manual YAML cleanup.
 - **Iterative refinement via Skill (`.coddy/skills/compare-fill/SKILL.md`, `docker compose run --rm agent …`) — *Work in progress / currently unreliable***:
   runs an autonomous vision-LLM agent inside a read-only Docker sandbox. On each iteration the agent
   reads the `layout score`, `DIAGNOSIS` hints, and `side_by_side_view.png` / `diff_view.png`, then
@@ -94,17 +93,16 @@ docker compose --profile balancer run --rm balancer --n-lines 20000 --parallel 4
 docker compose run --rm sandbox python -m docgen.generate --config config.yaml --source fake --n-documents 20 --seed 1
 ```
 
-**Mode 3 — Built-in samples** (no API keys required):
+**Mode 3 — Template-based generation & experimental agent loop:**
 
 ```bash
+# Built-in template demo (no PDF or API keys required; kinds: letter, bank_statement, receipt,
+# delivery_note, contract, service_act, rental_agreement)
 docker compose run --rm sandbox python -m docgen.samples --kind letter --out out/samples --n-documents 5 --seed 1
 ```
 
-*(Supported kinds: `letter`, `bank_statement`, `receipt`, `delivery_note`, `contract`, `service_act`, `rental_agreement`.)*
-
-**Mode 4 — Template cloning & experimental agent loop:**
-Place source PDFs in `./data/` (gitignored), copy `.env.example` to `.env`, and configure API keys
-if using `llm_vision` or the agent (see [Environment Variables](#environment-variables) and
+For real PDFs, place files in `./data/` (gitignored), copy `.env.example` to `.env`, and configure
+API keys if using `llm_vision` or the agent (see [Environment Variables](#environment-variables) and
 [docker/README.md](docker/README.md)):
 
 ```bash
@@ -161,8 +159,8 @@ Running `docgen.balance` locally also requires LibreOffice Writer, the fonts lis
 
 Set values in `.env` (see [`.env.example`](.env.example)) next to `docker-compose.yml` (`.env` is
 gitignored). All variables except `SOFFICE_PATH` and `OCR_MARKUP_PATH` are only needed for
-`--vision-backend llm_vision`, `--judge`, and the experimental agent loop. Modes 1–3 and plain PDF
-text-layer extraction work without API keys.
+`--vision-backend llm_vision`, `--judge`, and the experimental agent loop. Modes 1–2, built-in
+samples, and plain PDF text-layer extraction work without API keys.
 
 | Variable | Required | Description |
 |---|---|---|
@@ -188,9 +186,9 @@ docgen/
   balance/    Mode 1: OCR line-dataset balancer (targets, feasibility, PDF harvesting, phase 2)
   generate.py Mode 2: corpus generation from scratch via config.yaml
   content/    content sources (wikipedia, fake), field generator registry kinds.py
-  samples/    Mode 3 built-in samples + Mode 4 compare_to_source, layout_metric, diagnostics
-  extract/    Mode 4: PDF/image → TemplateDocument (pdf_layout, classify, llm_vision, schema)
-  fill/       Mode 4: TemplateDocument → ContentBlock[] with synthetic slot values
+  samples/    Mode 3: built-in templates + compare_to_source, layout_metric, diagnostics
+  extract/    Mode 3: PDF/image → TemplateDocument (pdf_layout, classify, llm_vision, schema)
+  fill/       Mode 3: TemplateDocument → ContentBlock[] with synthetic slot values
   builder.py  ContentBlock[] → python-docx Document
   style.py    StyleSampler: random styles (generate) / low-variance fallback (fill)
   convert.py  docx → pdf via LibreOffice
@@ -214,7 +212,7 @@ Codebase maps are available in [docs/CODEMAPS/](docs/CODEMAPS/).
   `python -m pytest -q tests/test_layout_metric.py` (and `layout_metric --corpus … --baseline …` if
   you have a local PDF regression set).
 * **Commits:** conventional commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `build:`).
-* **Privacy:** `data/`, `out/`, `templates/`, `*.docx`, and `.env` are gitignored. In Mode 4, static
+* **Privacy:** `data/`, `out/`, `templates/`, `*.docx`, and `.env` are gitignored. In Mode 3, static
   text outside template slots is copied verbatim, so review `template.yaml` before sharing outputs
   built from a real document.
 

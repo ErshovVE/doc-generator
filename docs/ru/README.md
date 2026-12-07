@@ -18,16 +18,15 @@
 
 ## Режимы работы
 
-В `docgen` есть **четыре отдельных режима** с разными задачами и степенью готовности:
+В `docgen` есть **три отдельных режима** с разными задачами и степенью готовности:
 
 | Режим | Точка входа | Статус | API-ключи? | Вход → Выход | Документация |
 |---|---|---|---|---|---|
-| **1. Балансировщик датасета строк для OCR** | `docgen.balance` | **Готов к работе** | Нет | `config.yaml` (+ опционально готовый `dataset.tsv` / docx / PDF) → `dataset.tsv` + кропы WebP без потерь + `balance_report.html` | [BALANCER.md](BALANCER.md) |
+| **1. Балансировщик датасета строк для OCR** | `docgen.balance` | **Готов** | Нет | `config.yaml` (+ опционально готовый `dataset.tsv` / docx / PDF) → `dataset.tsv` + кропы WebP без потерь + `balance_report.html` | [BALANCER.md](BALANCER.md) |
 | **2. Случайные документы с нуля** | `docgen.generate` | **Готов** | Нет (`--source fake`) | `config.yaml` (Википедия / Faker) → разнообразный корпус `.docx` + `stats_report.yaml` | [RANDOM_GENERATION.md](RANDOM_GENERATION.md) |
-| **3. Встроенные образцы документов** | `docgen.samples` | **Готов** | Нет | `--kind <тип>` → структурированные `.docx` (письма, счета, договоры и др.) | См. ниже |
-| **4. Клонирование по реальному документу и итеративное улучшение через skill** | `docgen.extract` → `docgen.fill` / Coddy `/compare-fill` | **Экспериментальный** (агентный цикл через skill пока нестабилен) | Опционально (нужны для сканов и агента) | PDF/скан → `template.yaml` → N `.docx` той же вёрстки с фейковыми данными в слотах | [TEMPLATE_PIPELINE.md](TEMPLATE_PIPELINE.md) |
+| **3. Генерация по шаблону и итеративное улучшение через skill** | `docgen.extract` → `docgen.fill` / `docgen.samples` / Coddy `/compare-fill` | **Экспериментальный** (протестирован на 7 встроенных шаблонах; агентный цикл через skill пока нестабилен) | Опционально (нужны для сканов и агента) | Встроенный шаблон или PDF/скан → `template.yaml` → N `.docx` той же вёрстки с фейковыми данными в слотах | [TEMPLATE_PIPELINE.md](TEMPLATE_PIPELINE.md) |
 
-### Режим 1 — Балансировщик датасета строк для OCR (`docgen.balance`) — *готов к работе*
+### Режим 1 — Балансировщик датасета строк для OCR (`docgen.balance`) — *готов*
 
 Строит датасет кропов строк (`path\ttext` или `path\ttext\tw\th` для `MultiScaleDataSet` в PaddleOCR),
 выровненный по заданным целям: **43 свободных шрифта**, кегли `8–24 pt`, начертания
@@ -42,18 +41,17 @@
 реквизитами Faker/Mimesis, картинки). Нужен для разнообразных корпусов разбора документов; пишет
 `stats_report.yaml` для проверки баланса до обучения.
 
-### Режим 3 — Встроенные образцы документов (`docgen.samples`) — *готов*
+### Режим 3 — Генерация по шаблону и итеративное улучшение через skill (`docgen.extract` / `docgen.fill` / `docgen.samples` / `/compare-fill`) — *экспериментальный*
 
-Генерирует реалистичные структурированные `.docx` по шаблонам, заданным в коде, со случайными
-значениями Faker/Mimesis: `letter`, `bank_statement`, `receipt`, `delivery_note`, `contract`,
-`service_act`, `rental_agreement`. Поддерживает `--preview` (PNG) и `--local-image-dir` (реальные
-логотипы/картинки).
+Генерирует структурированные `.docx` по шаблону с подстановкой фейковых значений в слоты.
+Сейчас режим экспериментальный и протестирован на **7 встроенных синтетических шаблонах**
+(`docgen.samples`: `letter`, `bank_statement`, `receipt`, `delivery_note`, `contract`,
+`service_act`, `rental_agreement`) и небольшом наборе реальных PDF:
 
-### Режим 4 — Клонирование по реальному документу и итеративное улучшение через skill (`docgen.extract` / `/compare-fill`) — *экспериментальный*
-
-Состоит из двух сценариев:
-
-- **Однократное извлечение и заполнение (`docgen.extract` → `docgen.fill` → `compare_to_source`)**:
+- **Встроенные шаблоны (`docgen.samples`, без PDF и API-ключей):** проверяет и демонстрирует путь
+  `fill → build` на 7 шаблонах деловых документов из кода; поддерживает `--preview` (PNG) и
+  `--local-image-dir` (логотипы/картинки).
+- **Однократное клонирование реального PDF (`docgen.extract` → `docgen.fill` → `compare_to_source`):**
   извлекает геометрию страниц, блоки текста, таблицы, пропуски (`____`) и слоты полей в
   `template.yaml`, после чего генерирует N документов с фейковыми значениями в слотах. Неплохо
   работает на чистых PDF с текстовым слоем; сложные таблицы и сканы требуют ручной правки YAML.
@@ -95,18 +93,17 @@ docker compose --profile balancer run --rm balancer --n-lines 20000 --parallel 4
 docker compose run --rm sandbox python -m docgen.generate --config config.yaml --source fake --n-documents 20 --seed 1
 ```
 
-**Режим 3 — Встроенные образцы** (API-ключи не нужны):
+**Режим 3 — Генерация по шаблону и экспериментальный агентный цикл:**
 
 ```bash
+# Демо на встроенных шаблонах (без PDF и API-ключей; типы: letter, bank_statement, receipt,
+# delivery_note, contract, service_act, rental_agreement)
 docker compose run --rm sandbox python -m docgen.samples --kind letter --out out/samples --n-documents 5 --seed 1
 ```
 
-*(Доступные типы: `letter`, `bank_statement`, `receipt`, `delivery_note`, `contract`, `service_act`, `rental_agreement`.)*
-
-**Режим 4 — Клонирование шаблона и экспериментальный агентный цикл:**
-Положите PDF в `./data/` (папка в `.gitignore`), скопируйте `.env.example` в `.env` и заполните
-ключи, если используете `llm_vision` или агента (см. [переменные окружения](#переменные-окружения)
-и [docker/README.md](../../docker/README.md)):
+Для реальных PDF положите файлы в `./data/` (папка в `.gitignore`), скопируйте `.env.example` в
+`.env` и заполните ключи, если используете `llm_vision` или агента (см.
+[переменные окружения](#переменные-окружения) и [docker/README.md](../../docker/README.md)):
 
 ```bash
 # Однократный прогон конвейера (extract -> fill -> build -> сравнение), без агента
@@ -158,7 +155,8 @@ mammoth + playwright (они нужны только для HTML-превью `-
 
 Скопируйте [`.env.example`](../../.env.example) в `.env` рядом с `docker-compose.yml` (файл `.env` в `.gitignore`). Все переменные,
 кроме `SOFFICE_PATH` и `OCR_MARKUP_PATH`, нужны только для `--vision-backend llm_vision`, `--judge` и
-экспериментального агентного цикла. Режимы 1–3 и обычное извлечение PDF с текстовым слоем работают без них.
+экспериментального агентного цикла. Режимы 1–2, встроенные образцы и обычное извлечение PDF с
+текстовым слоем работают без них.
 
 | Переменная | Обязательна | Описание |
 |---|---|---|
@@ -183,9 +181,9 @@ docgen/
   balance/    Режим 1: балансировщик датасета строк для OCR (цели, достижимость, отбор из PDF, фаза 2)
   generate.py Режим 2: генерация с нуля по config.yaml
   content/    источники контента (wikipedia, fake), реестр генераторов полей kinds.py
-  samples/    Режим 3 (встроенные образцы) + Режим 4 (compare_to_source, layout_metric, diagnostics)
-  extract/    Режим 4: PDF/картинка → TemplateDocument (pdf_layout, classify, llm_vision, schema)
-  fill/       Режим 4: TemplateDocument → ContentBlock[] с фейковыми значениями в слотах
+  samples/    Режим 3: встроенные шаблоны + compare_to_source, layout_metric, diagnostics
+  extract/    Режим 3: PDF/картинка → TemplateDocument (pdf_layout, classify, llm_vision, schema)
+  fill/       Режим 3: TemplateDocument → ContentBlock[] с фейковыми значениями в слотах
   builder.py  ContentBlock[] → python-docx Document
   style.py    StyleSampler: случайные стили (generate) / фиксированный фолбэк (fill)
   convert.py  docx → pdf через LibreOffice
@@ -210,7 +208,7 @@ tests/        pytest
   запускайте ещё и `layout_metric --corpus … --baseline …`. Балл не должен падать ни на одном
   документе.
 * **Коммиты:** conventional commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `build:`).
-* **Приватность:** `data/`, `out/`, `templates/`, `*.docx` и `.env` лежат в `.gitignore`. В Режиме 4
+* **Приватность:** `data/`, `out/`, `templates/`, `*.docx` и `.env` лежат в `.gitignore`. В Режиме 3
   текст вне слотов копируется в результат дословно, поэтому перед публикацией вывода, сделанного по
   реальному документу, проверьте `template.yaml`.
 
