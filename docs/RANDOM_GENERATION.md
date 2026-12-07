@@ -277,7 +277,7 @@ Keys overlay dataclass defaults (`docgen/config.py`, `docgen/style.py`). Omitted
 | Key | Meaning |
 |---|---|
 | `font_choices`, `heading_font_choices` | body and heading font pools (headings default to `font_choices`) |
-| `body_font_size_pt_range`, `heading_font_size_pt_range` | font size ranges |
+| `body_font_size_pt_range`, `heading_font_size_pt_range`, `font_size_step_pt` | font size ranges and sampling step (default `1.0` pt) |
 | `color_palette`, `random_color_probability` | text colors and probability of fully random RGB |
 | `bold_probability`, `italic_probability`, `underline_probability` | per-run text emphasis |
 | `alignment_weights` | `LEFT` / `JUSTIFY` / `CENTER` |
@@ -292,7 +292,7 @@ Keys overlay dataclass defaults (`docgen/config.py`, `docgen/style.py`). Omitted
 | `named_style_probability`, `style_names` | probability and list of built-in Word table styles |
 | `border_probability`, `border_style_choices`, `border_width_pt_range`, `border_color_palette`, `random_border_color_probability` | manual borders (when not using a named style) |
 | `cell_shading_probability`, `cell_shading_palette`, `header_row_shading_probability`, `header_row_bold` | shading and header formatting |
-| `cell_padding_cm_range` | cell padding |
+| `cell_padding_cm_range`, `cell_alignment_weights` | cell padding and horizontal alignment weights |
 
 ### `style.page`
 

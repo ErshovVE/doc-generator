@@ -1,9 +1,8 @@
-"""Regression tests for the fixes from the 2026-09-22 repository review
-(.claude/reviews/repo-review-2026-09-22.md) that didn't fit an existing
+"""Regression tests for repository review fixes that didn't fit an existing
 test module's topic."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 
@@ -29,7 +28,7 @@ def test_document_date_is_stable_for_a_seed_and_does_not_consume_sampler_rng():
 
 
 def test_document_date_without_seed_is_today():
-    assert _document_date(StyleSampler(RandomStyleConfig(), seed=None)) == datetime.now(tz=timezone.utc).date()
+    assert _document_date(StyleSampler(RandomStyleConfig(), seed=None)) == datetime.now(tz=UTC).date()
 
 
 def test_row_span_past_the_last_row_is_clamped():
@@ -52,7 +51,7 @@ def test_list_local_images_is_sorted(tmp_path: Path):
 
 
 def test_retry_after_accepts_http_date_and_is_capped():
-    in_ten_s = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=10), usegmt=True)
+    in_ten_s = format_datetime(datetime.now(UTC) + timedelta(seconds=10), usegmt=True)
     assert 0 < wikipedia._retry_after_seconds(in_ten_s, fallback=1.0) <= 11
     assert wikipedia._retry_after_seconds("3600", fallback=1.0) == wikipedia._MAX_RETRY_AFTER_S
     assert wikipedia._retry_after_seconds("garbage", fallback=1.5) == 1.5

@@ -103,8 +103,8 @@ section (a landscape table page inside a portrait letter works). `dpi` must stay
   the next stop); `column` 0/1 + `column_x0_pt` for side-by-side columns.
 - font: `font_name`, `font_size_pt`, `bold`, `italic`, `color_rgb` [r, g, b].
 - fill-in blanks: `trailing_blank_width_pt` (width of the `_____` line after the text).
-- `slots` -- spans of `text` marked as fields (not used yet: the document is rebuilt 1:1 with
-  its own text). If you change `text`, fix or remove the slots whose offsets it breaks.
+- `slots` -- spans of `text` marked as fields (used by `docgen.fill`; `compare_to_source` keeps
+  the source text 1:1 to score layout fidelity). If you change `text`, fix or remove the slots whose offsets it breaks.
 - tables: `table_rows` (rows of cells: `text`, `row_span`, `col_span`, `is_header`, `slots`),
   `table_column_widths_pt`, `table_row_heights_pt`, `table_font_size_pt`, `table_header_bold`,
   `table_border_style` (`none`/`full`/`horizontal_only`), `table_border_width_pt`.

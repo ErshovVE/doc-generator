@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Convenience wrapper around the compare-fill workflow
-# (.claude/commands/compare-fill.md), using the sandbox's LibreOffice
+# (see docs/TEMPLATE_PIPELINE.md), using the sandbox's LibreOffice
 # renderer so generated.png goes through the same PDF-rasterization path
 # as original.png.
 #

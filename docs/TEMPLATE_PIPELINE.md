@@ -106,7 +106,7 @@ Vision backends (`vision_backends.get_vision_backend`):
 | Name | Status |
 |---|---|
 | `none` | default; returns 0 blocks for pages without a usable text layer |
-| `llm_vision` | working integration (Anthropic / OpenAI-compatible / `g4f`) |
+| `llm_vision` | working integration (Anthropic / OpenAI-compatible / `g4f`): uses `LLMTextBackend` (`llm_text_backend.py`, `max_tokens=16384`) on text-layer pages and `_LLMVisionBackend` (`max_tokens=4096`) on scan/image pages |
 | `dots_ocr`, `paddleocr_vl` | registered stubs raising `NotImplementedError` |
 
 ### 2.2 Native Page Extraction (`pdf_layout.extract_page_blocks`)
@@ -130,17 +130,22 @@ Steps run in strict order inside `docgen/extract/pdf_layout.py`:
 Page geometry (`compute_page_geometry`) infers `orientation`, `page_size_name`
 (`A3/A4/A5/Letter/Legal`), and margins from content bounding boxes.
 
-### 2.3 Vision Extraction (`llm_vision` with Self-Check)
+### 2.3 Vision & Text-Layer LLM Extraction (`llm_vision`)
 
-`_LLMVisionBackend` calls the configured LLM twice per page:
-1. Forced `extract_blocks` tool call → structured `blocks[]`.
-2. Raw full-page transcription → `transcript`.
-3. `refine.refine_blocks` compares similarity between structured text and transcript; if `< 0.90`
-   and `--max-refine-iterations > 0`, it runs a correction pass with a diff hint and keeps the
-   higher-scoring result.
+When `--vision-backend llm_vision` is passed:
+- **Pages with a clean text layer** are routed to `LLMTextBackend` (`docgen/extract/llm_text_backend.py`),
+  which sends extracted words/boxes/fonts/rules to a single `build_template` tool call
+  (default `max_tokens=16384`, no separate `refine` pass).
+- **Scans, images, or garbled-text pages** go to `_LLMVisionBackend` (`llm_vision_backend.py`),
+  which calls the LLM twice per page:
+  1. Forced `extract_blocks` tool call → structured `blocks[]` (default `max_tokens=4096`).
+  2. Raw full-page transcription → `transcript`.
+  3. `refine.refine_blocks` compares similarity between structured text and transcript; if `< 0.90`
+     and `--max-refine-iterations > 0`, it runs a correction pass with a diff hint and keeps the
+     higher-scoring result.
 
 Every `llm_vision` call is a live LLM API request. `--max-refine-iterations 0` disables the
-correction pass; `--refine-log path.json` records before/after scores.
+vision correction pass; `--refine-log path.json` records before/after scores.
 
 ### 2.4 Field Classification (`classify.classify_text`)
 
@@ -256,8 +261,9 @@ via headless LibreOffice, rasterizes both sides at 150 dpi, and generates:
 
 ### 6.1 Layout Score & `diff.png`
 
-- For text-layer PDFs, `layout_metric` compares blocks/words on both sides (greedy matching within
-  36 pt; extra pages and unmatched blocks are penalized).
+- For text-layer PDFs, `layout_metric` aligns word sequences on both sides via `SequenceMatcher`
+  (comparing each word's absolute `x0` and its `dy` relative to the previous word so a single wrong
+  line break penalizes only the break point; extra/missing words and extra pages are penalized).
 - For image-only scans, `image_layout.py` scores ink occupancy on a 50×70 grid (F1 with 1-cell
   tolerance, auto-rotating sideways scans).
 - `diff.png` blurs both images (Gaussian 4 px) before differencing: soft red haze along lines is

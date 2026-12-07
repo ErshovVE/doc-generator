@@ -494,7 +494,7 @@ def main() -> None:
     parser.add_argument(
         "--vision-backend", type=str, default="none", choices=["none", "dots_ocr", "paddleocr_vl", "llm_vision"]
     )
-    parser.add_argument("--renderer", type=str, default="mammoth", choices=["mammoth", "libreoffice"])
+    parser.add_argument("--renderer", type=str, default="libreoffice", choices=["mammoth", "libreoffice"])
     parser.add_argument(
         "--template",
         type=Path,

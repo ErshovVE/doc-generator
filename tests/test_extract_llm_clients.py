@@ -46,6 +46,18 @@ def test_build_default_client_and_model_anthropic_missing_key_raises(monkeypatch
         build_default_client_and_model()
 
 
+def test_build_default_client_and_model_empty_key_raises(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    with pytest.raises(VisionBackendConfigError):
+        build_default_client_and_model()
+
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    with pytest.raises(VisionBackendConfigError):
+        build_default_client_and_model()
+
+
 def test_build_default_client_and_model_openai_provider(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")

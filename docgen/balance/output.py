@@ -27,10 +27,10 @@ import re
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
+from typing import Self
 
 import numpy as np
 from PIL import Image
-from typing_extensions import Self
 
 from .checkpoint import Checkpoint, tail_hash
 from .extract import Candidate
@@ -257,10 +257,6 @@ class DatasetWriter:
         running = [future for future, *_ in self._pending if not future.done()]
         if len(running) >= MAX_PENDING_CROPS:
             wait(running[: len(running) - MAX_PENDING_CROPS // 2])
-
-    @property
-    def pending(self) -> int:
-        return len(self._pending)
 
     def commit(self, source: str) -> None:
         """PDF прочитан целиком: дождаться его кропов, дописать строки и отметить PDF

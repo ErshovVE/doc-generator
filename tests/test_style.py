@@ -120,3 +120,16 @@ def test_a3_page_size_is_available(tmp_path):
 
     assert round(section.page_width.mm) == 420 and round(section.page_height.mm) == 297
     assert section.orientation == WD_ORIENT.LANDSCAPE
+
+
+def test_a5_and_legal_page_sizes_are_available():
+    from docx import Document
+
+    from docgen.oxml_extras import configure_page
+
+    section = Document().sections[0]
+    configure_page(section, "A5", "portrait")
+    assert round(section.page_width.mm) == 148 and round(section.page_height.mm) == 210
+
+    configure_page(section, "Legal", "portrait")
+    assert round(section.page_width.inches, 1) == 8.5 and round(section.page_height.inches, 1) == 14.0

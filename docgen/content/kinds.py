@@ -13,7 +13,7 @@ like.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from faker import Faker
 from mimesis import Address, Datetime, Finance, Numeric, Person
@@ -123,7 +123,7 @@ def column_kinds(is_ru: bool) -> dict[str, tuple[str, Callable[[Providers], str]
         # never claims a vehicle was made in the future.
         "year": (
             "Год выпуска" if is_ru else "Year",
-            lambda p: str(p.numeric.integer_number(1995, datetime.now(tz=timezone.utc).date().year)),
+            lambda p: str(p.numeric.integer_number(1995, datetime.now(tz=UTC).date().year)),
         ),
     }
 

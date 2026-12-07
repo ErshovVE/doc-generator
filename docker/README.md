@@ -1,11 +1,10 @@
 # Isolated sandbox for testing docgen's extract/fill skills
 
 Runs docgen's own python pipeline (`docgen.extract`, `docgen.fill`,
-`docgen.samples.compare_to_source` -- the same steps
-`.claude/commands/compare-fill.md` walks through) inside a container that
+`docgen.samples.compare_to_source` -- see `docs/TEMPLATE_PIPELINE.md`) inside a container that
 has nothing else in it: a real headless LibreOffice for docx -> PDF, and
 pdfplumber/pypdfium2 to rasterize PDF pages to PNG ("open the PDF with
-whatever and screenshot it"). No Claude Code.
+whatever and screenshot it").
 
 It does include one headless coding-agent harness -- **Coddy Agent**
 (github.com/coddy-project/coddy-agent, a single static Go binary, no
@@ -56,7 +55,7 @@ LLM_REASONING_EFFORT=none   # disable extended thinking on reasoning-capable mod
 LLM_PROVIDER=g4f
 G4F_MODEL=gpt-4o             # must be vision-capable on the chosen provider
 G4F_PROVIDER=PollinationsAI  # optional: unset = g4f picks/rotates a provider
-G4F_BASE_URL=http://localhost:1337/v1   # optional: local `g4f api` server
+G4F_BASE_URL=http://g4f:1337/v1         # inside Docker (or http://localhost:1337/v1 on the host)
 ```
 
 The `g4f` adapter does not rely on native tool calling (most free g4f
@@ -138,8 +137,8 @@ once, renders a filled document from it, compares (layout score, the `DIAGNOSIS`
 per-page diff images) and then improves **only that YAML**, re-rendering with
 `compare_to_source --template` after each edit. The `agent` service enforces this: it is the
 `sandbox` service with the repo mounted read-only and only `out/` writable, so a code edit
-fails at the filesystem. (Fixing docgen's own code from a comparison is the developer loop in
-`.claude/commands/compare-fill.md`, run outside this sandbox.)
+fails at the filesystem. (Fixing docgen's own code from a comparison is a separate developer
+workflow run outside this sandbox.)
 
 Extra positional args: `run_compare_fill_coddy.sh <pdf> [out-dir] [seed] [locale]`. Under the
 hood this is `coddy cli -cwd /app -permission-mode bypass -p "/compare-fill <pdf> --out ... --seed ... --locale ..."` --

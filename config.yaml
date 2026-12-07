@@ -82,7 +82,8 @@ style:
     alignment_weights: { CENTER: 0.5, LEFT: 0.3, RIGHT: 0.2 }
 
 # Балансировщик датасета строк для OCR (python -m docgen.balance) --
-# docs/BALANCER.md. Значения ниже совпадают с умолчаниями docgen/balance/config.py.
+# docs/BALANCER.md. Значения ниже совпадают с умолчаниями docgen/balance/config.py,
+# кроме расширенного списка `fonts` (40 семейств против 5 базовых в BalancerConfig).
 balancer:
   n_lines: 10000                   # сколько строк сгенерировать; меньше рассчитанного минимума -> отказ
   reference: null                  # существующий датасет path\ttext или balance_state.json прошлого прогона

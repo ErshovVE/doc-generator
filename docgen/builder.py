@@ -11,7 +11,7 @@ from __future__ import annotations
 import io
 import math
 import random
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from docx import Document
 from docx.document import Document as DocumentObject
@@ -709,7 +709,7 @@ def _document_date(sampler: StyleSampler) -> date:
     byte-for-byte reproducible regardless of when it's generated (it used
     to embed date.today()). Unseeded runs keep today's date."""
     if sampler.seed is None:
-        return datetime.now(tz=timezone.utc).date()
+        return datetime.now(tz=UTC).date()
     offset = random.Random(f"docgen-document-date-{sampler.seed}").randrange(_DOCUMENT_DATE_SPAN_DAYS)
     return _DOCUMENT_DATE_START + timedelta(days=offset)
 

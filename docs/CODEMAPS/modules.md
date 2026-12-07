@@ -1,4 +1,4 @@
-<!-- Generated: 2026-10-06 | Files scanned: 69 py (docgen, 24 in balance/) | Token estimate: ~1280 -->
+<!-- Updated: 2026-12-07 | Files scanned: 70 py (docgen, 24 in balance/) -->
 # Modules (backend map; no frontend in this repo)
 
 ## CLIs (python -m ...)
@@ -23,7 +23,8 @@ classify.py (171)      classify_text → FieldSlot[] (ordered regex priority, \t
 schema.py (370)        FieldSlot, TemplateTableCell, TemplateBlock, TemplatePage, TemplateDocument (.to_dict)
 render.py (69)         render_pages (pypdfium2, dpi 200)
 vision_backends.py     get_vision_backend: none | llm_vision | dots_ocr/paddleocr_vl (NotImplemented)
-llm_vision_backend.py  _LLMVisionBackend.analyze: extract_blocks tool + transcript → refine
+llm_vision_backend.py  _LLMVisionBackend.analyze: extract_blocks tool + transcript → refine (scans/images)
+llm_text_backend.py    LLMTextBackend: build_template tool on text-layer pages when --vision-backend llm_vision (max_tokens=16384)
 refine.py / compare.py refine_blocks (1 corrective retry if similarity < 0.90), similarity, diff_summary
 llm_clients.py (344)   build_default_client_and_model: anthropic | openai adapter | g4f adapter
 
@@ -44,7 +45,7 @@ fake.py / wikipedia.py / synthetic_table.py / local_images.py   content sources 
 
 ## samples/ (QA + loop tooling)
 compare_to_source.py (503)  loop step orchestrator, side_by_side/_view PNGs
-layout_metric.py (397)      block matching score (36pt radius), corpus/baseline
+layout_metric.py            word-level SequenceMatcher alignment (abs x0, relative dy), corpus/baseline
 image_layout.py             ink-grid F1 for scan pages, sideways detection
 page_diagnostics.py         classify_source_pages, diagnose → hints
 overflow.py                 spill page → margin_bottom / space_before recipe

@@ -67,10 +67,6 @@ DEFAULT_TABLE_STYLE_NAMES: list[str] = [
 ]
 
 
-def rgb_to_hex(rgb: RGB) -> str:
-    return "{:02X}{:02X}{:02X}".format(*rgb)
-
-
 @dataclass
 class ParagraphStyleConfig:
     font_choices: list[str] = field(default_factory=lambda: list(DEFAULT_FONTS))
@@ -451,9 +447,6 @@ class StyleSampler:
 
     def page_size(self) -> str:
         return self._record("page_size", self.weighted_choice(self.config.page.page_size_weights))
-
-    def margin_cm(self) -> float:
-        return self._record("margin_cm", self.uniform(self.config.page.margin_cm_range))
 
     def margin_top_cm(self) -> float:
         return self._record(

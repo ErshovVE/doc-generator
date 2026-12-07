@@ -195,18 +195,6 @@ def _set_border_side(borders_el, side: str, val: str = "single", sz: int = 8, co
     el.set(qn("w:color"), color)
 
 
-def set_cell_borders(cell, **sides: dict | None) -> None:
-    """sides: side name ("top"/"left"/"bottom"/"right"/"insideH"/"insideV")
-    -> {"val", "sz", "color"} dict, or None to hide that side entirely."""
-    tc_pr = cell._tc.get_or_add_tcPr()
-    tc_borders = _get_or_add(tc_pr, "w:tcBorders", _TCPR_ORDER)
-    for side, spec in sides.items():
-        if spec is None:
-            _set_border_side(tc_borders, side, val="nil", sz=0, color="auto")
-        else:
-            _set_border_side(tc_borders, side, **spec)
-
-
 def set_table_borders(table, **sides: dict | None) -> None:
     tbl_pr = table._tbl.tblPr
     tbl_borders = _get_or_add(tbl_pr, "w:tblBorders", _TBLPR_ORDER)
@@ -230,7 +218,9 @@ def border_spec(style: str, width_pt: float, color: RGB) -> dict:
 _PAGE_SIZES_PORTRAIT = {
     "A4": (Mm(210), Mm(297)),
     "A3": (Mm(297), Mm(420)),
+    "A5": (Mm(148), Mm(210)),
     "Letter": (Inches(8.5), Inches(11)),
+    "Legal": (Inches(8.5), Inches(14)),
 }
 
 

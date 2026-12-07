@@ -90,7 +90,7 @@ def _build_anthropic_client() -> Any:
             "LLM_PROVIDER=anthropic requires the 'anthropic' package; install it with `pip install anthropic`"
         ) from exc
 
-    if "ANTHROPIC_API_KEY" not in os.environ:
+    if not os.environ.get("ANTHROPIC_API_KEY"):
         raise VisionBackendConfigError(
             "LLM_PROVIDER=anthropic requires the ANTHROPIC_API_KEY environment variable to be set"
         )
@@ -296,7 +296,7 @@ def _build_openai_client() -> Any:
             "LLM_PROVIDER=openai requires the 'openai' package; install it with `pip install openai`"
         ) from exc
 
-    if "OPENAI_API_KEY" not in os.environ:
+    if not os.environ.get("OPENAI_API_KEY"):
         raise VisionBackendConfigError(
             "LLM_PROVIDER=openai requires the OPENAI_API_KEY environment variable to be set"
         )

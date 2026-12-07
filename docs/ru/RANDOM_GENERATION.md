@@ -282,7 +282,7 @@ build_docx
 | Ключ | Смысл |
 |---|---|
 | `font_choices`, `heading_font_choices` | шрифты текста и заголовков (заголовки по умолчанию из `font_choices`) |
-| `body_font_size_pt_range`, `heading_font_size_pt_range` | кегли |
+| `body_font_size_pt_range`, `heading_font_size_pt_range`, `font_size_step_pt` | кегли и шаг выборки (по умолчанию `1.0` pt) |
 | `color_palette`, `random_color_probability` | цвета текста; шанс полностью случайного RGB |
 | `bold_probability`, `italic_probability`, `underline_probability` | начертание на run |
 | `alignment_weights` | LEFT / JUSTIFY / CENTER |
@@ -297,7 +297,7 @@ build_docx
 | `named_style_probability`, `style_names` | шанс взять встроенный стиль таблицы Word и список стилей |
 | `border_probability`, `border_style_choices`, `border_width_pt_range`, `border_color_palette`, `random_border_color_probability` | ручные рамки (если стиль не именованный) |
 | `cell_shading_probability`, `cell_shading_palette`, `header_row_shading_probability`, `header_row_bold` | заливка и шапка |
-| `cell_padding_cm_range` | внутренние отступы ячеек |
+| `cell_padding_cm_range`, `cell_alignment_weights` | внутренние отступы и выравнивание ячеек |
 
 ### `style.page`
 

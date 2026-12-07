@@ -457,7 +457,6 @@ def _assign_space_before(blocks: list[TemplateBlock]) -> None:
     for block in blocks:
         if block.bbox is None:
             continue
-        block.bbox[1]
         if block.column is None:
             if column_prev:
                 bottoms = [_rendered_bottom_pt(b) for b in column_prev.values()]

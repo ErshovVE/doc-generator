@@ -29,7 +29,7 @@ evaluating document-parsing and text-recognition models.
 ### Mode 1 — Balanced OCR Line Dataset (`docgen.balance`) — *Ready*
 
 Generates a line-crop dataset (`path\ttext` or `path\ttext\tw\th` for PaddleOCR `MultiScaleDataSet`)
-whose distribution matches exact targets across **43 free fonts**, font sizes (`8–24 pt`), styles
+whose distribution matches exact targets across **40 free fonts**, font sizes (`8–24 pt`), styles
 (`regular/italic/bold/bold_italic`), line lengths (`1–250` chars), languages (`ru/en/none`),
 numbers, punctuation, and full model-alphabet coverage. Can ingest existing datasets/PDFs and
 generate only the missing deficit, plus optional full-page scan/print degradation via `ocr_markup`
@@ -145,7 +145,7 @@ Running `docgen.balance` locally also requires LibreOffice Writer, the fonts lis
 | `python -m backend.degrade --input out_pdf --out out_pages --page-share 1` (in `ocr_markup`) | Render PDF pages with print/scan degradation (Augraphy) to lossless WebP + `pages.jsonl` |
 | `python -m docgen.extract --input form.pdf --output templates/form.yaml` | Extract a template from a PDF or image ([details](docs/TEMPLATE_PIPELINE.md)). Flags: `--vision-backend none\|llm_vision\|dots_ocr\|paddleocr_vl`, `--screenshot` (repeatable), `--dpi 200`, `--save-renders`, `--max-refine-iterations 1`, `--refine-log` |
 | `python -m docgen.fill --template templates/form.yaml --out out --n-documents 5 --seed 1 --locale ru_RU` | Generate N `.docx` files from a template. `--local-image-dir` (repeatable) injects real images |
-| `python -m docgen.samples.compare_to_source --pdf form.pdf --out out/compare --renderer libreoffice` | Single comparison step: extract (or `--template`) → fill → build → render → layout score → DIAGNOSIS. Flags: `--seed 42`, `--locale ru_RU`, `--page-index 0`, `--vision-backend`, `--template`, `--reextract`, `--judge` (paid LLM call) |
+| `python -m docgen.samples.compare_to_source --pdf form.pdf --out out/compare --renderer libreoffice` | Single comparison step: extract (or `--template`) → fill → build → render → layout score → DIAGNOSIS. Flags: `--renderer libreoffice\|mammoth`, `--seed 42`, `--locale ru_RU`, `--page-index 0`, `--vision-backend`, `--template`, `--reextract`, `--judge` (paid LLM call) |
 | `python -m docgen.samples.layout_metric --source form.pdf --generated out/compare/filled.pdf --details` | Per-page layout blocks for both sides (`kind/x0/top/x1/text`) |
 | `python -m docgen.samples.layout_metric --corpus data/ --out out/layout --baseline data/baseline.json` | Layout regression check over a folder of PDFs (fails if score drops by more than `--tolerance`, default `0.02`; `--update-baseline` refreshes baseline) |
 | `docker compose run --rm agent run_compare_fill_coddy.sh <pdf> [out] [seed] [locale]` | Experimental Coddy `/compare-fill` agent loop (repo mounted read-only; writes only to `out/`) |
@@ -173,7 +173,7 @@ samples, and plain PDF text-layer extraction work without API keys.
 | `OPENAI_BASE_URL` | no | e.g. `https://api.groq.com/openai/v1` |
 | `OPENAI_MODEL` | no / yes for agent | Defaults to `gpt-4o`. **Coddy uses the same model; it must support vision** |
 | `LLM_REASONING_EFFORT` | no | Passed as `reasoning_effort` (e.g. `none`), `openai` only |
-| `LLM_MAX_TOKENS` | no | Output token budget per `llm_vision` call (default `4096`) |
+| `LLM_MAX_TOKENS` | no | Output token budget per LLM call (defaults: `4096` for `llm_vision`, `16384` for text-layer `LLMTextBackend`) |
 | `G4F_MODEL`, `G4F_PROVIDER`, `G4F_API_KEY`, `G4F_BASE_URL`, `G4F_PROXY` | no | `g4f` provider settings. Requests go to third-party sites — never send confidential documents |
 | `SOFFICE_PATH` | no | Path to `soffice` (set to `/usr/bin/soffice` in Docker; auto-detected locally) |
 | `OCR_MARKUP_PATH` | for balancer | Path to `ocr_markup` (`backend/pdf_extract.py`, plus `backend/degrade.py` when `balancer.degrade.page_share > 0`); overrides `balancer.ocr_markup_path`. Set to `/ocr_markup` in Docker `balancer` |

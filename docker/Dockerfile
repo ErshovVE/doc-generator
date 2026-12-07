@@ -19,8 +19,8 @@ RUN go build -tags=cli \
         -ldflags "-X github.com/EvilFreelancer/coddy-agent/internal/version.Version=${CODDY_VERSION}" \
         -o /out/coddy ./cmd/coddy/
 
-# Isolated sandbox for exercising docgen's own skills (extract -> fill ->
-# build -> render, i.e. the .claude/commands/compare-fill.md workflow)
+# Isolated sandbox for exercising docgen's template pipeline (extract -> fill ->
+# build -> render, see docs/TEMPLATE_PIPELINE.md)
 # without touching the host machine: a real headless LibreOffice for
 # docx -> PDF conversion, pdfplumber/pypdfium2 for PDF page -> PNG
 # rasterization ("open the PDF with whatever and screenshot it"), a
@@ -35,8 +35,7 @@ FROM python:3.12-slim AS sandbox
 # libreoffice-writer: headless docx -> PDF (docgen/convert.py).
 # fonts-liberation/fonts-dejavu-core: metric-compatible substitutes for
 # Times New Roman/Arial/Courier New/Calibri etc, the same ones LibreOffice
-# itself falls back to -- see .claude/commands/compare-fill.md's font
-# notes for why these specific families matter for a faithful render.
+# itself falls back to -- these specific families matter for a faithful render.
 # fonts-crosextra-carlito: Carlito, the metric-compatible Calibri
 # substitute (Liberation has none for Calibri).
 # fonts-paratype: PT Sans/Serif/Mono -- common in Russian documents, and

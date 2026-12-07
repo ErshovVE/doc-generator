@@ -196,13 +196,10 @@ def _page_box_css(docx_path: Path) -> dict:
     }
 
 
-def render_preview_png(docx_path: Path, out_png_path: Path, chromium_executable: str = "/opt/pw-browsers/chromium-1194/chrome-linux/chrome") -> None:
+def render_preview_png(docx_path: Path, out_png_path: Path, chromium_executable: str | None = None) -> None:
     """Convert `docx_path` to HTML (mammoth) and screenshot it (headless
-    Chromium via playwright) into `out_png_path`. `chromium_executable`
-    defaults to this project's dev-container path; pass your own if
-    playwright's default `chromium.launch()` resolves correctly on your
-    machine instead (no explicit executable_path needed in that case --
-    pass chromium_executable=None)."""
+    Chromium via playwright) into `out_png_path`. When `chromium_executable`
+    is None (default), Playwright uses its installed Chromium binary."""
     try:
         import mammoth
     except ImportError as exc:

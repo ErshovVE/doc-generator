@@ -69,7 +69,7 @@ Contents:
 |---|---|
 | Dataset unit | one visual line = one crop (single PDF text object, no line wraps; uniform style per line) |
 | Output format | `path\ttext\n` (or `path\ttext\tw\th\n` with `--append-crop-size`), matching `ocr_markup` `good.txt` |
-| Fonts | uniform across `balancer.fonts` (43 free Cyrillic-capable families, [§12](#12-risks-and-open-questions)); missing faces (bold/italic) are masked out |
+| Fonts | uniform across `balancer.fonts` (40 free Cyrillic-capable families in `config.yaml`, [§12](#12-risks-and-open-questions)); missing faces (bold/italic) are masked out |
 | Font size | 8–24 pt, step 0.5; plateau on 8–14 pt, exponential decay to 20 % of plateau at 24 pt |
 | Style | regular 40 %, italic 25 %, bold 25 %, bold-italic 10 %; underline 2 % independently |
 | Length | 1–250 chars (with spaces); plateau 1–125, tail 126–250 **at least 20 %** of plateau (no upper cap) |
@@ -124,7 +124,7 @@ Defaults (all configurable in `config.yaml`):
 | `size` | `8.0, 8.5, …, 24.0` (33 bins) | weight `1` on 8–14; `exp(-ln5 · (s-14)/10)` on 14–24 (0.2 at 24); normalized |
 | `style` | `regular / italic / bold / bold_italic` | `0.40 / 0.25 / 0.25 / 0.10` |
 | `underline` | `yes / no` | `0.02 / 0.98` |
-| `length` | `1–10, 11–20, …, 241–250` (25 bins of 10 chars) | plateau `1` on 1–125; tail planned at exponential down to `0.2 × 1.1` (`TAIL_PLAN_MARGIN`), checked only against floor `0.2` |
+| `length` | `1–10, 11–20, …, 241–250` (25 bins of 10 chars) | plateau `1` on 1–125; tail planned at exponential down to `0.2 × 1.25` (`TAIL_PLAN_MARGIN`), checked only against floor `0.2` |
 | `lang` | `ru / en / none` | `0.475 / 0.475 / 0.05` |
 | `has_number` | `yes / no` | `0.10 / 0.90` |
 | `number_digits` | `1…25` (per number, not per line) | `1/25` each |

@@ -9,7 +9,7 @@ classify -> assemble one TemplateDocument, and write it out as YAML.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pdfplumber
@@ -172,7 +172,7 @@ def extract_template(
         source_pdf=source,
         pages=all_pages,
         blocks=blocks,
-        extracted_at=datetime.now(timezone.utc).isoformat(),
+        extracted_at=datetime.now(UTC).isoformat(),
     )
 
 

@@ -59,10 +59,3 @@ def render_pages(pdf_path: Path, out_dir: Path | None, dpi: int = 200) -> tuple[
         # explicitly is a known source of intermittent native crashes.
         pdf.close()
     return pages, images
-
-
-def pdf_point_to_pixel(x: float, y: float, page_height_pt: float, dpi: int) -> tuple[float, float]:
-    """PDF origin is bottom-left, image origin is top-left -- see
-    docs/research-synthetic-document-generation.html section 04."""
-    scale = dpi / 72
-    return x * scale, (page_height_pt - y) * scale

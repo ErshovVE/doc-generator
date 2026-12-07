@@ -40,7 +40,7 @@ wrong margin) still shows up as a sharp, well-defined red region because
 the *shape* of the difference survives blurring even when its exact
 pixels don't.
 
-**Reading this for compare_fill.md's iteration loop**: a soft, diffuse,
+**Reading this in the compare-fill iteration loop**: a soft, diffuse,
 low-contrast red haze evenly spread across text lines is expected and
 NOT a bug to chase -- that's just the fake text being different text.
 A sharp, distinctly-shaped red blob, or something that still reads as

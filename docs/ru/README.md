@@ -29,7 +29,7 @@
 ### Режим 1 — Балансировщик датасета строк для OCR (`docgen.balance`) — *готов*
 
 Строит датасет кропов строк (`path\ttext` или `path\ttext\tw\th` для `MultiScaleDataSet` в PaddleOCR),
-выровненный по заданным целям: **43 свободных шрифта**, кегли `8–24 pt`, начертания
+выровненный по заданным целям: **40 свободных шрифтов**, кегли `8–24 pt`, начертания
 (`regular/italic/bold/bold_italic`), длины строк `1–250`, языки (`ru/en/none`), числа, знаки
 препинания и полное покрытие алфавита модели. Умеет дополнять существующий датасет/PDF, генерируя
 только дефицит, и накладывать порчу печати/скана на страницу через `ocr_markup` (`Augraphy`).
@@ -122,7 +122,7 @@ docker compose run --rm agent run_compare_fill_coddy.sh /app/data/form.pdf
 
 ```bash
 python -m venv .venv
-.venv/Scripts/pip install -r requirements-dev.txt
+.venv/Scripts/pip install -r requirements-dev.txt   # Linux/macOS: .venv/bin/pip
 ```
 
 `requirements-dev.txt` включает `requirements.txt`, а также pytest, pdfminer.six и опциональные
@@ -143,7 +143,7 @@ mammoth + playwright (они нужны только для HTML-превью `-
 | `python -m backend.degrade --input out_pdf --out out_pages --page-share 1` (в репозитории `ocr_markup`) | Страницы PDF с порчей печати/скана (Augraphy) в WebP без потерь + `pages.jsonl` |
 | `python -m docgen.extract --input form.pdf --output templates/form.yaml` | Извлекает шаблон из PDF или картинки ([подробно](TEMPLATE_PIPELINE.md)). Флаги: `--vision-backend none\|llm_vision\|dots_ocr\|paddleocr_vl`, `--screenshot` (повторяемый), `--dpi 200`, `--save-renders`, `--max-refine-iterations 1`, `--refine-log` |
 | `python -m docgen.fill --template templates/form.yaml --out out --n-documents 5 --seed 1 --locale ru_RU` | Генерирует N `.docx` из шаблона. `--local-image-dir` (повторяемый) подставляет реальные картинки |
-| `python -m docgen.samples.compare_to_source --pdf form.pdf --out out/compare --renderer libreoffice` | Один шаг сравнения: extract (или `--template`) → fill → build → рендер → балл → DIAGNOSIS. Флаги: `--seed 42`, `--locale ru_RU`, `--page-index 0`, `--vision-backend`, `--template`, `--reextract`, `--judge` (платный вызов LLM) |
+| `python -m docgen.samples.compare_to_source --pdf form.pdf --out out/compare --renderer libreoffice` | Один шаг сравнения: extract (или `--template`) → fill → build → рендер → балл → DIAGNOSIS. Флаги: `--renderer libreoffice\|mammoth`, `--seed 42`, `--locale ru_RU`, `--page-index 0`, `--vision-backend`, `--template`, `--reextract`, `--judge` (платный вызов LLM) |
 | `python -m docgen.samples.layout_metric --source form.pdf --generated out/compare/filled.pdf --details` | Блоки обеих сторон постранично (`kind/x0/top/x1/text`) |
 | `python -m docgen.samples.layout_metric --corpus data/ --out out/layout --baseline data/baseline.json` | Проверка регрессии по папке реальных PDF (падает, если балл снизился больше чем на `--tolerance`, по умолчанию `0.02`; `--update-baseline` перезаписывает базу) |
 | `docker compose run --rm agent run_compare_fill_coddy.sh <pdf> [out] [seed] [locale]` | Экспериментальный агентный цикл Coddy `/compare-fill` (репозиторий смонтирован read-only, запись только в `out/`) |
@@ -169,7 +169,7 @@ mammoth + playwright (они нужны только для HTML-превью `-
 | `OPENAI_BASE_URL` | нет | Например, `https://api.groq.com/openai/v1` |
 | `OPENAI_MODEL` | нет / для агента — да | По умолчанию `gpt-4o`. **Coddy использует ту же модель, она должна принимать картинки** |
 | `LLM_REASONING_EFFORT` | нет | Передаётся в `reasoning_effort` (например, `none`), только для `openai` |
-| `LLM_MAX_TOKENS` | нет | Бюджет выходных токенов на вызов `llm_vision`, по умолчанию 4096 |
+| `LLM_MAX_TOKENS` | нет | Бюджет выходных токенов на вызов LLM (по умолчанию `4096` для `llm_vision`, `16384` для `LLMTextBackend`) |
 | `G4F_MODEL`, `G4F_PROVIDER`, `G4F_API_KEY`, `G4F_BASE_URL`, `G4F_PROXY` | нет | Настройки провайдера `g4f`. Запросы уходят на сторонние сайты, конфиденциальные документы туда не отправляйте |
 | `SOFFICE_PATH` | нет | Путь к `soffice`. В образе задан `/usr/bin/soffice`, локально определяется автоматически |
 | `OCR_MARKUP_PATH` | для балансировщика | Путь к репозиторию `ocr_markup` (нужен `backend/pdf_extract.py`, при `balancer.degrade.page_share > 0` — ещё `backend/degrade.py`); перекрывает `balancer.ocr_markup_path`. В сервисе `balancer` задан `/ocr_markup` |

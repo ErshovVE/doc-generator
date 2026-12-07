@@ -17,8 +17,7 @@ Requires a LibreOffice install (`soffice`) -- same as docgen.convert; see
 that module's SOFFICE_PATH / find_soffice() docs for how it's located.
 Multi-page documents are stacked vertically into one PNG, matching how
 compare_to_source.py's generated.png already behaves for the mammoth
-renderer (see .claude/commands/compare-fill.md's "Multi-page source"
-note).
+renderer (see docs/TEMPLATE_PIPELINE.md).
 """
 from __future__ import annotations
 

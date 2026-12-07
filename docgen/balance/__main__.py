@@ -14,7 +14,7 @@ import argparse
 import dataclasses
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..config import load_config
@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     run = make_run(cfg, load_config(args.config), targets, reference, pdf_extract, args.parallel, args.seed,
                    use_snapshot=not args.no_snapshot, fonts=fonts)
-    started, clock = datetime.now(tz=timezone.utc), time.monotonic()
+    started, clock = datetime.now(tz=UTC), time.monotonic()
     lines_before = 0
     try:
         restore_generated(run)

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 RUNS_LOG = "runs.jsonl"
@@ -72,7 +72,7 @@ def append_run(out_dir: Path, started: datetime, seconds: float, lines_before: i
                mode: str) -> None:
     record = {
         "started": started.isoformat(timespec="seconds"),
-        "finished": datetime.now(tz=timezone.utc).isoformat(timespec="seconds"),
+        "finished": datetime.now(tz=UTC).isoformat(timespec="seconds"),
         "seconds": round(seconds, 1), "lines_before": lines_before, "lines_after": lines_after, "mode": mode,
     }
     with open(out_dir / RUNS_LOG, "a", encoding="utf-8", newline="\n") as f:
