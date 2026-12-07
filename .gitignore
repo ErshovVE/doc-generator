@@ -1,14 +1,19 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
 .venv/
+.vscode/
+.agents/
 out/
 templates/
 *.docx
 *.egg-info/
 .claude/*
 !.claude/commands/
-!.claude/agents/
+.claude/commands/*
+!.claude/commands/compare-fill.md
+!.claude/commands/gen-sample.md
 stats_report.yaml
 .env
 # Local-only source PDFs for the sandbox/compare-fill workflow -- may
