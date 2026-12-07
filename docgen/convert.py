@@ -1,8 +1,7 @@
 """
 DOCX -> PDF conversion, as its own script/module -- generation and
-conversion are separate concerns (see docs/research-synthetic-document-generation.html,
-section 03): a generated .docx has no page/position information until it's
-rendered, and rendering is a separate, swappable step.
+conversion are separate concerns: a generated .docx has no page/position
+information until it's rendered, and rendering is a separate, swappable step.
 
     python -m docgen.convert --input out --output out_pdf
     python -m docgen.convert --input out/demo/0000_fake_seed42.docx --output out_pdf

@@ -298,8 +298,8 @@ def test_unique_counter_counts_lines_with_three_dots():
 
 
 def test_alphabet_file_in_docs_is_the_built_in_dictionary():
-    """docs/alphabet.txt -- словарь модели одним символом на строку; должен совпадать со встроенным."""
-    path = Path(__file__).resolve().parents[1] / "docs" / "alphabet.txt"
+    """data/alphabets/ru_en.txt -- словарь модели одним символом на строку; должен совпадать со встроенным."""
+    path = Path(__file__).resolve().parents[1] / "data" / "alphabets" / "ru_en.txt"
     lines = path.read_text(encoding="utf-8").splitlines()
     assert all(len(line) == 1 for line in lines) and len(lines) == len(set(lines))
     built_in, from_file = default_alphabet(), load_alphabet(str(path))

@@ -13,6 +13,8 @@ templates
 scripts
 data/*
 !data/fonts/
+!data/alphabets/
+docs/research-synthetic-document-generation.html
 __pycache__
 **/__pycache__
 *.pyc

@@ -24,9 +24,8 @@ RGB = tuple[int, int, int]
 
 # Fonts assumed to be present -- or safely metric-substituted -- on both a
 # Word install and a LibreOffice conversion host. Verify against your own
-# rendering host before trusting this list at scale: see the "font
-# substitution is silent" note in docs/research-synthetic-document-generation.html
-# (section 03) -- an unavailable font degrades layout without any error.
+# rendering host before trusting this list at scale -- font substitution in
+# LibreOffice is silent, so an unavailable font degrades layout without error.
 DEFAULT_FONTS = [
     "Arial", "Times New Roman", "Calibri", "Cambria", "Georgia", "Verdana", "Tahoma", "Courier New",
 ]

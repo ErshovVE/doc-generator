@@ -322,7 +322,7 @@ LibreOffice integration tests (`tests/test_balance*.py`).
 
 ## 13. Alphabet and Punctuation
 
-- **Default alphabet** ([`docs/alphabet.txt`](alphabet.txt)): 33+33 Russian letters (including
+- **Default alphabet** ([`data/alphabets/ru_en.txt`](../data/alphabets/ru_en.txt)): 33+33 Russian letters (including
   `ё`/`Ё`), 26+26 English letters, 10 digits, and 36 punctuation symbols (`. , ! " № ; % : ? ( ) - =
   @ # $ _ + / \ ^ & « » * ' { } [ ] ± < > ~ ° —`). Custom alphabets can be supplied via
   `balancer.alphabet.file`.

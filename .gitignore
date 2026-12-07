@@ -15,8 +15,12 @@ stats_report.yaml
 # Local-only source PDFs for the sandbox/compare-fill workflow -- may
 # contain real personal documents, never commit these.
 data/*
-# ...except the free font files for the dataset balancer (licenses in data/fonts/licenses/).
+# ...except the free font files and alphabets for the dataset balancer (font licenses in data/fonts/licenses/).
 !data/fonts/
+!data/alphabets/
+
+# Local-only research notes
+docs/research-synthetic-document-generation.html
 
 # Local reports
 .reports/
