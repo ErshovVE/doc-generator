@@ -13,25 +13,59 @@
   <b>🇷🇺 Русский</b>
 </p>
 
-docgen делает синтетические `.docx`, которые выглядят как реальные документы (формы, счета,
-договоры, справки), но заполнены фейковыми данными. Нужен для обучающих и тестовых корпусов
-в задачах разбора документов и OCR.
+`docgen` генерирует синтетические `.docx`-документы и сбалансированные датасеты строк для обучения
+и оценки моделей разбора документов и распознавания текста (OCR).
 
-Есть три режима:
+## Режимы работы
 
-| Режим | Что на входе | Что на выходе |
-|---|---|---|
-| **По реальному документу** (основной) | PDF или скан/фото | `template.yaml` → сколько угодно `.docx` той же вёрстки с новыми данными |
-| **Встроенные образцы** | название образца | `.docx` письма, выписки, чека, накладной, договора, акта, договора аренды |
-| **С нуля** | `config.yaml` | корпус со случайным контентом (Википедия / Faker) и случайными стилями |
+В `docgen` есть **четыре отдельных режима** с разными задачами и степенью готовности:
 
-Подробные схемы:
+| Режим | Точка входа | Статус | API-ключи? | Вход → Выход | Документация |
+|---|---|---|---|---|---|
+| **1. Балансировщик датасета строк для OCR** | `docgen.balance` | **Готов к работе** | Нет | `config.yaml` (+ опционально готовый `dataset.tsv` / docx / PDF) → `dataset.tsv` + кропы WebP без потерь + `balance_report.html` | [BALANCER.md](BALANCER.md) |
+| **2. Случайные документы с нуля** | `docgen.generate` | **Готов** | Нет (`--source fake`) | `config.yaml` (Википедия / Faker) → разнообразный корпус `.docx` + `stats_report.yaml` | [RANDOM_GENERATION.md](RANDOM_GENERATION.md) |
+| **3. Встроенные образцы документов** | `docgen.samples` | **Готов** | Нет | `--kind <тип>` → структурированные `.docx` (письма, счета, договоры и др.) | См. ниже |
+| **4. Клонирование по реальному документу и итеративное улучшение через skill** | `docgen.extract` → `docgen.fill` / Coddy `/compare-fill` | **Экспериментальный** (агентный цикл через skill пока нестабилен) | Опционально (нужны для сканов и агента) | PDF/скан → `template.yaml` → N `.docx` той же вёрстки с фейковыми данными в слотах | [TEMPLATE_PIPELINE.md](TEMPLATE_PIPELINE.md) |
 
-* **[docs/TEMPLATE_PIPELINE.md](../TEMPLATE_PIPELINE.md)** — как документ превращается в шаблон,
-  как агент итеративно доводит шаблон до совпадения с источником и как по шаблону генерируется корпус.
-* **[docs/RANDOM_GENERATION.md](../RANDOM_GENERATION.md)** — генерация случайных документов с нуля:
-  сборка контента, таблицы и картинки, случайное оформление, отчёт по корпусу, справочник `config.yaml`.
-* **[docs/BALANCER.md](../BALANCER.md)** — балансировщик датасета строк для OCR (`docgen.balance`).
+### Режим 1 — Балансировщик датасета строк для OCR (`docgen.balance`) — *готов к работе*
+
+Строит датасет кропов строк (`path\ttext` или `path\ttext\tw\th` для `MultiScaleDataSet` в PaddleOCR),
+выровненный по заданным целям: **43 свободных шрифта**, кегли `8–24 pt`, начертания
+(`regular/italic/bold/bold_italic`), длины строк `1–250`, языки (`ru/en/none`), числа, знаки
+препинания и полное покрытие алфавита модели. Умеет дополнять существующий датасет/PDF, генерируя
+только дефицит, и накладывать порчу печати/скана на страницу через `ocr_markup` (`Augraphy`).
+
+### Режим 2 — Случайные документы с нуля (`docgen.generate`) — *готов*
+
+Собирает корпус `.docx` с **намеренно широкой рандомизацией оформления** (шрифты, кегли, цвета,
+поля, книжная/альбомная ориентация, колонки, колонтитулы, оглавление, синтетические таблицы с
+реквизитами Faker/Mimesis, картинки). Нужен для разнообразных корпусов разбора документов; пишет
+`stats_report.yaml` для проверки баланса до обучения.
+
+### Режим 3 — Встроенные образцы документов (`docgen.samples`) — *готов*
+
+Генерирует реалистичные структурированные `.docx` по шаблонам, заданным в коде, со случайными
+значениями Faker/Mimesis: `letter`, `bank_statement`, `receipt`, `delivery_note`, `contract`,
+`service_act`, `rental_agreement`. Поддерживает `--preview` (PNG) и `--local-image-dir` (реальные
+логотипы/картинки).
+
+### Режим 4 — Клонирование по реальному документу и итеративное улучшение через skill (`docgen.extract` / `/compare-fill`) — *экспериментальный*
+
+Состоит из двух сценариев:
+
+- **Однократное извлечение и заполнение (`docgen.extract` → `docgen.fill` → `compare_to_source`)**:
+  извлекает геометрию страниц, блоки текста, таблицы, пропуски (`____`) и слоты полей в
+  `template.yaml`, после чего генерирует N документов с фейковыми значениями в слотах. Неплохо
+  работает на чистых PDF с текстовым слоем; сложные таблицы и сканы требуют ручной правки YAML.
+- **Итеративное улучшение через skill (`.coddy/skills/compare-fill/SKILL.md`, `docker compose run --rm agent …`) — *в разработке / пока работает нестабильно***:
+  запускает автономного vision-LLM агента в песочнице Docker (репозиторий смонтирован read-only).
+  На каждом шаге агент читает `layout score`, подсказки `DIAGNOSIS` и картинки
+  `side_by_side_view.png` / `diff_view.png`, правит **только** `template.yaml` и пересобирает
+  документ, стараясь приблизить рендер к источнику.
+  **Текущие ограничения:** слабые/бесплатные vision-модели часто «замолкают» посреди цикла,
+  ошибаются в оценке сдвигов или упираются в лимиты API; таблицы без явных рамок, плотные
+  многоколоночные формы и сканы без чистого текстового слоя часто не сходятся без участия человека.
+  Сейчас это экспериментальный R&D-режим, а не готовый продакшен-конвейер.
 
 ```
 источник.pdf ──extract──▶ template.yaml ──fill──▶ ContentBlock[] ──build──▶ filled.docx
@@ -49,33 +83,40 @@ docgen делает синтетические `.docx`, которые выгл�
 docker compose build
 ```
 
-Положите PDF в `./data/` (папка в `.gitignore`, реальные документы не коммитятся), скопируйте
-`.env.example` в `.env` и заполните нужные ключи (см. [переменные окружения](#переменные-окружения)).
-
-**Агентный прогон:** модель сама извлекает шаблон и итеративно правит только `template.yaml`:
+**Режим 1 — Балансировщик датасета строк для OCR** (нужен соседний репозиторий `../ocr_markup`):
 
 ```bash
-docker compose run --rm agent run_compare_fill_coddy.sh /app/data/form.pdf
+docker compose --profile balancer run --rm balancer --n-lines 20000 --parallel 4 --append-crop-size --seed 1
 ```
 
-**Однократный прогон конвейера** (extract → fill → build → сравнение), без агента:
-
-```bash
-docker compose run --rm sandbox run_compare_fill.sh /app/data/form.pdf
-```
-
-Результаты лежат в `./out/` на хосте. Подробности про сервисы, модели и лимиты бесплатных
-тарифов описаны в [docker/README.md](../../docker/README.md).
-
-**Случайные документы с нуля** (без исходного документа, API-ключи не нужны):
+**Режим 2 — Случайные документы с нуля** (API-ключи не нужны):
 
 ```bash
 docker compose run --rm sandbox python -m docgen.generate --config config.yaml --source fake --n-documents 20 --seed 1
 ```
 
-С `--source wikipedia` (значение по умолчанию в `config.yaml`) нужен доступ в интернет. Документы
-и `stats_report.yaml` с разбивкой корпуса по шрифтам, языкам и оформлению сохраняются в `./out/`.
-Настройки описаны в [docs/RANDOM_GENERATION.md](../RANDOM_GENERATION.md#9-справочник-configyaml).
+**Режим 3 — Встроенные образцы** (API-ключи не нужны):
+
+```bash
+docker compose run --rm sandbox python -m docgen.samples --kind letter --out out/samples --n-documents 5 --seed 1
+```
+
+*(Доступные типы: `letter`, `bank_statement`, `receipt`, `delivery_note`, `contract`, `service_act`, `rental_agreement`.)*
+
+**Режим 4 — Клонирование шаблона и экспериментальный агентный цикл:**
+Положите PDF в `./data/` (папка в `.gitignore`), скопируйте `.env.example` в `.env` и заполните
+ключи, если используете `llm_vision` или агента (см. [переменные окружения](#переменные-окружения)
+и [docker/README.md](../../docker/README.md)):
+
+```bash
+# Однократный прогон конвейера (extract -> fill -> build -> сравнение), без агента
+docker compose run --rm sandbox run_compare_fill.sh /app/data/form.pdf
+
+# Экспериментальный итеративный агентный цикл (Coddy /compare-fill skill, правит только template.yaml)
+docker compose run --rm agent run_compare_fill_coddy.sh /app/data/form.pdf
+```
+
+Результаты сохраняются в `./out/` на хосте.
 
 ## Локальная установка
 
@@ -90,34 +131,34 @@ python -m venv .venv
 `requirements-dev.txt` включает `requirements.txt`, а также pytest, pdfminer.six и опциональные
 mammoth + playwright (они нужны только для HTML-превью `--preview` / `--renderer mammoth`).
 
-Балансировщику (`docgen.balance`) локально дополнительно нужны LibreOffice Writer, шрифты Liberation, Carlito и
-PT Serif (список `balancer.fonts`) и соседний репозиторий `ocr_markup`; в Docker всё это уже есть.
+Балансировщику (`docgen.balance`) локально дополнительно нужны LibreOffice Writer, шрифты из
+`balancer.fonts` и соседний репозиторий `ocr_markup`; в Docker всё это уже есть.
 
 ## Команды
 
 | Команда | Что делает |
 |---|---|
-| `python -m docgen.extract --input form.pdf --output templates/form.yaml` | Извлекает шаблон из PDF или картинки. Флаги: `--vision-backend none\|llm_vision\|dots_ocr\|paddleocr_vl`, `--screenshot` (повторяемый), `--dpi 200`, `--save-renders`, `--max-refine-iterations 1`, `--refine-log` |
-| `python -m docgen.fill --template templates/form.yaml --out out --n-documents 5 --seed 1 --locale ru_RU` | Генерирует N `.docx` из шаблона. `--local-image-dir` (повторяемый) подставляет реальные картинки |
-| `python -m docgen.samples.compare_to_source --pdf form.pdf --out out/compare --renderer libreoffice` | Один шаг цикла: extract (или `--template`) → fill → build → рендер → балл → DIAGNOSIS. Флаги: `--seed 42`, `--locale ru_RU`, `--page-index 0`, `--vision-backend`, `--template`, `--reextract`, `--judge` (платный вызов LLM) |
-| `python -m docgen.samples.layout_metric --source form.pdf --generated out/compare/filled.pdf --details` | Блоки обеих сторон постранично (kind/x0/top/x1/text) |
-| `python -m docgen.samples.layout_metric --corpus data/ --out out/layout --baseline data/baseline.json` | Проверка регрессии по папке реальных PDF (падает, если балл снизился больше чем на `--tolerance`, по умолчанию 0.02; `--update-baseline` перезаписывает базу) |
-| `python -m docgen.samples --kind letter --out out --n-documents 3 --seed 1` | Встроенные образцы: `letter`, `bank_statement`, `receipt`, `delivery_note`, `contract`, `service_act`, `rental_agreement`. `--preview` рисует PNG, `--local-image-dir` (повторяемый) подставляет реальные картинки |
-| `python -m docgen.generate --config config.yaml` | Генерация с нуля ([подробно](../RANDOM_GENERATION.md)). Переопределения: `--seed`, `--n-documents`, `--source wikipedia\|fake`, `--out`, `--parallel N`, `--stats-report` |
-| `python -m docgen.convert --input out --output out_pdf` | Конвертирует `.docx` → PDF через LibreOffice |
-| `python -m backend.degrade --input out_pdf --out out_pages --page-share 1` (в репозитории `ocr_markup`) | Страницы PDF с порчей печати/скана (Augraphy) в WebP без потерь + `pages.jsonl` — просмотр документов после `generate` → `convert` |
-| `python -m docgen.balance --config config.yaml --n-lines 20000 --parallel 4 --seed 1` | Балансировщик датасета строк для OCR: `dataset.tsv` (`path\ttext`) + кропы с заданным распределением по шрифту, кеглю, стилю, длине, языку, числам, знакам и символам алфавита ([подробно](../BALANCER.md)). Флаги: `--source` (готовые docx/PDF, повторяемый), `--n-lines`, `--out`, `--parallel N`, `--seed`, `--append-crop-size` (`path\ttext\tw\th`), `--dry-run`, `--report-only`, `--no-snapshot`. Порча страниц до нарезки — `balancer.degrade` (слой `ocr_markup` `backend/degrade.py`) |
+| `python -m docgen.balance --config config.yaml --n-lines 20000 --parallel 4 --seed 1` | Балансировщик датасета строк для OCR: `dataset.tsv` + кропы с заданным распределением по шрифту, кеглю, стилю, длине, языку, числам, знакам и символам алфавита ([подробно](BALANCER.md)). Флаги: `--source` (повторяемый), `--n-lines`, `--out`, `--parallel N`, `--seed`, `--append-crop-size` (`path\ttext\tw\th`), `--dry-run`, `--report-only`, `--no-snapshot`. Порча страниц до нарезки — `balancer.degrade` (`ocr_markup/backend/degrade.py`) |
 | `docker compose --profile balancer run --rm balancer --n-lines 20000 --parallel 4` | Балансировщик в песочнице: `ocr_markup` монтируется из `../ocr_markup` (только чтение), результат в `./out/balance` |
-| `python -m pytest -q` | Тесты |
-| `docker compose run --rm agent run_compare_fill_coddy.sh <pdf> [out] [seed] [locale]` | Агентный цикл Coddy `/compare-fill` (репозиторий смонтирован только для чтения, запись разрешена только в `out/`) |
+| `python -m docgen.generate --config config.yaml` | Генерация случайных документов с нуля ([подробно](RANDOM_GENERATION.md)). Переопределения: `--seed`, `--n-documents`, `--source wikipedia\|fake`, `--out`, `--parallel N`, `--stats-report` |
+| `python -m docgen.samples --kind letter --out out --n-documents 3 --seed 1` | Встроенные образцы: `letter`, `bank_statement`, `receipt`, `delivery_note`, `contract`, `service_act`, `rental_agreement`. `--preview` рисует PNG, `--local-image-dir` подставляет реальные картинки |
+| `python -m docgen.convert --input out --output out_pdf` | Конвертирует `.docx` → PDF через LibreOffice |
+| `python -m backend.degrade --input out_pdf --out out_pages --page-share 1` (в репозитории `ocr_markup`) | Страницы PDF с порчей печати/скана (Augraphy) в WebP без потерь + `pages.jsonl` |
+| `python -m docgen.extract --input form.pdf --output templates/form.yaml` | Извлекает шаблон из PDF или картинки ([подробно](TEMPLATE_PIPELINE.md)). Флаги: `--vision-backend none\|llm_vision\|dots_ocr\|paddleocr_vl`, `--screenshot` (повторяемый), `--dpi 200`, `--save-renders`, `--max-refine-iterations 1`, `--refine-log` |
+| `python -m docgen.fill --template templates/form.yaml --out out --n-documents 5 --seed 1 --locale ru_RU` | Генерирует N `.docx` из шаблона. `--local-image-dir` (повторяемый) подставляет реальные картинки |
+| `python -m docgen.samples.compare_to_source --pdf form.pdf --out out/compare --renderer libreoffice` | Один шаг сравнения: extract (или `--template`) → fill → build → рендер → балл → DIAGNOSIS. Флаги: `--seed 42`, `--locale ru_RU`, `--page-index 0`, `--vision-backend`, `--template`, `--reextract`, `--judge` (платный вызов LLM) |
+| `python -m docgen.samples.layout_metric --source form.pdf --generated out/compare/filled.pdf --details` | Блоки обеих сторон постранично (`kind/x0/top/x1/text`) |
+| `python -m docgen.samples.layout_metric --corpus data/ --out out/layout --baseline data/baseline.json` | Проверка регрессии по папке реальных PDF (падает, если балл снизился больше чем на `--tolerance`, по умолчанию `0.02`; `--update-baseline` перезаписывает базу) |
+| `docker compose run --rm agent run_compare_fill_coddy.sh <pdf> [out] [seed] [locale]` | Экспериментальный агентный цикл Coddy `/compare-fill` (репозиторий смонтирован read-only, запись только в `out/`) |
 | `docker compose run --rm sandbox run_compare_fill.sh <pdf> [out] [seed] [locale] [vision-backend]` | Однократный `compare_to_source` в песочнице |
 | `docker compose --profile g4f up -d g4f` | Опциональный локальный OpenAI-совместимый сервер gpt4free на `127.0.0.1:1337` |
+| `python -m pytest -q` | Тесты |
 
 ## Переменные окружения
 
-Скопируйте `.env.example` в `.env` рядом с `docker-compose.yml` (файл в `.gitignore`). Все переменные,
+Скопируйте [`.env.example`](../../.env.example) в `.env` рядом с `docker-compose.yml` (файл `.env` в `.gitignore`). Все переменные,
 кроме `SOFFICE_PATH` и `OCR_MARKUP_PATH`, нужны только для `--vision-backend llm_vision`, `--judge` и
-агентного цикла. Обычное извлечение PDF с текстовым слоем работает без них.
+экспериментального агентного цикла. Режимы 1–3 и обычное извлечение PDF с текстовым слоем работают без них.
 
 | Переменная | Обязательна | Описание |
 |---|---|---|
@@ -139,20 +180,20 @@ PT Serif (список `balancer.fonts`) и соседний репозитор�
 
 ```
 docgen/
-  extract/    PDF/картинка → TemplateDocument (pdf_layout, classify, llm_vision, schema)
-  fill/       TemplateDocument → ContentBlock[] с фейковыми значениями в слотах
+  balance/    Режим 1: балансировщик датасета строк для OCR (цели, достижимость, отбор из PDF, фаза 2)
+  generate.py Режим 2: генерация с нуля по config.yaml
+  content/    источники контента (wikipedia, fake), реестр генераторов полей kinds.py
+  samples/    Режим 3 (встроенные образцы) + Режим 4 (compare_to_source, layout_metric, diagnostics)
+  extract/    Режим 4: PDF/картинка → TemplateDocument (pdf_layout, classify, llm_vision, schema)
+  fill/       Режим 4: TemplateDocument → ContentBlock[] с фейковыми значениями в слотах
   builder.py  ContentBlock[] → python-docx Document
   style.py    StyleSampler: случайные стили (generate) / фиксированный фолбэк (fill)
-  content/    источники контента (wikipedia, fake), реестр генераторов полей kinds.py
-  samples/    compare_to_source, layout_metric, diagnostics, overflow, template_runs, встроенные образцы
-  balance/    балансировщик датасета строк для OCR (цели по осям, отбор строк из PDF, фаза 2 — целевые строки)
-  generate.py генерация с нуля по config.yaml
   convert.py  docx → pdf через LibreOffice
-docker/       образ песочницы, скрипты запуска, конфиг Coddy
 data/fonts/   шрифты для балансировщика (лицензии в data/fonts/licenses/)
-.coddy/skills/compare-fill/SKILL.md   инструкция агента (правит только YAML)
-.claude/commands/compare-fill.md      разработческий цикл (правит код docgen)
-docs/         TEMPLATE_PIPELINE.md, RANDOM_GENERATION.md, BALANCER.md, CODEMAPS/, ru/, исследование
+docker/       образы песочницы и балансировщика, скрипты запуска, конфиг Coddy
+.coddy/skills/compare-fill/SKILL.md   экспериментальный skill агента (правит только template.yaml)
+docs/         английская документация (BALANCER.md, RANDOM_GENERATION.md, TEMPLATE_PIPELINE.md, CODEMAPS/)
+docs/ru/      русская документация (README.md, BALANCER.md, RANDOM_GENERATION.md, TEMPLATE_PIPELINE.md)
 tests/        pytest
 ```
 
@@ -168,20 +209,16 @@ tests/        pytest
   запускайте `python -m pytest -q tests/test_layout_metric.py`. Если есть папка реальных PDF,
   запускайте ещё и `layout_metric --corpus … --baseline …`. Балл не должен падать ни на одном
   документе.
-* **Как чинить расхождение с источником в коде:** значение один раз извлекается в схему
-  (`extract/schema.py`), передаётся через `fill_template`, а в `builder.py` применяется как
-  override с откатом на `StyleSampler`. Список уже решённых проблем и порядок работы описаны в
-  [.claude/commands/compare-fill.md](../../.claude/commands/compare-fill.md).
 * **Коммиты:** conventional commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, `build:`).
-* **Приватность:** `data/`, `out/`, `templates/`, `*.docx` и `.env` лежат в `.gitignore`. Текст вне
-  слотов копируется в результат дословно, поэтому перед публикацией вывода, сделанного по
+* **Приватность:** `data/`, `out/`, `templates/`, `*.docx` и `.env` лежат в `.gitignore`. В Режиме 4
+  текст вне слотов копируется в результат дословно, поэтому перед публикацией вывода, сделанного по
   реальному документу, проверьте `template.yaml`.
 
 ## Частые проблемы
 
 | Симптом | Причина и решение |
 |---|---|
-| `ValueError: unknown config key …` / `invalid config` | В `config.yaml` есть ключ, которого нет в коде, или недопустимое значение. Сверьтесь со [справочником](../RANDOM_GENERATION.md#9-справочник-configyaml) |
+| `ValueError: unknown config key …` / `invalid config` | В `config.yaml` есть ключ, которого нет в коде, или недопустимое значение. Сверьтесь со [справочником](RANDOM_GENERATION.md#9-справочник-configyaml) |
 | `WARNING: only reached X of Y targeted pages` | У источника кончился контент, упёрлись в лимит батчей. Уменьшите `pages_range` или переключитесь на `--source fake` |
 | `WARNING: page count differs` | Содержимое не поместилось на страницу. Первым делом выполните рецепт overflow из DIAGNOSIS (`margin_bottom_pt` или `space_before_pt`) |
 | `ERROR: … template.yaml has edits` | Шаблон уже редактировали. Пересоберите его с `--template <out>/template.yaml` или сбросьте правки через `--reextract` |
@@ -189,7 +226,7 @@ tests/        pytest
 | `--renderer libreoffice requires LibreOffice` | Установите LibreOffice или задайте `SOFFICE_PATH` |
 | `source file could not be loaded` / `LibreOffice conversion did not produce a usable PDF` | В LibreOffice нет модуля Writer (`libreoffice-writer`). Поставьте его или запускайте в Docker |
 | `ocr_markup not found at …` (балансировщик) | Укажите путь к репозиторию `ocr_markup` в `OCR_MARKUP_PATH` или `balancer.ocr_markup_path` |
-| `STOP - phase 2 yield below 50 % …` (балансировщик) | В сообщении есть число оставшихся строк и бины, которые чаще всего отказывали в последнем пакете; разбор — в [docs/BALANCER.md](../BALANCER.md#12-риски-и-открытые-вопросы). Остаток не больше 0.1 % от `n_lines` прогон не останавливает |
+| `STOP - phase 2 yield below 50 % …` (балансировщик) | В сообщении есть число оставшихся строк и бины, которые чаще всего отказывали в последнем пакете; разбор — в [BALANCER.md](BALANCER.md#12-риски-и-открытые-вопросы). Остаток не больше 0.1 % от `n_lines` прогон не останавливает |
 | Балансировщик: «not balanced yet» | Откройте `balance_report.html` (или `.yaml`): ось со статусом `warn`/`fail`, покрытие символов и число строк с `...` |
 | Агент завершился с кодом 0, но ничего не изменил | Слабая или lite-модель «замолкает» на длинных цепочках правок. Возьмите модель сильнее (см. [docker/README.md](../../docker/README.md)) |
 | 429 или дневная квота на бесплатном тарифе | Настройте пейсинг в `docker/coddy/config.yaml` или переключите `OPENAI_MODEL` на модель, у которой ещё осталась квота |
@@ -197,4 +234,4 @@ tests/        pytest
 ## Лицензия и шрифты
 
 * Код распространяется под лицензией [Apache License 2.0](../../LICENSE).
-* Шрифты в `data/fonts/` для балансировщика датасета являются сторонними материалами и распространяются под собственными лицензиями — полные тексты и указание авторов лежат в [`data/fonts/licenses/`](../../data/fonts/licenses/).
+* Шрифты в [`data/fonts/`](../../data/fonts/) для балансировщика датасета являются сторонними материалами и распространяются под собственными лицензиями (SIL OFL, Apache 2.0, CC BY, freeware) — см. [`data/fonts/licenses/`](../../data/fonts/licenses/).

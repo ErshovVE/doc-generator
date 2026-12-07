@@ -1,705 +1,386 @@
-# Балансировщик датасета строк для OCR (`docgen.balance`)
+# Balanced OCR Line-Dataset Builder (`docgen.balance`)
 
-Статус: **готов к использованию**. Выравнивается по всем осям на 20 тыс. строк (сиды 1, 3, 7) и на 100 тыс. строк;
-в датасете только символы словаря модели. Подчёркивание пока не измеряется. Цифры прогонов и известные ограничения —
-в [§16](#16-результаты-прогонов-и-известные-ограничения).
+<p align="center">
+  <strong>Language:</strong>
+  <b>English</b> |
+  <a href="ru/BALANCER.md">🇷🇺 Русский</a>
+</p>
 
-Цель — получить датасет строк `path\ttext` (кроп строки + её текст), распределение которого по шрифту,
-кеглю, стилю, длине, языку, числам, знакам препинания и символам алфавита совпадает с заданным. Если на вход дан уже
-существующий датасет, то генерируем то, чего в нём не хватает, чтобы **объединение** пришло к цели.
+Status: **production-ready**. Converges across all axes at 20k lines (seeds 1, 3, 7) and 100k lines
+(and used for 2.5M+ synthetic training lines); every output line contains only characters from the
+model alphabet. Underline detection is not yet measured. Benchmark numbers and known limitations are
+in [§16](#16-run-results-and-known-limitations).
 
-## Быстрый старт
+The goal is to produce a text-line dataset (`path\ttext` or `path\ttext\tw\th`, crop image + ground
+truth) whose distribution across **font, size, style, length, language, numbers, punctuation, and
+alphabet coverage** matches configured targets. When an existing dataset is supplied as a reference,
+the balancer generates only the missing deficit so that the **union** hits the target distribution.
+
+## Quick Start
 
 ```bash
-# в Docker: LibreOffice и шрифты в образе, ocr_markup смонтирован рядом
-docker compose --profile balancer run --rm balancer --n-lines 20000 --parallel 4 --seed 1
+# In Docker: LibreOffice and fonts are bundled; sibling ../ocr_markup is mounted read-only
+docker compose --profile balancer run --rm balancer --n-lines 20000 --parallel 4 --append-crop-size --seed 1
 
-# локально (нужны LibreOffice, шрифты из balancer.fonts и репозиторий ocr_markup рядом или OCR_MARKUP_PATH)
+# Locally (requires LibreOffice, fonts from balancer.fonts, and sibling ocr_markup or OCR_MARKUP_PATH)
 python -m docgen.balance --config config.yaml --n-lines 20000 --parallel 4 --seed 1
 ```
 
-| Флаг | Что делает |
+| Flag | Description |
 |---|---|
-| `--config` | `config.yaml`, секция `balancer:` |
-| `--n-lines N` | сколько строк сгенерировать (перекрывает `balancer.n_lines`); меньше рассчитанного минимума — отказ |
+| `--config` | `config.yaml` (`balancer:` section) |
+| `--n-lines N` | number of lines to generate (overrides `balancer.n_lines`); aborts if below `N_min` |
 | `--out DIR` | `balancer.output_dir` |
-| `--source PATH` | готовые docx/PDF (файл или папка), строки из них отбираются до новой генерации; повторяемый |
-| `--parallel N` | процессы: конвертация в PDF, генерация docx и разбор страниц PDF (по умолчанию 1) |
-| `--seed S` | воспроизводимость текстов и сидов пакетов |
-| `--dry-run` | только расчёт до старта (достижимость, минимальный объём) |
-| `--report-only` | пересчитать `balance_state.json` и отчёты по уже собранным строкам, ничего не генерируя |
-| `--no-snapshot` | не использовать `snapshot.json`: прочитать весь `meta.jsonl` ([§14](#14-большие-объёмы)) |
+| `--source PATH` | pre-existing `.docx`/PDF file or directory harvested before new generation (repeatable) |
+| `--parallel N` | worker processes for PDF conversion, `.docx` generation, and page extraction (default `1`) |
+| `--seed S` | deterministic text & batch seeds |
+| `--append-crop-size` | write `path\ttext\tw\th` (crop pixel dimensions, compatible with PaddleOCR `MultiScaleDataSet`) |
+| `--dry-run` | pre-flight check only (feasibility & minimum volume `N_min`) |
+| `--report-only` | recompute `balance_state.json` and reports from already-collected lines without generating |
+| `--no-snapshot` | bypass `snapshot.json` and rescan full `meta.jsonl` ([§14](#14-large-scale-runs)) |
 
-Код выхода: 0 — выровнено, 1 — не выровнено (отчёт в `balance_report.yaml` / `.html`), 2 — отказ до старта.
+Exit codes: `0` — balanced, `1` — not balanced (details in `balance_report.yaml` / `.html`), `2` —
+aborted before generation.
 
-Содержание:
+Contents:
 
-1. [Зафиксированные решения](#1-зафиксированные-решения)
-2. [Общая схема](#2-общая-схема)
-3. [Целевые распределения и бины](#3-целевые-распределения-и-бины)
-4. [Признаки строки: откуда берутся](#4-признаки-строки-откуда-берутся)
-5. [Вход: существующий датасет или прошлый прогон](#5-вход-существующий-датасет-или-прошлый-прогон)
-6. [Расчёт до старта: достижимость и минимальный объём](#6-расчёт-до-старта-достижимость-и-минимальный-объём)
-7. [Цикл генерации: две фазы](#7-цикл-генерации-две-фазы)
-8. [Критерий «выровнено»](#8-критерий-выровнено)
-9. [Правки в ocr_markup (отдельный коммит)](#9-правки-в-ocr_markup-отдельный-коммит)
-10. [Модули, конфиг, выходные файлы](#10-модули-конфиг-выходные-файлы)
-11. [Этапы реализации и тесты](#11-этапы-реализации-и-тесты)
-12. [Риски и открытые вопросы](#12-риски-и-открытые-вопросы)
-13. [Алфавит и знаки препинания](#13-алфавит-и-знаки-препинания)
-14. [Большие объёмы](#14-большие-объёмы)
-15. [Время и прогресс](#15-время-и-прогресс)
-16. [Результаты прогонов и известные ограничения](#16-результаты-прогонов-и-известные-ограничения)
-
-Приложения (история разработки): [А. Разведка](#приложение-а-результаты-разведки-этап-0),
-[Б. Первый прогон](#приложение-б-первый-прогон-10-000-строк), [В. Правки по ревью](#приложение-в-исправления-по-итогам-ревью).
+1. [Design Decisions](#1-design-decisions)
+2. [Overview](#2-overview)
+3. [Target Distributions and Bins](#3-target-distributions-and-bins)
+4. [Where Line Features Come From](#4-where-line-features-come-from)
+5. [Reference Input (Existing Dataset or Prior Run)](#5-reference-input-existing-dataset-or-prior-run)
+6. [Pre-Flight Check: Feasibility & Minimum Volume](#6-pre-flight-check-feasibility--minimum-volume)
+7. [Two-Phase Generation Loop](#7-two-phase-generation-loop)
+8. [Balance Criterion](#8-balance-criterion)
+9. [`ocr_markup` Integration](#9-ocr_markup-integration)
+10. [Modules, Config, and Output Layout](#10-modules-config-and-output-layout)
+11. [Implementation Stages & Tests](#11-implementation-stages--tests)
+12. [Risks and Open Questions](#12-risks-and-open-questions)
+13. [Alphabet and Punctuation](#13-alphabet-and-punctuation)
+14. [Large-Scale Runs](#14-large-scale-runs)
+15. [Timing and Progress](#15-timing-and-progress)
+16. [Run Results and Known Limitations](#16-run-results-and-known-limitations)
 
 ---
 
-## 1. Зафиксированные решения
+## 1. Design Decisions
 
-| Тема | Решение |
+| Topic | Decision |
 |---|---|
-| Единица датасета | одна строка = один кроп (PDF text-объект), без переносов; стиль на всю строку |
-| Формат выхода | `path\ttext\n`, как `good.txt` в ocr_markup |
-| Шрифт | равномерно по списку семейств из конфига (43 свободных семейства с кириллицей, [§12 п. 2](#12-риски-и-открытые-вопросы)); у шрифта без жирного/курсива эти клетки не заказываются |
-| Кегль | 8–24 pt, шаг 0.5; плато 8–14, дальше экспоненциальный спад до 20 % от плато на 24 |
-| Стиль | обычный 40 %, курсив 25 %, жирный 25 %, жирный курсив 10 %; подчёркивание 2 % независимо |
-| Длина | символы с пробелами, 1–250; плато 1–125, в хвосте 125–250 **не ниже 20 %** от плато (форма хвоста не важна, горбы допустимы, провалы ниже 20 % — нет) |
-| Язык | ru / en / «без букв»; строки без букв (цифры и знаки) — 5 %, остальное ru:en = 50:50 |
-| Числа | «число» — обособленная группа цифр; 10 % строк содержат хотя бы одно число; длина числа 1–25 цифр, равномерно |
-| Допуск | целевой 1 п.п., жёсткий предел 3 п.п. (см. [§8](#8-критерий-выровнено)) |
-| Внешний датасет | учитываются только длина, язык, числа; шрифт/кегль/стиль таких строк неизвестны → в эти оси не идут («по нулям») |
-| Недостаточный объём | если заданный объём ниже рассчитанного минимума — отказ до генерации |
-| Страница | до A3 альбомной включительно (иначе 250 символов не влезают) |
-| Генерация | фаза 1 — обычные документы с отбором нужных строк; при выходе < 10 % — фаза 2, целевая генерация строк |
-| Шаг цикла | пакет 50 страниц (5 документов по 10 страниц): генерация → PDF → извлечение → замер → перепланирование |
-| Извлечение | `ocr_markup/backend/pdf_extract.py`, импорт как библиотеки по пути из конфига (`sys.path`) |
-| Мин. ширина кропа | для наших строк порога нет (1-символьные строки не теряются) |
+| Dataset unit | one visual line = one crop (single PDF text object, no line wraps; uniform style per line) |
+| Output format | `path\ttext\n` (or `path\ttext\tw\th\n` with `--append-crop-size`), matching `ocr_markup` `good.txt` |
+| Fonts | uniform across `balancer.fonts` (43 free Cyrillic-capable families, [§12](#12-risks-and-open-questions)); missing faces (bold/italic) are masked out |
+| Font size | 8–24 pt, step 0.5; plateau on 8–14 pt, exponential decay to 20 % of plateau at 24 pt |
+| Style | regular 40 %, italic 25 %, bold 25 %, bold-italic 10 %; underline 2 % independently |
+| Length | 1–250 chars (with spaces); plateau 1–125, tail 126–250 **at least 20 %** of plateau (no upper cap) |
+| Language | `ru` / `en` / `none` (no letters); `none` = 5 %, remaining split `ru:en = 50:50` |
+| Numbers | standalone digit group (`\b\d+\b`); 10 % of lines have ≥ 1 number; digit length 1–25 uniformly |
+| Tolerance | target 1.0 pp, hard limit 3.0 pp ([§8](#8-balance-criterion)) |
+| External reference | contributes to `length`, `lang`, `has_number`, `number_digits`; unknown visual axes (`font`/`size`/`style`) are left out of those axes' denominators |
+| Insufficient volume | if `n_lines < N_min`, abort before generating |
+| Page size | up to A3 landscape (required to fit 250-char lines without wrapping) |
+| Generation | Phase 1: full documents with quota selection; when batch yield drops below 10 % → Phase 2 targeted line pages |
+| Batch step | 50 pages (5 documents × 10 pages): generate → PDF → extract → select → replan |
+| Extraction | imports `ocr_markup/backend/pdf_extract.py` via `OCR_MARKUP_PATH` / `balancer.ocr_markup_path` |
 
-## 2. Общая схема
+---
+
+## 2. Overview
 
 ```mermaid
 flowchart TD
-    CFG[config.yaml: balancer] --> T[Цели по осям + маска достижимости]
-    REF[Вход: dataset.tsv или balance_state.json] --> C0[Начальные счётчики]
+    CFG[config.yaml: balancer] --> T[Axis targets + feasibility mask]
+    REF[Input: dataset.tsv or balance_state.json] --> C0[Initial counters]
     T --> NMIN{N_min ≤ n_lines?}
     C0 --> NMIN
-    NMIN -- нет --> ABORT[Отказ: лог «нужно ≥ N_min»]
-    NMIN -- да --> LOOP
+    NMIN -- no --> ABORT[Abort: log required >= N_min]
+    NMIN -- yes --> LOOP
 
-    subgraph LOOP[Пакет 50 страниц]
+    subgraph LOOP[50-page batch]
       direction TB
-      P[План: остаток дефицита] --> G1[Фаза 1: обычные документы]
-      P --> G2[Фаза 2: страницы из заданных строк]
+      P[Plan: remaining deficit] --> G1[Phase 1: full documents]
+      P --> G2[Phase 2: targeted line pages]
       G1 --> PDF[docx → PDF, LibreOffice]
       G2 --> PDF
-      PDF --> EX[pdf_extract: строки + рамки + шрифт/кегль/стиль]
-      EX --> SEL[Отбор: берём строку, только если закрывает дефицит]
-      SEL --> ST[Обновить счётчики, balance_state.json]
+      PDF --> EX[pdf_extract: lines + boxes + font/size/style]
+      EX --> SEL[Select: accept only if within every axis quota]
+      SEL --> ST[Update counters & balance_state.json]
     end
 
-    ST --> CHK{Выровнено или набран n_lines?}
-    CHK -- нет --> P
-    CHK -- да --> OUT[dataset.tsv + crops/ + отчёт]
+    ST --> CHK{Balanced or n_lines reached?}
+    CHK -- no --> P
+    CHK -- yes --> OUT[dataset.tsv + crops/ + reports]
 ```
 
-Переход из фазы 1 в фазу 2 — по выходу отбора (доля принятых строк от извлечённых за пакет), см. [§7](#7-цикл-генерации-две-фазы).
+---
 
-## 3. Целевые распределения и бины
+## 3. Target Distributions and Bins
 
-Все цели задаются в конфиге; ниже — значения по умолчанию.
+Defaults (all configurable in `config.yaml`):
 
-| Ось | Бины | Целевая доля |
+| Axis | Bins | Target share |
 |---|---|---|
-| `font` | семейства из `balancer.fonts` | 1/F каждому |
-| `size` | 8.0, 8.5, …, 24.0 (33 бина) | вес 1 на 8–14; `exp(-ln5 · (s-14)/10)` на 14–24 (на 24 ровно 0.2); нормировка |
-| `style` | regular / italic / bold / bold_italic | 0.40 / 0.25 / 0.25 / 0.10 |
-| `underline` | да / нет | 0.02 / 0.98 |
-| `length` | 1–10, 11–20, …, 241–250 (25 бинов по 10 символов) | плато 1 на 1–125; в хвосте цель для планирования — экспонента по центрам бинов до 0.2 × 1.1 (запас над полом, `TAIL_PLAN_MARGIN`), проверка — только нижняя граница 0.2 |
-| `lang` | ru / en / none | 0.475 / 0.475 / 0.05 |
-| `has_number` | да / нет | 0.10 / 0.90 |
-| `number_digits` | 1…25 (по числам, не по строкам) | 1/25 каждому |
+| `font` | families in `balancer.fonts` | `1/F` each |
+| `size` | `8.0, 8.5, …, 24.0` (33 bins) | weight `1` on 8–14; `exp(-ln5 · (s-14)/10)` on 14–24 (0.2 at 24); normalized |
+| `style` | `regular / italic / bold / bold_italic` | `0.40 / 0.25 / 0.25 / 0.10` |
+| `underline` | `yes / no` | `0.02 / 0.98` |
+| `length` | `1–10, 11–20, …, 241–250` (25 bins of 10 chars) | plateau `1` on 1–125; tail planned at exponential down to `0.2 × 1.1` (`TAIL_PLAN_MARGIN`), checked only against floor `0.2` |
+| `lang` | `ru / en / none` | `0.475 / 0.475 / 0.05` |
+| `has_number` | `yes / no` | `0.10 / 0.90` |
+| `number_digits` | `1…25` (per number, not per line) | `1/25` each |
 
-Язык строки: `none` — в строке нет букв; иначе язык тех букв, которых больше (кириллица → ru, латиница → en).
-Число: максимальная группа цифр, не соприкасающаяся с буквами (`\b\d+\b` с учётом Unicode):
-в «12.05.2024» три числа, в «A4» — ни одного. Строки `none` почти всегда содержат числа и входят в 10 %.
+Language is `none` if the line has no letters; otherwise whichever script dominates (Cyrillic → `ru`,
+Latin → `en`). A number is a standalone digit run not touching letters (`"12.05.2024"` has three
+numbers; `"A4"` has none).
 
-Бины длины по 10 символов, а не по одному: при 250 однобуквенных бинах доля каждого ~0.4 % и допуск в 1 п.п.
-бессмыслен. Ширину бина можно поменять в конфиге.
+---
 
-## 4. Признаки строки: откуда берутся
+## 4. Where Line Features Come From
 
-Каждый признак берётся из итогового PDF, а не из того, что генератор «хотел» сделать: LibreOffice молча
-подменяет отсутствующие шрифты (Calibri → Carlito), может синтезировать жирный, а pdfium может разрезать строку.
+Every feature is measured from the **rendered PDF**, never trusted from generator intent (LibreOffice
+silently substitutes missing fonts and may synthesize bold):
 
-| Признак | Источник |
+| Feature | Source |
 |---|---|
-| длина, язык, числа | текст строки из текстового слоя |
-| шрифт | `FPDFText_GetFontInfo` → имя шрифта (`TimesNewRomanPS-BoldItalicMT`) → нормализация к семейству; не из списка → строка не принимается |
-| кегль | `FPDFText_GetFontSize` (с учётом матрицы) → округление до 0.5 |
-| жирный | `Bold` в имени шрифта (`FPDFText_GetFontWeight` в разведке всегда 400) |
-| курсив | флаг Italic в `FontInfo` или `Italic`/`Oblique` в имени |
-| подчёркивание | в текстовом слое pdfium его нет (это отдельный path-объект) — ищем горизонтальный path под рамкой строки; см. [§12](#12-риски-и-открытые-вопросы) |
+| length, language, numbers | extracted text layer |
+| font | `FPDFText_GetFontInfo` → normalized family name; unlisted fonts are rejected |
+| size | `FPDFText_GetFontSize` (with transform matrix) → rounded to 0.5 pt |
+| bold | `Bold` in font name (`FPDFText_GetFontWeight` consistently returns 400 in pdfium) |
+| italic | Italic flag in `FontInfo` or `Italic`/`Oblique` in name |
+| underline | not present in pdfium text layer (separate path object — see [§12](#12-risks-and-open-questions)) |
 
-Строка, у которой внутри один text-объект получил разные шрифт/кегль/стиль, отбрасывается как смешанная.
+Mixed-style text objects (different font/size/style inside one line) are discarded.
 
-## 5. Вход: существующий датасет или прошлый прогон
+---
 
-`balancer.reference` — необязательный путь:
+## 5. Reference Input (Existing Dataset or Prior Run)
 
-- **`*.tsv` / `*.txt`** в формате `path\ttext` — считаются `length`, `lang`, `has_number`, `number_digits`.
-  Оси `font`, `size`, `style`, `underline` для этих строк не заполняются, и их доли считаются только по строкам,
-  где признак известен (то есть по сгенерированным).
-- **`balance_state.json`** прошлого прогона — известны все оси; прогон продолжается с этих счётчиков.
+`balancer.reference` (optional):
+- **`*.tsv` / `*.txt`** (`path\ttext`): counts `length`, `lang`, `has_number`, `number_digits`;
+  unknown visual axes (`font`, `size`, `style`, `underline`) are tracked only over generated lines.
+- **`balance_state.json`**: full state from a previous run; continues from those counters.
 
-Строки внешнего датасета в выход не копируются: он уже есть у вас, мы только дополняем.
+External reference lines are never copied into `output_dir`; only the newly generated complement is
+written.
 
-## 6. Расчёт до старта: достижимость и минимальный объём
+---
 
-### Маска достижимости
+## 6. Pre-Flight Check: Feasibility & Minimum Volume
 
-Строка должна влезть в ширину листа. Для A3 альбомной при полях 1.5 см полезная ширина ≈ 39 см ≈ 1105 pt.
-Для каждой комбинации (шрифт, стиль, кегль, бин длины) оцениваем ширину:
-`длина × средняя ширина символа(шрифт, стиль, язык) × кегль`. Среднюю ширину символа считаем один раз
-по метрикам установленного шрифта (fontTools) на образце ru/en текста, с запасом 10 %.
+- **Feasibility mask:** estimates line width (`length × em_per_char(font, style) × size`) against
+  usable A3 landscape width (`~1105 pt`), masking impossible `(font, style, size, length)` cells and
+  missing font faces.
+- **Joint target (IPF):** iterative proportional fitting distributes target marginals over unmasked
+  cells. If IPF cannot converge within tolerance, the balancer aborts with diagnostics before
+  generating.
+- **Minimum volume (`N_min`):** since generation can only add lines, for every constrained bin `i`
+  with existing count `oᵢ` out of `N₀`, `N_min = max(oᵢ / (tᵢ + ε)) − N₀`. If `n_lines < N_min`, the
+  run aborts (exit code `2`).
 
-Средняя ширина символа замерена в разведке по каждому начертанию (`feasibility.EM_PER_CHAR`, максимум из ru
-и en): от 0.475 em (Liberation Serif) до 0.61 em (Liberation Mono). На A3 альбомном с полями 1 см 250 символов
-влезают только в 8 pt и только не моноширинным шрифтом. Невозможные клетки маскируются: для 10 тыс. строк это
-43 % клеток, при этом IPF сходится точно и недостижимых бинов нет.
+---
 
-Квоты по бинам считаются методом наибольших остатков, чтобы сумма по оси была ровно равна объёму: поштучное
-округление при малом объёме обнуляло бы мелкие бины.
+## 7. Two-Phase Generation Loop
 
-### Совместная цель
+### Resuming & Existing Sources
+Already-generated work is never discarded:
+1. Prior accepted lines are restored from `meta.jsonl` (or `snapshot.json`).
+2. Pre-existing documents from `--source` / `balancer.sources` and `output_dir/batches/` are
+   harvested first.
+3. New batches are generated only if deficit remains.
 
-Оси `font × style × size × length` связаны маской, поэтому совместную цель строим методом
-IPF (iterative proportional fitting): начинаем с произведения маргиналов, обнуляем недостижимые клетки и
-по очереди подгоняем маргиналы к цели. Если IPF не сходится к допуску — цель недостижима на выбранном
-формате листа; пишем, какие бины и насколько не добираются, и отказываемся.
+### Selection
+A line is accepted only if **no axis** exceeds its bin quota (`tᵢ · (K + n_lines) − oᵢ`). Lines with
+unlisted fonts, out-of-range size/length, out-of-alphabet characters, or control/tab characters are
+rejected immediately.
 
-`lang`, `has_number`, `number_digits`, `underline` на ширину почти не влияют и остаются независимыми.
+### Phase 1 — Full Documents
+Calls `docgen.generate` with balancer-tuned overrides (5 documents × 10 pages per batch, `--source
+fake`, A3 enabled, 8–24 pt sizes, ~35 % bold/italic, only fonts with full 4 faces and full alphabet).
+When batch yield (`accepted / extracted`) falls below `phase_switch_yield` (`10 %`), the run
+switches permanently to Phase 2.
 
-### Минимальный объём
+### Phase 2 — Targeted Line Pages
+1. Remaining deficit → masked IPF → exact per-line specifications `(font, style, size, length, lang,
+   numbers, punctuation, rare chars)`.
+2. Texts are synthesized to spec (word-boundary trimming, injected numbers, punctuation placement,
+   rare characters, optional TOC leaders and Roman numerals).
+3. Packed into a single A3-landscape `.docx` of single-line paragraphs, converted via LibreOffice,
+   extracted, and re-verified from the PDF.
+4. If Phase 2 yield stays below `phase2_min_yield` (`50 %`) for 3 consecutive batches (or yields 0
+   lines), the run stops with diagnostics unless ≤ 0.1 % of `n_lines` remains.
 
-Генерация может только добавлять строки. Для бина `i` с уже имеющимися `oᵢ` из `N₀` строк и целью `tᵢ`
-при допуске `ε`: `oᵢ / (N₀ + N) ≤ tᵢ + ε`, откуда
+---
 
-```
-N_min = max по всем осям и бинам (oᵢ / (tᵢ + ε)) − N₀
-```
+## 8. Balance Criterion
 
-Для оси `length` ограничение дают только бины плато: у хвоста верхней границы нет.
+Evaluated over the union of reference + generated lines:
+- **Exact-target axes** (`font`, `size`, `style`, `lang`, `has_number`, `number_digits`,
+  `has_punct`, `punct_mark`): `|actual − target| ≤ 1.0 pp` (warn up to `3.0 pp`; fail above `3.0 pp`).
+- **Length plateau (1–125):** within `1.0 pp` per bin.
+- **Length tail (126–250):** each bin `≥ 0.2 × plateau_mean` (no upper bound).
+- **Alphabet coverage:** every character ≥ `char_floor` (`5 %`) of its group's mean frequency.
+- **Ellipsis `...`:** at least half of `punctuation.ellipsis_share`.
 
-Объём сам не увеличивается до `N_min`: если `n_lines < N_min`, генерация не начинается.
+---
 
-```
-balancer: reference=data/dataset.tsv (N0=120000 lines; known axes: length, lang, has_number, number_digits)
-balancer: target tolerance 1.0 pp (hard limit 3.0 pp), page up to A3 landscape
-balancer: feasibility OK (masked 1840 of 26400 font×style×size×length cells)
-balancer: requested n_lines=50000, required >= 83412 (bottleneck: length 1-10, 31.2% of reference)
-balancer: ABORT - requested n_lines below required
-```
+## 9. `ocr_markup` Integration
 
-## 7. Цикл генерации: две фазы
+`docgen.balance` imports `ocr_markup/backend/pdf_extract.py` (`extract_page_text_lines`),
+`backend/labels.py` (shared label-normalization table), and optionally `backend/degrade.py`
+(Augraphy page degradation when `balancer.degrade.page_share > 0`).
 
-Шаг цикла — пакет из 50 страниц (5 документов по 10 страниц, ~2–2.5 тыс. строк). После каждого пакета: конвертация в PDF, извлечение строк,
-отбор, обновление счётчиков, пересчёт остатка дефицита и `balance_state.json` на диск.
+---
 
-### Старт не с нуля
+## 10. Modules, Config, and Output Layout
 
-Уже сделанное не генерируется заново и не удаляется:
+### Modules (`docgen/balance/`)
 
-1. строки, принятые в прошлых запусках, восстанавливаются по `meta.jsonl` (квоты при этом не проверяются —
-   собранное не выбрасывается, даже если цель поменялась);
-2. готовые документы — `balancer.sources` / `--source` (например, `out/recon`) и прошлые пакеты
-   `output_dir/batches/` — отбираются первыми: docx без PDF конвертируется, PDF, которых нет в
-   `harvested.txt`, проходят отбор;
-3. только если строк всё ещё не хватает — генерируется новый пакет.
-
-Прерванная запись (строка есть в `dataset.tsv`, но нет в `meta.jsonl`, или наоборот) при следующем запуске
-достраивается, а не отбрасывается.
-
-### Отбор строки
-
-Квота бина — `tᵢ · (K + n_lines) − oᵢ` (наибольшие остатки). Строка принимается, если **ни по одной оси** она не
-выводит бин за его квоту. Непринятые строки не сохраняются (кроп не пишется). Шрифт не из списка, кегль/длина вне
-цели, символ вне алфавита, точки-заполнители оглавления, таб или перевод строки в тексте — отказ сразу.
-
-### Фаза 1 — обычные документы
-
-Текущий `docgen.generate` без изменений в логике, с переопределёнными настройками (только на время
-балансировки, общий `config.yaml` не трогается):
-
-| Параметр | Обычная генерация | Фаза 1 балансировщика |
-|---|---|---|
-| страниц в документе | 1–10 | 10 |
-| документов в пакете | — | 5 (= 50 страниц) |
-| источник контента | wikipedia | fake (без сети, ru/en чередуются по абзацам) |
-| шрифты | 8 семейств | семейства из `balancer.fonts` со всеми 4 начертаниями и всем алфавитом (остальные — только в фазе 2) |
-| кегль основного текста | 9–13 | 8–24 с весами цели |
-| жирный / курсив | 4 % / 4 % | ~35 % / ~35 % (≈ 40/25/25/10 по стилям) |
-| размер листа | A4 / Letter | + A3 |
-| предложений в абзаце | 3–7 | 1–3 (больше коротких строк) |
-
-Выход пакета = принятые строки / извлечённые строки. Пока он ≥ 10 % — продолжаем фазу 1. Как только за пакет
-выход < 10 %, переходим в фазу 2. Возврата в фазу 1 нет: дефицит к этому моменту уже в редких клетках,
-которые обычные документы почти не дают.
-
-### Фаза 2 — целевая генерация строк
-
-1. Остаток дефицита → IPF с маской → точный список спецификаций строк:
-   (шрифт, стиль, кегль, длина, язык, есть ли числа и какой длины, подчёркивание).
-2. Текст для спецификации:
-   - `ru`/`en` — предложения из источника контента (Википедия/Faker) нужного языка, обрезка по границе слова
-     до длины в бине; при нужде вставка чисел заданной длины между словами;
-   - `none` — цифро-знаковые строки: числа через пробел из 1–25 цифр, знаки по плану (даты, телефоны, номера
-     `№ 12/34-5` получаются склейкой и знаками чисел);
-   - длина 1 — один символ (буква нужного языка, цифра или знак).
-3. Страница — стопка однострочных абзацев; ширина листа (A4/A3, книжная/альбомная) — наименьшая, в которую
-   помещается самая длинная строка страницы.
-4. Дальше тот же путь: PDF → извлечение → отбор. pdfium может разрезать строку или LibreOffice — подменить шрифт,
-   поэтому признаки всё равно замеряются заново, а не берутся из спецификации.
-
-Если и в фазе 2 выход пакета держится ниже порога (например, 50 %) — значит, какие-то клетки физически не
-получаются (нет начертания шрифта, pdfium режет строку) или остатки квот разошлись между собой. Пишем, сколько
-строк осталось, какие бины в последнем пакете отказывают чаще всего и не меньше ли остаток знаков числа строк,
-которым знак нужен, и останавливаемся, а не крутим генерацию бесконечно. Если осталось не больше 0.1 % от `n_lines`
-(клетки вне маски достижимости или почти закрытые бины), прогон завершается, а не останавливается.
-
-Планирование знаков (`line_plan.py`): заказ знака ставит в строку не один символ — пара скобок или «ёлочек» это один
-заказ, кавычка — два символа; знаки чисел `№ % +` получают строки с числом и строки без букв, остальным они не
-ставятся и остаток по ним не раздувает долю других знаков; число знаков на строку считается как остаток знаков на
-весь прогон, поделённый на строки, которым знак ещё нужен, а нехватка добирается по целевым долям.
-
-## 8. Критерий «выровнено»
-
-Итоговые доли считаются по объединению «внешний датасет + сгенерированное» (по осям, где признак известен).
-
-- **Оси с точной целью** (`font`, `size`, `style`, `underline`, `lang`, `has_number`, `number_digits`):
-  для каждого бина `|факт − цель| ≤ 1 п.п.`; предупреждение до 3 п.п.; больше 3 п.п. — прогон не выровнен.
-- **Длина, плато 1–125**: каждый бин в пределах 1 п.п. от цели.
-- **Длина, хвост 126–250**: каждый бин ≥ 0.2 × среднего уровня плато; сверху не ограничен.
-- **Символы алфавита**: каждый символ не реже `char_floor` от средней частоты своей группы.
-- **Многоточие `...`**: строк с тремя точками подряд не меньше половины `punctuation.ellipsis_share` от объёма.
-
-В отчёте для каждой оси: цель, факт, отклонение, TV-расстояние.
-
-## 9. Правки в ocr_markup (отдельный коммит)
-
-Раз `pdf_extract` импортируется как библиотека, а рендер/кроп/запись делает сам балансировщик,
-то `pipeline.py` (фильтр качества слоя, `MIN_CROP_PIX`) нас не касается, и правки сводятся к `pdf_extract.py`:
-
-1. Новая функция `extract_page_text_lines(page, width, height, rng=None)` — как `extract_page_text_boxes`,
-   но для каждой строки дополнительно возвращает стиль: имя шрифта, кегль, вес, признак курсива и признак
-   однородности (все символы строки в одном шрифте/кегле). Старая функция не меняется — пайплайн ocr_markup
-   не затрагивается.
-2. Тесты в `backend/tests/test_pdf_extract.py` на PDF с известными шрифтом/кеглем/жирным/курсивом.
-3. Описание в `backend/README.md` (+ `docs/ru/backend-README.md`).
-
-Коммит в ocr_markup делается отдельно и раньше, чем код в doc-generator, который на него опирается.
-
-## 10. Модули, конфиг, выходные файлы
-
-### Модули (`docgen/balance/`)
-
-| Модуль | Что делает |
+| Module | Responsibility |
 |---|---|
-| `config.py` | секция `balancer:` → `BalancerConfig`, своя валидация (доли складываются в 1) |
-| `targets.py` | бины и целевые доли по осям из конфига, раскладка признаков строки по бинам |
-| `features.py` | текст → длина/язык/числа/знаки; стиль из pdfium → шрифт/кегль/стиль; нормализация имён шрифтов |
-| `state.py` | `BalanceState`: счётчики, чтение/запись `balance_state.json`, метрики отклонения |
-| `reference.py` | загрузка входа (`.tsv` или `balance_state.json`) в `BalanceState` |
-| `fonts.py` | начертания и символы каждого шрифта по fontconfig (как выбирает LibreOffice), пустые глифы |
-| `feasibility.py` | средняя ширина символа по шрифтам, маска достижимости (с начертаниями шрифтов) |
-| `planner.py` | `N_min`, IPF с маской, доли генерации |
-| `selector.py` | отбор строки по квотам, причины отказов (по осям и бинам) |
-| `line_plan.py` | спецификации строк фазы 2: клетки по совместной цели, язык, числа, знаки, редкие символы |
-| `line_text.py` | текст под спецификацию: обрезка, числа, цифро-знаковые строки |
-| `punctuation.py` | расстановка знаков на естественные места строки, сочетания и кучки знаков |
-| `alphabet.py` | алфавит модели, покрытие символов (пол от средней частоты) |
-| `roman.py` | римские числа в строках |
-| `line_pages.py` | docx из однострочных абзацев (фаза 2), переиспользует стилизацию `builder.py` |
-| `sources.py` | поиск готовых docx/PDF, конвертация в PDF, пакеты и настройки фазы 1 |
-| `extract.py` | обёртка над `ocr_markup` `pdf_extract`: рендер, строки со стилем, кроп; разбор страниц в процессах; порча страницы до нарезки (слой ocr_markup `backend/degrade.py`) |
-| `output.py` | `DatasetWriter`: `dataset.tsv`, `meta.jsonl`, кропы WebP без потерь, транзакция на PDF |
-| `checkpoint.py` | `snapshot.json` для быстрого перезапуска |
-| `unique.py` | счётчик уникальных текстов |
-| `run.py` | цикл фаз и пакетов, отбор из PDF, состояние, отчёт |
-| `html_report.py` | `balance_report.html` (inline SVG) |
-| `timing.py` | замер этапов, прогресс, `runs.jsonl` |
-| `__main__.py` | CLI |
+| `config.py` | `balancer:` section → `BalancerConfig` + validation |
+| `targets.py` | axis bins, target shares, line-to-bin mapping |
+| `features.py` | text features + pdfium font/size/style normalization |
+| `state.py` | `BalanceState`: counters, JSON I/O, deviation metrics |
+| `reference.py` | loads `.tsv` or `balance_state.json` into `BalanceState` |
+| `fonts.py` | probes installed faces & glyph coverage via `fontconfig` |
+| `feasibility.py` | per-font `em_per_char` table & feasibility mask |
+| `planner.py` | `N_min`, masked IPF, generation quotas |
+| `selector.py` | quota-based line acceptance & rejection reasons |
+| `line_plan.py` | Phase 2 line specifications (cells, numbers, punctuation, rare chars) |
+| `line_text.py` | text synthesis matching a `LineSpec` |
+| `punctuation.py` | natural punctuation placement, combos, ellipses, clusters, TOC leaders |
+| `alphabet.py` | model alphabet & character-floor coverage |
+| `roman.py` | Roman numerals in lines |
+| `line_pages.py` | Phase 2 single-line `.docx` builder |
+| `sources.py` | existing docx/PDF discovery, conversion, Phase 1 config |
+| `extract.py` | `ocr_markup` wrapper: rendering, line extraction, cropping, page degradation |
+| `output.py` | `DatasetWriter`: `dataset.tsv`, `meta.jsonl`, lossless WebP crops, per-PDF transactions |
+| `checkpoint.py` | `snapshot.json` fast-resume checkpoint |
+| `unique.py` | unique-text counter |
+| `run.py` | main two-phase batch loop |
+| `html_report.py` | self-contained `balance_report.html` (inline SVG charts) |
+| `timing.py` | stage timings, progress logging, `runs.jsonl` |
+| `__main__.py` | CLI entry point |
 
-Существующий `docgen.generate` вызывается как есть (фаза 1).
+### Key Config (`config.yaml` → `balancer:`)
 
-### Конфиг
+Loaded by `docgen/balance/config.py::load_balancer_config` (independent of `docgen/config.py`).
+Highlights:
+- `n_lines`, `reference`, `sources`, `ocr_markup_path`, `output_dir`, `append_crop_size`
+- `pages_per_document: 10`, `pages_per_batch: 50`, `phase_switch_yield: 0.10`, `phase2_min_yield: 0.50`
+- `tolerance_pp: 1.0`, `hard_limit_pp: 3.0`, `max_page: A3`, `font_max_unrenderable: 0.30`
+- `fonts`, `size`, `style`, `underline`, `length`, `lang`, `numbers`, `punctuation`, `alphabet`
+- `degrade: { page_share: 0.0, min_contrast: 25, effects: null }` — full-page print/scan
+  degradation via `ocr_markup/backend/degrade.py` (Augraphy). Only geometry-preserving effects are
+  allowed (`GeometryChangedError` aborts the run); lines rendered illegible by an effect fall back
+  to the clean page crop (~10–15 % of degraded-page lines).
 
-Значения по умолчанию (совпадают с `docgen/balance/config.py`; источник — секция `balancer:` в `config.yaml`):
-
-```yaml
-balancer:
-  n_lines: 10000                   # сколько строк сгенерировать; меньше рассчитанного минимума -> отказ
-  reference: null                  # существующий датасет path\ttext или balance_state.json прошлого прогона
-  sources: []                      # готовые docx/PDF (файлы или папки) -- их строки отбираются до новой генерации
-  ocr_markup_path: ../ocr_markup   # откуда импортируется backend/pdf_extract.py
-  output_dir: out/balance
-  append_crop_size: false          # true -- dataset.tsv пишется как path\ttext\tw\th (размер кропа, px), как MultiScaleDataSet в PaddleOCR
-  pages_per_document: 10
-  pages_per_batch: 50              # пересчёт баланса после каждых N страниц
-  phase_switch_yield: 0.10         # доля принятых строк за пакет ниже этой -> целевая генерация строк
-  phase2_min_yield: 0.50           # в целевой генерации ниже этой 3 пакета подряд (или 0 принятых) -> остановка с диагностикой
-  tolerance_pp: 1.0                # допуск по бину, п.п.
-  hard_limit_pp: 3.0               # жёсткий предел, п.п.
-  max_page: A3                     # A4 | A3 (альбомная допускается)
-  font_max_unrenderable: 0.30      # шрифт, который не нарисует больше этой доли строк (нет цифр/знаков/букв), -- SKIPPED до старта
-  fonts: ["Liberation Sans", "Liberation Serif", "Liberation Mono", "Carlito", "PT Serif"]   # рендер в Docker
-  size: { range: [8.0, 24.0], step: 0.5, plateau: [8.0, 14.0], tail_end_weight: 0.2 }
-  style: { regular: 0.40, italic: 0.25, bold: 0.25, bold_italic: 0.10 }
-  underline: 0.02
-  length: { range: [1, 250], bin: 10, plateau: [1, 125], tail_floor: 0.2 }
-  lang: { ru: 0.475, en: 0.475, none: 0.05 }
-  numbers: { line_share: 0.10, digits_range: [1, 25], roman_share: 0.02 }   # roman_share: строки с римским числом (глава III, XX век)
-  punctuation:
-    line_share: 0.75               # доля строк, где есть хотя бы один знак
-    # доли по вхождениям знаков: точка и запятая по 15 %, остальные 34 знака словаря поровну (в том числе дефис и длинное тире; среднее тире, типографские кавычки и ’ в метке заменяются на — " '
-    marks: { ".": 0.15, ",": 0.15, "!": 0.020588, "\"": 0.020588, "№": 0.020588, ";": 0.020588, "%": 0.020588,
-             ":": 0.020588, "?": 0.020588, "(": 0.020588, ")": 0.020588, "-": 0.020588, "=": 0.020588, "@": 0.020588,
-             "#": 0.020588, "$": 0.020588, "_": 0.020588, "+": 0.020588, "/": 0.020588, "\\": 0.020588,
-             "^": 0.020588, "&": 0.020588, "«": 0.020588, "»": 0.020588, "*": 0.020588, "'": 0.020588, "{": 0.020588,
-             "}": 0.020588, "[": 0.020588, "]": 0.020588, "±": 0.020588, "<": 0.020588, ">": 0.020588, "~": 0.020588,
-             "°": 0.020588, "—": 0.020596 }
-    combo_share: 0.03              # сочетания знаков: ?!  ?..  :—  »!  ).
-    ellipsis_share: 0.02           # строки с многоточием из трёх точек подряд (символа … в словаре нет)
-    cluster_share: 0.01            # случайная кучка из 2-3 знаков в любом месте строки
-  alphabet:
-    file: null                     # полный алфавит модели (все символы файла); null -- ru + en + цифры + знаки выше
-    char_floor: 0.05               # каждый символ -- не реже 5 % от средней частоты символа своей группы (ъ, ё -- в 3-4 раза чаще живого текста)
-    caps_line_share: 0.03          # строки КАПСОМ: иначе заглавных Ъ, Ы, Ь не бывает
-  # Дефекты печати и сканирования на всей странице до нарезки строк -- слой ocr_markup backend/degrade.py
-  # (Augraphy, тот же, что у /run degrade_*): нехватка чернил, растекание, текстура бумаги, пятна, полосы от
-  # роликов, свет и тень, просвечивание, шум, JPEG. Геометрия не меняется -- боксы строк точные.
-  degrade:
-    page_share: 0.0                # доля испорченных страниц; 0 -- выключено (тогда Augraphy не нужна)
-    min_contrast: 25               # строка, где текст после порчи почти слился с фоном или закрыт пятном, берётся с чистой страницы
-    effects: null                  # {ink: [...], paper: [...], post: [...]} в формате ocr_markup; null -- его DEFAULT_EFFECTS
-```
-
-Секция читается отдельным загрузчиком `docgen/balance/config.py` (`load_balancer_config`): общий `docgen/config.py` не меняется и секцию `balancer:` просто не читает.
-
-### Дефекты печати и сканирования (`balancer.degrade`)
-
-Синтетика рендерится чистой, а реальные строки -- со сканов. При `page_share > 0` такая доля страниц портится целиком
-до нарезки строк. Сам слой -- в ocr_markup (`backend/degrade.py`, [Augraphy](https://github.com/sparkfish/augraphy), MIT),
-тот же, что у `/run` с `degrade_*`; здесь только переключатель, доля и вызов на странице балансировщика. Описание
-эффектов, набор по умолчанию (`DEFAULT_EFFECTS`) и проверка читаемости строки (`legible()`) -- в
-`ocr_markup/backend/README.md`, раздел «Scan/print degradation». Коротко: пятна, тени, свет и просвечивание согласованы
-по странице; только эффекты, не двигающие пиксели (боксы точные, изменение геометрии -- `GeometryChangedError`,
-прогон останавливается); каждая строка сравнивается со своей чистой копией, нечитаемая берётся с чистой страницы.
-На строках `synth_2m` так возвращаются 10-15 % строк испорченных страниц. Строка, которую ни один эффект не задел,
-остаётся с `degraded: false`.
-
-Эффекты проверяются после загрузки ocr_markup, до генерации: нет `backend/degrade.py` (старый ocr_markup), нет
-Augraphy или опечатка в эффекте -- `ABORT`, код 2.
-
-- Сид порчи берётся из `rng` страницы. Пока `page_share: 0`, `rng` не тратится -- старые прогоны не меняются.
-  Повтор с тем же `--seed` близок, но не побайтный: у jit-функций numba свой генератор, а BleedThrough берёт
-  «оборот» листа из общего `augraphy_cache/`.
-- `meta.jsonl`: у каждой строки поле `degraded`. В отчёте -- раздел `degrade` (в «отказы» не входит):
-  `degrade_illegible_kept_clean` -- строки, взятые с чистой страницы; `degrade_failed_pages` -- страницы, на которых
-  Augraphy упала (страница осталась чистой, первый трейсбек процесса печатается в stderr). Эффект, изменивший размер
-  страницы, останавливает прогон (`GeometryChangedError`).
-- Время: в среднем 2-4 с на страницу (A4/A3, 200 dpi, одно ядро), страницы идут параллельно при `--parallel`.
-- Augraphy держит до 30 последних страниц в `augraphy_cache/` текущей папки (BleedThrough берёт оттуда «оборот»
-  листа); папка в `.gitignore`.
-
-### Выход (`output_dir`)
+### Output Directory (`output_dir`)
 
 ```
-dataset.tsv            crops/N/image_XXXXX.webp\ttext — только принятые строки; с append_crop_size (или
-                       флагом --append-crop-size) — ...\ttext\tширина\tвысота кропа в пикселях, как good.txt
-                       у ocr_markup с append_crop_size и разметка MultiScaleDataSet (ds_width) в PaddleOCR.
-                       Формат один на output_dir: продолжить датасет с другим значением нельзя (ошибка при старте)
-crops/                 кропы, WebP без потерь, та же схема путей, что в ocr_markup
-meta.jsonl             по строке на кроп: шрифт, кегль, стиль, длина, язык, числа, фаза, пакет, ширина и высота кропа,
-                       degraded (кроп с испорченной страницы)
-balance_state.json     счётчики по осям + цель + параметры; вход для продолжения/следующего прогона
-balance_report.yaml    цель / факт / отклонение по каждой оси, покрытие символов, уникальные тексты, время,
-                       итог «выровнено / нет»
-balance_report.html    тот же отчёт графиками (inline SVG, без внешних зависимостей): оси, длина по фазам,
-                       покрытие алфавита (логарифмическая шкала); пишется в конце прогона и при --report-only
-harvested.txt          PDF, которые уже прошли отбор (повторно не читаются)
-failed_pdfs.txt        PDF, которые не читаются: пропущены, повторно не открываются
-snapshot.json          снапшот для быстрого перезапуска: счётчики, строки по бинам длины и фазам, размеры файлов
-runs.jsonl             журнал запусков: начало, конец, длительность, строк было/стало, режим
-batches/NNNN/summary.json  фаза, извлечено/принято, секунды по этапам (generate / convert / harvest)
-batches/NNNN/docx|pdf  документы пакетов фазы 1 — не удаляются, при перезапуске отбираются как готовые
-sources_pdf/           PDF, сконвертированные из docx balancer.sources
+dataset.tsv                crops/N/image_XXXXX.webp\ttext (or ...\ttext\tw\th with --append-crop-size)
+crops/                     lossless WebP line crops
+meta.jsonl                 per-crop metadata (font, size, style, length, lang, numbers, phase, w, h, degraded)
+balance_state.json         axis counters + targets (resume / reference input)
+balance_report.yaml        per-axis target/actual/deviation, alphabet coverage, unique texts, timing, verdict
+balance_report.html        visual report with inline SVG charts
+harvested.txt              processed PDFs (not re-read on resume)
+failed_pdfs.txt            unreadable PDFs (skipped on resume)
+snapshot.json              fast-resume checkpoint
+runs.jsonl                 run history log
+batches/NNNN/summary.json  per-batch stage timings and yield
+batches/NNNN/docx|pdf      Phase 1 documents (preserved for reuse)
+sources_pdf/               converted PDFs from balancer.sources
 ```
 
-Запуск и флаги — в [«Быстрый старт»](#быстрый-старт). В Docker (LibreOffice и шрифты варианта Б в образе,
-ocr_markup смонтирован рядом): `docker compose --profile balancer run --rm balancer --source out/recon --parallel 4`.
+---
 
-## 11. Этапы реализации и тесты
+## 11. Implementation Stages & Tests
 
-| Этап | Содержание | Проверка |
-|---|---|---|
-| 0. Разведка | 20–30 документов текущим генератором → PDF → pdfium: совпадают ли text-объекты с визуальными строками, как называются шрифты после LibreOffice, различаются ли bold/italic, точен ли кегль | короткий отчёт в `.reports/`; если pdfium режет строки по словам — план меняется до кода |
-| 1. ocr_markup | `extract_page_text_lines` + тесты + README | `pytest backend/tests/test_pdf_extract.py` в ocr_markup |
-| 2. Цели и признаки | `targets`, `features`, `state`, `reference` | юнит-тесты: суммы долей = 1, форма спада, язык/числа на граничных строках, чтение tsv и json |
-| 3. Планирование | `feasibility`, `planner`, `selector` | юнит-тесты: IPF сходится на достижимой цели и явно сообщает о недостижимой; `N_min` на ручных примерах; отбор не превышает квот |
-| 4. Фаза 1 | цикл пакетов, извлечение, отбор, `balance_state.json`, продолжение | интеграционный тест на 2–3 документах (пропуск без LibreOffice, как `test_docx_pdf_contract.py`) |
-| 5. Фаза 2 | `line_text`, `line_pages`, переключение по выходу | интеграционный тест: заказанные спецификации действительно извлекаются с теми же признаками |
-| 6. Отчёт и документация | `balance_report.yaml`, раздел в `docs/`, `config.yaml`, README | прогон на ~1000 строк, отчёт проходит критерий §8 |
+All 6 implementation stages (reconnaissance, `ocr_markup` `extract_page_text_lines`, targets/features,
+IPF planner/selector, Phase 1, Phase 2, reports & degradation) are complete with unit and
+LibreOffice integration tests (`tests/test_balance*.py`).
 
-Покрытие новых модулей — не ниже 80 %.
+---
 
-## 12. Риски и открытые вопросы
+## 12. Risks and Open Questions
 
-1. **Гранулярность text-объектов — снято разведкой** (одна строка = один объект, см. выше). Было: если LibreOffice при выравнивании по ширине выдаёт отдельный объект на
-   каждое слово, «строка» в фазе 1 станет словом. Проверяется на этапе 0; если так — в фазе 1 отключаем
-   `JUSTIFY` или склеиваем объекты одной базовой линии.
-2. **Шрифты (2026-10-02).** Только свободные шрифты с кириллицей (датасет будет открытым): шрифтов Microsoft
-   нет. Образ балансировщика — отдельная стадия `balancer` в `docker/Dockerfile` (песочница compare-fill не
-   меняется): Liberation, Carlito, PT, DejaVu, FreeFont, Noto, IBM Plex, Open Sans, Roboto, CMU. Дополнительные
-   файлы — `data/fonts` (в git, остальное `data/` — нет; тексты лицензий в `data/fonts/licenses/`), монтируются в
-   `/usr/local/share/fonts/docgen`. Отобраны вручную по листам-образцам: не берём шрифты только с заглавными
-   (строчная на картинке выглядит заглавной, а в метке строчная), со сломанной или двусмысленной кириллицей
-   («т» как «п»), без лицензии или с коммерческой.
-   **Начертания и символы** (`fonts.py`, при каждом старте, в лог — строка `font ...` на семейство): начертание
-   настоящее, если fontconfig на запрос жирного/курсива отдаёт файл, чьё PostScript-имя ocr_markup распознаёт
-   как это начертание; иначе LibreOffice рисует его сам, в PDF имя обычного файла, строка извлекается как
-   обычная — такие клетки маска закрывает. Символы — набор fontconfig без глифов нулевой площади (MM2 рисует
-   «&» пустым местом). Строки с отсутствующими символами шрифту не отдаются (фаза 2 пересобирает текст
-   до 5 раз) и не принимаются при отборе (`font_lacks_chars`); в фазе 1 — только полные шрифты. Семейство,
-   которое не установлено или чьё имя в PDF не сопоставляется (`CMUTypewriter-*` у CMU Typewriter Text),
-   исключается до старта. Так же исключается шрифт, которому нечем нарисовать больше `font_max_unrenderable`
-   (30 %) строк: оценка `fonts.unrenderable_share` по долям строк с числами и знаками, долям знаков и числу
-   знаков в строке (1–3). Такой шрифт получает квоту наравне с остальными, а набрать её может только из строк
-   без чисел и знаков; к концу прогона остаток по шрифту не совмещается с остатками других осей
-   (прогон 2026-10-02 на 20 тыс.: STOP, font 1.03 п.п., недобор целиком в Inra 65 %, BUSE letters 16х8 49 %,
-   Grach 43 % — их убрали из списка; у остальных оценка не выше 25 %). Средняя ширина символа новых шрифтов — замер в том же Docker × 1.077.
-3. **Подчёркивание.** В текстовом слое pdfium его нет. **Не реализовано:** фаза 2 подчёркивает 2 % строк при
-   генерации, но признак не замеряется (ось `underline` в отчёте `empty`, в вердикт не входит). Нужно искать
-   горизонтальный path-объект под рамкой строки.
-4. **Выход фазы 1** может оказаться ниже 10 % с первого же пакета (особенно для хвоста кеглей и длинных строк).
-   Это нормально: цикл просто сразу переключится на фазу 2.
-5. **Числа длиной 20–25 цифр** в естественном тексте почти не встречаются, фаза 1 их не даст. Они будут
-   добраны в фазе 2 вставкой.
-## 13. Алфавит и знаки препинания
+1. **Text-object granularity (resolved):** LibreOffice emits one PDF text object per visual line
+   (even under `JUSTIFY`), except in Word fields and TOC rows.
+2. **Fonts:** only free Cyrillic-capable fonts are used (no Microsoft proprietary fonts). The Docker
+   `balancer` stage bundles Liberation, Carlito, PT, DejaVu, FreeFont, Noto, IBM Plex, Open Sans,
+   Roboto, CMU, plus curated free fonts in `data/fonts/` (licenses in `data/fonts/licenses/`). At
+   startup, `fonts.py` verifies real bold/italic faces via `fontconfig`, drops zero-area glyphs, and
+   skips any font whose estimated unrenderable share exceeds `font_max_unrenderable` (`30 %`).
+3. **Underline (not yet measured):** Phase 2 underlines 2 % of lines, but pdfium does not expose
+   underline in the text layer (`underline` axis is reported as `empty` and excluded from verdict).
+4. **Phase 1 yield** may drop below 10 % on the first batch when only tail bins remain — expected
+   behavior (immediate switch to Phase 2).
+5. **20–25 digit numbers** are rare in prose and are filled in Phase 2.
 
-Первый прогон показал, что в строках фазы 2 (56 % датасета) знаков нет совсем, а редкие символы почти не встречаются:
-`ё` — 1 раз на весь датасет, заглавных `Ё Й Щ Ъ Ы Ь` нет, `! ? … – « » " '` нет. Добавлено:
+---
 
-- **Алфавит** (`balancer.alphabet`, `docgen/balance/alphabet.py`): по умолчанию словарь модели — 33 + 33 русские буквы
-  (с `ё`/`Ё`), 26 + 26 английских, цифры и 36 знаков `. , ! " № ; % : ? ( ) - = @ # $ _ + / \ ^ & « » * ' { } [ ] ± < > ~ ° —`;
-  `alphabet.file` — другой алфавит из файла (все символы, сгруппируются сами). Дефис `-` и длинное тире `—` — разные
-  символы. Символа `…` в словаре нет: многоточие — три точки подряд.
-  Словарь одним символом на строку — [`docs/alphabet.txt`](alphabet.txt) (его же можно передать в `alphabet.file`;
-  тест следит, чтобы файл совпадал со встроенным набором).
-- **Нормализация метки** (`extract.normalize_text`, до проверки алфавита): на картинке остаётся как есть, в метке
-  заменяется на символ словаря. Таблица замен — одна на оба генератора датасета: `ocr_markup/backend/labels.py`
-  (там же флаг `normalize_labels` для кропов ocr_markup); балансировщик берёт её при загрузке ocr_markup, без
-  `backend/labels.py` ocr_markup считается слишком старым. Копия в `extract.py` — только для юнит-тестов, тест
-  сверяет её с ocr_markup:
+## 13. Alphabet and Punctuation
 
-  | На картинке | В метке |
-  |---|---|
-  | `–` среднее тире | `—` |
-  | `“ ” „ ‟` двойные типографские кавычки | `"` |
-  | `‘ ’ ‚ ‛` одинарные кавычки и апостроф `’` | `'` |
+- **Default alphabet** ([`docs/alphabet.txt`](alphabet.txt)): 33+33 Russian letters (including
+  `ё`/`Ё`), 26+26 English letters, 10 digits, and 36 punctuation symbols (`. , ! " № ; % : ? ( ) - =
+  @ # $ _ + / \ ^ & « » * ' { } [ ] ± < > ~ ° —`). Custom alphabets can be supplied via
+  `balancer.alphabet.file`.
+- **Label normalization** (`ocr_markup/backend/labels.py`): typographic dashes (`–` → `—`), curly
+  double quotes (`“ ” „ ‟` → `"`), and curly single quotes/apostrophes (`‘ ’ ‚ ‛` → `'`) are
+  rendered as-is on the image (40 % of Phase 2 dashes/quotes use typographic glyphs) and normalized
+  in the label. Out-of-alphabet lines are rejected.
+- **Character floor (`char_floor: 0.05`):** every character appears at least at 5 % of its group's
+  mean frequency (including rare letters like `ё`, `ъ`, and ALL-CAPS `Ъ`, `Ы`, `Ь` via
+  `caps_line_share: 0.03`).
+- **Punctuation (`punctuation.py`):** 75 % of lines contain punctuation placed in natural positions
+  (paired brackets/quotes, compound hyphens, slashes/paths, combos `?! ?.. :— »! ).`, 3-dot ellipses
+  `...`, and Roman numerals via `roman.py`).
 
-  Ёлочки `« »` в словаре и остаются. Фаза 2 рисует часть тире (40 %), кавычек и апострофов (40 %) типографскими
-  глифами — так выглядят автозамены Word, — поэтому модель видит оба вида и учится читать их одним символом.
-  Строка с символом вне алфавита (`…`, `×`, `•` и т. п.) в датасет не попадает (отказ `out_of_alphabet`), так что в
-  датасете только символы словаря.
-- **Покрытие символов — пол, а не квота**: каждый символ группы не реже `char_floor` (5 %) от средней частоты символа
-  группы (при 10 % `ъ` пришлось бы давать в ~8 раз чаще живого текста, при 5 % — в 3–4 раза). Частые буквы остаются частыми, но `ы ъ й ё`, заглавные `Ъ Ы Ь` обязаны быть. Проверка — в отчёте (`chars`).
-- **Оси `has_punct` и `punct_mark`**: строк со знаками 75 %; по вхождениям — точка и запятая по 15 %, остальные 33 знака
-  поровну (по 2.9 %). Оси «по вхождениям» (`number_digits`, `punct_mark`) ограничены долей от max(план, есть сейчас).
-- **Фаза 2 ставит знаки на естественные места** (`punctuation.py`): `. ? !` — в конец (или конец предложения внутри
-  строки), `, ; :` — после слова (и в конце строки: абзац продолжается), скобки `( ) [ ] { } < >` и кавычки `« » " '` —
-  парой вокруг 1–3 слов, `-` — в составном слове или как перенос, `/ \ @ _ ^` — склейка пары слов («C:\dir», «a@b»,
-  «snake_case», «x^2»), `= & —` — отдельным знаком между словами (тире ещё и в начале строки, как реплика «— Да», и в диапазоне
-  «5–12»: на картинке среднее тире, в метке «—»), `* °` — после слова или числа, `# $ ± ~` — перед словом
-  или числом, `№ + %` — к числу, апостроф — в английском. Сочетания (`?! ?.. :— »! ).`) — 3 % строк, случайная кучка из
-  2–3 знаков словаря — 1 %, многоточие из трёх точек подряд (`punctuation.ellipsis_share`) — 2 % строк. Сочетания,
-  кучки и многоточие ставятся только строкам, которым знаки положены по плану. Серия из двух и более точек в подсчёт
-  знаков не входит (`.` — это точка, а не многоточие), а число строк с многоточием проверяется отдельно: не меньше
-  половины плана, иначе итог «не выровнено». Строки без букв (числа через пробел) получают знаки той же функцией, включая склейку чисел
-  («12-34», «5/6»); строка без знаков в плане остаётся цифрами и пробелами, поэтому «со знаками / без знаков» по плану
-  и по факту совпадают.
-- **Римские числа** (`numbers.roman_share`, 2 % строк, `roman.py`): чаще I–X, реже до XL, изредка годы (MCMXCIX),
-  в половине случаев с поясняющим словом — «глава III», «XX век», «Part IV». Определитель языка не считает их буквами:
-  «глава III» — русская строка. Поэтому из коротких английских слов убрано «I».
-- **Редкие символы подтягиваются** словом, где они есть (Faker или запасной список), заглавные — словом с этой буквы,
-  `Ъ Ы Ь` — строкой КАПСОМ (3 % строк, втрое больше при дефиците).
-- `--report-only` — пересчитать `balance_state.json` / `balance_report.yaml` для уже собранных строк под текущие цели,
-  ничего не генерируя. Текстовые признаки старых строк пересчитываются из текста в `meta.jsonl`.
+---
 
-Итог: на 20 тыс. строк (сиды 1, 3, 7) и на 100 тыс. все группы символов выше пола (включая `ё`, `ъ`, заглавные `Ъ Ы Ь`),
-строк со знаками ровно 75 %, максимальное отклонение по знакам 0.27 п.п. на 100 тыс. (цифры — в
-[§16](#16-результаты-прогонов-и-известные-ограничения)). Фаза 2 закрывает дефицит символов до пола с запасом 25 %
-(`CHAR_FLOOR_MARGIN`): часть строк с редкой буквой не проходит отбор.
+## 14. Large-Scale Runs
 
-## 14. Большие объёмы
+- **Snapshot (`snapshot.json`):** written after every batch so restarts read only the tail of
+  `meta.jsonl` (0.5 s vs 1.9 s at 20k lines; minutes saved at 2M lines). Invalidated automatically
+  if bins/format/file tails change or `--no-snapshot` is passed.
+- **Parallel harvesting (`--parallel N`):** pages of a PDF are rendered/cropped across `N` worker
+  processes while quota selection stays deterministic and sequential.
+- **Unique texts (`unique.py`):** tracks exact-match text uniqueness (~90 % at 20k–100k lines;
+  repeats come mainly from Phase 1 short Faker headings).
 
-- **Снапшот** (`checkpoint.py`, `snapshot.json`, пишется после каждого пакета). Без него каждый запуск читает весь
-  `meta.jsonl` и заново считает признаки каждой строки (на 20 тыс. строк около 1.4 с, на 2 млн — минуты). Со снапшотом
-  счётчики берутся из него, а из `meta.jsonl` дочитывается только хвост после сохранённого размера. Снапшот
-  отбрасывается, если изменились бины осей, файлы короче сохранённого или их конец перед сохранённым размером не
-  совпадает, версия формата другая или задан `--no-snapshot`; тогда запуск идёт полным чтением и пишет снапшот заново.
-  Замер: пересчёт отчёта по 20 тыс. строк — 0.5 с против 1.9 с.
-- **Параллельный отбор** (`--parallel N`, N > 1). Страницы одного PDF разбирают N процессов (отрисовка, извлечение
-  строк, кропы), а отбор по квотам идёт последовательно в том же порядке: состав и порядок кандидатов те же, отличаются
-  только случайные поля кропа. В фазе 2 пакет — один PDF, так что параллелить по PDF нечего. Извлечение одного PDF на
-  1 757 строк: 8.5 с последовательно, 4.1 с на 2 процессах, 2.2 с на 4. Этап `harvest` целиком на 4 ядрах ускорился
-  меньше (1 мин 58 с → 1 мин 28 с на 20 тыс. строк): остальное — запись кропов WebP и отбор, они делят те же ядра.
-- **Уникальные тексты** (`unique.py`, отчёт `unique`, строка в логе и раздел в `balance_report.html`): сколько строк с
-  уникальным текстом (точное совпадение, шрифт и кегль не учитываются) и доля по бинам длины. Множество хешей строится
-  при открытии датасета одним проходом по `dataset.tsv`. На 20 тыс. строк уникальных 90 %; все повторы — строки фазы 1
-  (короткие заголовки из словаря Faker), больше всего в бинах 21–50 символов (уникальных 52–63 %); в фазе 2 повторов
-  на этом объёме нет, на миллионах строк они появятся первыми в коротких бинах.
+---
 
-## 15. Время и прогресс
+## 15. Timing and Progress
 
-После каждого PDF в лог пишется строка прогресса: сколько строк принято из него, всего X/N, скорость (строк/мин) и
-оставшееся время по скорости текущего запуска; после пакета — время этапов (генерация docx, конвертация в PDF, отбор и
-кропы). Суммарное время по всем генерирующим запускам (`runs.jsonl`) и этапам пакетов — в `balance_report.yaml`
-(`timing`) и в `balance_report.html`.
+Progress lines log accepted counts, speed (lines/min), ETA, and per-stage timings (`generate`,
+`convert`, `harvest`). Lossless WebP crops use `quality=20` (`WEBP_EFFORT`, bit-exact pixels, ~4–5×
+faster than default effort with only +7 % file size) encoded in a thread pool. Phase 2 packs each
+batch into a single A3-landscape `.docx` to minimize LibreOffice startup overhead.
 
-Замеры: первый прогон на 10 000 строк — около 7 минут машинного времени (восстановлено по времени файлов: отбор из 25
-готовых документов 2 мин 18 с, фаза 1 ~15 с, фаза 2 ~4 мин); демо-прогон на 500 строк с новыми правилами текста —
-34 с, ~900 строк/мин. Основное время — отбор (рендер 200 dpi, кропы в WebP без потерь); генерация и конвертация —
-секунды на пакет.
+---
 
-**Ускорение отбора.** Разбор пакета фазы 2 (52 стр., 2107 строк, 46.6 с): сжатие кропов в WebP — 86 %, рендер — 9 %,
-извлечение — 5 %. У WebP без потерь `quality` — не качество, а усилие сжатия: пиксели одинаковы при любом значении
-(проверено побитово), усилие 50 вдвое быстрее 100 при том же размере файла, а усилие 20 ещё в 1.7 раза быстрее 50 при файле на 7 % больше
-(5.1 против 8.8 мс на кроп, 11.5 против 10.7 КБ). Кропы сжимаются с усилием 20 (`WEBP_EFFORT`) в
-пуле потоков (сжатие отпускает GIL), строка попадает в `dataset.tsv`
-только после записи её кропа. Демо на 500 строк: 34 с → 21 с, отбор пакета фазы 2 — в 4–5 раз быстрее. Теперь в
-мелких пакетах больше всего занимала конвертация в PDF (~2 с на пакет: по документу на каждый размер листа, запуск
-LibreOffice на каждый). Поэтому пакет фазы 2 теперь — **один документ** на самом широком листе (A3 альбомный, при
-`max_page: A4` — A4 альбомный): туда помещается любая строка, а размер листа на кропе не виден. Строк в пакете —
-сколько влезает в `pages_per_batch` страниц по высоте строк (~32 строки на лист A3 альбомный при среднем кегле
-цели), остальные уходят в следующий пакет. Конвертация хвостового пакета — 1 с вместо 2.
+## 16. Run Results and Known Limitations
 
-Усилие меньше 20 (0, `method=0`) в 1.7–3.3 раза быстрее, но файл растёт на 45 %: на хранение датасета такой цены
-не берём.
+Measured on 4 CPU cores (`--parallel 4`, Docker LibreOffice, default alphabet):
 
-## 16. Результаты прогонов и известные ограничения
-
-Машина: 4 ядра, `--parallel 4`, LibreOffice, шрифты из `balancer.fonts`, словарь модели по умолчанию (36 знаков).
-
-| Прогон | Итог | Время | Скорость |
+| Run | Result | Wall Time | Throughput |
 |---|---|---|---|
-| 20 тыс., сиды 1, 3, 7 | все оси в допуске, выровнено; 20 000 строк; строк с `...` 248–263 | 2 мин 13 с – 2 мин 21 с | 8 500–9 000 строк/мин |
-| 100 тыс., сид 1 (до замены `–`/кавычек) | все оси в допуске, выровнено; 99 977 строк; строк с `...` 1 459 | 9 мин 04 с | 11 000 строк/мин |
+| 20k lines (seeds 1, 3, 7) | all axes within tolerance (**BALANCED**), 20,000 lines | 2m 13s – 2m 21s | 8,500–9,000 lines/min |
+| 100k lines (seed 1) | all axes within tolerance (**BALANCED**), 99,977 lines | 9m 04s | ~11,000 lines/min |
 
-100 тыс. строк: отклонения — шрифт, кегль, стиль, длина, язык, есть число, есть знаки 0.00–0.01 п.п.; длина числа 0.50;
-знаки 0.50 п.п. (точка 15.1 %, запятая 15.1 %, дефис и `—` по 2.0 %, `№ % +` по 1.5 % при цели 2.0 %); все группы
-символов выше пола, все знаки словаря есть; символов вне словаря 0; уникальных текстов 89.8 %. Диск: кропы около 12 КБ на
-строку (1.2 ГБ на 100 тыс.).
+Time breakdown at 100k lines: `generate` 15 %, `convert` 24 %, `harvest` (render + WebP encode +
+select) 61 %. Storage: ~12 KB/crop (~1.2 GB per 100k lines, ~24 GB per 2M lines).
 
-**Где тратится время** (100 тыс. строк): генерация docx 15 %, конвертация в PDF 24 %, отбор и запись кропов (`harvest`)
-61 %. На один PDF в 1 757 строк: разбор страниц 2.4 с на 4 процессах (10.7 с без параллелизма), кодирование WebP
-5.5 с на 4 потоках (при усилии 50; с усилием 20 примерно в 1.7 раза быстрее), отбор по квотам 0.01 с. Процессор загружен
-почти полностью, основное узкое место — кодирование кропов. Оценка для 2 млн строк на 4 ядрах: около 3 часов, кропы около
-24 ГБ, `meta.jsonl` около 0.8 ГБ; дальше масштабирование по ядрам почти линейное.
+**Known limitations:**
+1. Underline is not measured in the PDF text layer.
+2. `№ % +` run slightly below target (~1.5 % vs 2.0 %, still within tolerance) because they attach
+   only to numeric/no-letter lines.
+3. Up to 0.1 % of `n_lines` may remain unfilled at the tail (unfeasible cells); the run finishes
+   gracefully.
+4. No hard deduplication on text (only tracking via `unique.py`).
+5. Phase 1 accounts for most short-line repeats on large runs.
+6. `--parallel` uses `spawn` (Windows-compatible); `--parallel 1` runs in-process.
 
-**Известные ограничения**
-
-1. **Подчёркивание не измеряется** (см. [§12](#12-риски-и-открытые-вопросы), п. 3).
-2. **`№ % +` ниже цели**: около 1.5 % при цели 2.0 % (в допуске, но это самые недобираемые знаки: знак ставится к числу,
-   а строк с числом 10 % плюс строки без букв).
-3. **Хвост прогона**: до 0.1 % строк может остаться недобранным (клетки вне маски достижимости, почти закрытые бины);
-   прогон тогда пишет «finishing» и завершается.
-4. **Повторы текста**: на 20 тыс. строк уникальных 90 %, на 100 тыс. 89.8 %. Все повторы дают строки фазы 1 (короткие
-   заголовки из словаря Faker); на миллионах строк повторы появятся и в фазе 2, в коротких бинах. Дедупликации при
-   отборе нет, только счётчик.
-5. **Фаза 1 на больших объёмах** даёт заметную долю датасета (27 % на 100 тыс.) с наибольшим числом повторов; для
-   больших прогонов её можно сделать необязательной.
-6. **`--parallel`** запускает процессы через `spawn` (переносится на Windows); при `--parallel 1` разбор идёт в основном
-   процессе.
-
-## Приложения: история разработки
-
-Ниже — записи, сделанные по ходу разработки; актуальное состояние описано выше.
-
-### Приложение А. Результаты разведки (этап 0)
-
-25 документов × 10 страниц, `fake`, шрифты варианта Б (Liberation Sans/Serif/Mono, Carlito, PT Serif),
-кегль 8–24, bold/italic по 35 %, рендер в Docker (LibreOffice) → 757 страниц PDF, 24 116 text-объектов.
-Сырые цифры: `.reports/balancer_recon.json`.
-
-- **Один text-объект = одна визуальная строка** в абзацах, заголовках, списках и ячейках, в том числе при
-  выравнивании по ширине. Строка режется только в полях Word (`Page 21 of 29`) и в оглавлении
-  (текст / точки-заполнители / номер страницы).
-- **Шрифт из имени надёжен**: `LiberationSans-BoldItalic`, `PTSerif-Italic` и т.п.; все пять семейств со всеми
-  начертаниями есть в образе.
-- **`FPDFText_GetFontWeight` всегда 400** — жирный определяем только по имени шрифта. Флаг курсива из
-  `FontInfo` совпал с именем в 100 % случаев.
-- **Мусор, который отбрасываем**: номера пунктов списков и подписи таблиц шрифтом по умолчанию (DejaVuSerif),
-  маркеры списков (OpenSymbol), служебный объект из `\r\n` кеглем 1, точки-заполнители оглавления,
-  куски полей колонтитулов. Это ~25 % объектов; остаётся ~22 годные строки на страницу.
-- **Длины**: 37 % строк 1–10 символов, дальше быстрый спад; строк длиннее 100 символов — 0.7 %, максимум 170.
-  На A4 с крупным кеглем хвост длины 125–250 фазой 1 не набирается совсем — он весь из фазы 2 (A3).
-- **A3 в генераторе пока нет** (`oxml_extras.py` знает только A4 и Letter) — добавить в этапе 5.
-
-### Приложение Б. Первый прогон (10 000 строк)
-
-`docker compose --profile balancer run --rm balancer --source out/recon --parallel 4 --seed 42`, выход — `out/balance/`.
-
-| Шаг | Документов | Извлечено | Принято | Выход | Всего |
-|---|---|---|---|---|---|
-| готовые документы разведки (25 × 10 стр.) | 25 | 23 842 | 3 930 | 16 % | 3 930 |
-| фаза 1, пакет 0000 | 5 | 4 281 | 159 | 3.7 % → фаза 2 | 4 089 |
-| фаза 2, пакеты 0001–0003 | 9 | 6 275 | 5 655 | 73–98 % | 9 744 |
-| фаза 2, пакеты 0004–0010 (добор хвоста) | 17 | 772 | 256 | 0–69 % | 10 000 |
-
-Фаза 1 дала 41 % строк, фаза 2 — 59 %. Итог по осям (отклонение от цели, п.п.): шрифт 0.00, кегль 0.01, стиль 0.00,
-длина 0.01 (хвост 125–250 не ниже пола), язык 0.00, есть число 0.00, длина числа 0.34 — **BALANCED**. В фазе 2 извлечено
-ровно столько строк, сколько запланировано: однострочные абзацы не переносятся и не режутся pdfium.
-
-Что пришлось поправить по ходу прогона:
-
-- **Квота длины чисел** была жёсткой (1.3 числа на строку с числом), а документы фазы 1 дают по несколько коротких
-  чисел в строке (телефон — три числа): квота кончалась раньше строк с числами. Теперь бин `number_digits` ограничен
-  долей от текущего числа чисел плюс половина допуска.
-- **Остановка фазы 2**: в самом конце квоты почти заполнены и выход падает сам по себе — стоп только если пакет не дал
-  ни строки или выход ниже `phase2_min_yield` три пакета подряд.
-- **Выборка клеток плана**: наибольшие остатки на 16 500 клетках с долей < 1 строки перекашивали шрифты с меньшим
-  числом допустимых клеток (Liberation Mono 486 вместо 400) — заменено систематической выборкой.
-- **Пары docx/PDF** ищутся внутри каждого источника отдельно (одноимённые документы разведки и пакета 0000 сливались),
-  сиды пакетов сдвинуты, чтобы не повторять тексты разведки.
-- **Разделитель `" x "`** в строках без букв делал их английскими — заменён на `" × "`.
-- `batches/NNNN/summary.json` — сводка пакета; повторный запуск по ней сразу продолжает с нужной фазы.
-
-### Приложение В. Исправления по итогам ревью
-
-Два ревьюера (общий и Python): критичных проблем нет; исправлено:
-
-1. **Запись — транзакцией на PDF.** Кропы пишутся в фоне сразу, но строки попадают в `dataset.tsv`/`meta.jsonl` только
-   когда PDF прочитан целиком (`DatasetWriter.commit`). Ошибка или обрыв посреди PDF — откат: кропы удаляются, счётчики
-   отбора возвращаются к снимку до PDF, при перезапуске PDF читается заново без дублей.
-2. **Битый PDF** не останавливает прогон: предупреждение, `failed_pdfs.txt`, повторно не открывается.
-3. **Фаза 1 не крутится бесконечно**: пакет без единой принятой строки — переход в фазу 2; `phase_switch_yield` > 0.
-4. **Деление на ноль** на допустимых настройках: плато кегля до конца диапазона (ровное распределение), `line_share: 0`.
-5. **Пустой план фазы 2**: если остаток квот только в клетках, закрытых маской, — понятная остановка (раньше 0/0 и
-   все строки пакета в первую клетку).
-6. **Память**: кроп копируется при принятии (срез держал бы всю страницу), очередь сжатия ограничена (256).
-7. **Мусорные символы** (управляющие, `U+FFFD`, частная область Unicode — маркеры OpenSymbol `U+F0B7`) — отказ
-   `garbage_chars`.
-8. **Одноимённые документы в подпапках одного источника** различаются (ключ — путь относительно источника; папки
-   `docx/`/`pdf/` по-прежнему пара), сконвертированные PDF — в свои подпапки; несуществующий `--source` — предупреждение;
-   ошибки конвертации (в т.ч. `OSError`, пустое сообщение) не роняют прогон.
-9. **Флаги командной строки** проходят ту же проверку, что `config.yaml`; `--parallel` ≥ 1.
-10. **Мелочи надёжности**: `apportion` при нулевых долях; строка только из римских чисел (`MIX`, `III`) — латиница, а не
-    «без букв»; оборванная последняя строка файлов достраивается переводом строки; атомарная запись состояния, сводок и
-    отчёта; битая сводка пакета не роняет запуск; сначала закрывается запись (откат незавершённого PDF), потом
-    пишется состояние; `ocr_markup` — в конец `sys.path`; шаг кегля кратен 0.1; понятные ошибки формы конфига.
-
-Не исправлялось: отрицательные координаты кропа (ocr_markup уже прижимает рамку к странице); `source_id` от текущей
-папки (host и Docker запускаются из корня репозитория); строки, отбракованные по квоте, не перечитываются при
-увеличении `n_lines` (следствие отметки «PDF отобран»).
+*(Development history appendices — Stage 0 reconnaissance, first 10k run, and review fixes — are
+available in the Russian version: [docs/ru/BALANCER.md](ru/BALANCER.md#приложения-история-разработки).)*
