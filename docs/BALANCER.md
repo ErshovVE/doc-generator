@@ -384,3 +384,24 @@ select) 61 %. Storage: ~12 KB/crop (~1.2 GB per 100k lines, ~24 GB per 2M lines)
 
 *(Development history appendices — Stage 0 reconnaissance, first 10k run, and review fixes — are
 available in the Russian version: [docs/ru/BALANCER.md](ru/BALANCER.md#приложения-история-разработки).)*
+## Additional languages: ka (Georgian) and sr (Serbian)
+
+`balancer.lang` accepts any non-empty subset of `ru | en | ka | sr | none` summing to 1, so the
+ru/en configs (`{ru, en, none}`) keep working unchanged. Per-language runs use dedicated configs:
+`config.ka.yaml` (`lang: {ka: 0.95, none: 0.05}`, `alphabet.file: data/alphabets/ka.txt`) and
+`config.sr.yaml` (`lang: {sr: 0.95, none: 0.05}`, `alphabet.file: data/alphabets/sr.txt`).
+
+Alphabet grouping (`docgen/balance/alphabet.py`) adds `ka` (Mkhedruli, no case), `sr_cyr` and
+`sr_lat` (Serbian-specific Cyrillic/Latin beyond the shared Russian/English sets); characters outside
+the known groups now raise a warning instead of silently landing in `other`.
+
+**Limitation (phase 2 synthesis).** The installed Faker has no usable ka locale (`ka_GE.words()`
+returns Latin filler, not Mkhedruli) and no `sr_RS`, so the balancer does not synthesize ka/sr lines
+itself — `make_text` raises a clear `ValueError` for those languages. The supported path for ka/sr is
+`balancer.sources` / `--source` (existing Georgian/Serbian docx/PDF, harvested and balanced) or
+`docgen.generate` with `content_source: wikipedia` (ka.wikipedia.org / sr.wikipedia.org). Note also
+that line language on harvest is re-detected from extracted text (`features.detect_lang`, frozen by
+owner decision): Mkhedruli reads as `none` and Serbian Cyrillic as `ru` there.
+
+**Font.** ka requires a Mkhedruli-capable family (`Noto Sans Georgian`, file in `data/fonts/`)
+registered in system fontconfig, else all fonts are skipped and the run aborts.

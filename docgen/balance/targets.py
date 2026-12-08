@@ -147,7 +147,10 @@ def build_targets(cfg: BalancerConfig) -> Targets:
         "style": Axis("style", STYLE_KEYS, tuple(cfg.style[k] for k in STYLE_KEYS)),
         "underline": Axis("underline", YES_NO, (cfg.underline, 1.0 - cfg.underline)),
         "length": _length_axis(cfg.length),
-        "lang": Axis("lang", LANG_KEYS, tuple(cfg.lang[k] for k in LANG_KEYS)),
+        # Ось lang: только ключи, заданные в конфиге (подмножество LANG_KEYS);
+        # ru/en-конфиги дают те же бины, что и раньше.
+        "lang": Axis("lang", tuple(k for k in LANG_KEYS if k in cfg.lang),
+                     tuple(cfg.lang[k] for k in LANG_KEYS if k in cfg.lang)),
         "has_number": Axis("has_number", YES_NO, (cfg.numbers.line_share, 1.0 - cfg.numbers.line_share)),
         "number_digits": Axis(
             "number_digits", tuple(digits), _normalized([1.0] * len(digits)),

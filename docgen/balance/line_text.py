@@ -52,8 +52,23 @@ class TextSource:
             faker.seed_instance(seed)
             self._fakers[lang] = faker
 
+    def __contains__(self, lang: str) -> bool:
+        return lang in self._fakers
+
     def words(self, lang: str, n: int) -> list[str]:
         return self._fakers[lang].words(n)
+
+
+def no_word_source_error(lang: str) -> ValueError:
+    """У языка нет источника слов Faker: установленному Faker нет такой локали.
+    У ka нет годной грузинской локали (ka-контент -- только wikipedia), у sr нет sr_RS
+    в этой версии Faker -- фаза 2 такие строки не генерирует."""
+    return ValueError(
+        f"No Faker word source for language {lang!r}: the installed Faker provides locales only for "
+        f"{', '.join(sorted(_LOCALES))}. For ka/sr there is no usable Faker locale (ka is wikipedia-only; "
+        f"sr_RS is absent in this Faker version) -- generate ka/sr lines via balancer.sources (existing "
+        f"documents) or docgen.generate with content_source=wikipedia."
+    )
 
 
 def _number(digits: int, rng: random.Random) -> str:
@@ -165,6 +180,8 @@ def make_text(spec: LineSpec, source: TextSource, digit_shares: Sequence[float],
     """Текст строки или None, если под спецификацию не собрать (редко: очень
     короткий бин с длинными словами). Каждая попытка -- с новой целевой длиной."""
     lo, hi = spec.length
+    if spec.lang != "none" and spec.lang not in source:
+        raise no_word_source_error(spec.lang)
     for _ in range(_ATTEMPTS):
         text = _numeric_line(spec, digit_shares, rng) if spec.lang == "none" else _letters_line(spec, source, rng)
         if text is not None and lo <= len(text) <= hi:

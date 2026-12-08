@@ -16,15 +16,19 @@
 from __future__ import annotations
 
 import unicodedata
+import warnings
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 RU_LOWER = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
 EN_LOWER = "abcdefghijklmnopqrstuvwxyz"
+KA = "აბგდევზთიკლმნოპჟრსტუფქღყშჩცძწჭხჯჰ"  # мхедрули: регистра нет (одна группа)
+SR_CYR = "ђјљњћџ"  # сербская кириллица сверх русской (остальная сербская кириллица общая с русской)
+SR_LAT = "čćšžđ"  # сербская латиница (гаица) сверх английской (остальная -- общая с английской)
 DIGITS = "0123456789"
 PUNCT = ".,!\"№;%:?()-=@#$_+/\\^&«»*'{}[]±<>~°—"  # 36 знаков словаря модели
-GROUP_ORDER = ("ru_lower", "ru_upper", "en_lower", "en_upper", "digits", "punct", "other")
+GROUP_ORDER = ("ru_lower", "ru_upper", "en_lower", "en_upper", "ka", "sr_cyr", "sr_lat", "digits", "punct", "other")
 CAPS_ONLY_UPPER = "ЪЫЬ"  # с этих букв слова не начинаются -- заглавными они бывают только в КАПСЕ
 
 
@@ -40,11 +44,17 @@ class Alphabet:
 def _group_of(char: str) -> str:
     if char in DIGITS:
         return "digits"
+    if char in KA:
+        return "ka"  # у мхедрули нет регистра: ни строчных, ни заглавных
     lower = char.lower()
     if lower in RU_LOWER:  # сравнение строк («a» <= x <= «z») пропускало многосимвольный lower() вроде «İ»
         return "ru_lower" if char.islower() else "ru_upper"
     if lower in EN_LOWER:
         return "en_lower" if char.islower() else "en_upper"
+    if lower in SR_CYR:
+        return "sr_cyr"
+    if lower in SR_LAT:
+        return "sr_lat"
     if unicodedata.category(char)[0] in "PS":
         return "punct"
     return "other"
@@ -65,6 +75,11 @@ def load_alphabet(path: str | None) -> Alphabet:
     seen: dict[str, list[str]] = {}
     for char in dict.fromkeys(ch for ch in text if not ch.isspace()):
         seen.setdefault(_group_of(char), []).append(char)
+    if other := seen.get("other"):
+        warnings.warn(
+            f"alphabet {path}: {len(other)} chars outside known groups -> 'other': {''.join(other)}",
+            stacklevel=2,
+        )
     return Alphabet({g: "".join(seen[g]) for g in GROUP_ORDER if g in seen})
 
 

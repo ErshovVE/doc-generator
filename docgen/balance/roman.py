@@ -40,9 +40,11 @@ def random_roman(rng: random.Random) -> str:
 
 
 def roman_phrase(lang: str, rng: random.Random) -> str:
-    """Римское число, в половине случаев -- с поясняющим словом («глава III»)."""
+    """Римское число, в половине случаев -- с поясняющим словом («глава III»).
+    Языкам без списка контекста (ka/sr) достаётся просто число."""
     numeral = random_roman(rng)
-    if rng.random() < 0.5:
-        word = rng.choice(_CONTEXT[lang])
+    context = _CONTEXT.get(lang)
+    if context and rng.random() < 0.5:
+        word = rng.choice(context)
         return f"{numeral} {word}" if word == "век" else f"{word} {numeral}"
     return numeral

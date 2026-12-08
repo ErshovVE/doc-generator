@@ -130,7 +130,7 @@ def test_load_balancer_config_overlays_nested_sections(tmp_path: Path):
     "balancer, message",
     [
         ({"style": {"regular": 0.5, "italic": 0.25, "bold": 0.25, "bold_italic": 0.10}}, "style"),
-        ({"lang": {"ru": 0.5, "en": 0.5}}, "lang"),
+        ({"lang": {"ru": 0.5, "en": 0.4}}, "lang"),
         ({"fonts": []}, "fonts"),
         ({"fonts": ["Carlito", "Carlito"]}, "fonts"),
         ({"tolerance_pp": 5.0, "hard_limit_pp": 3.0}, "tolerance_pp"),

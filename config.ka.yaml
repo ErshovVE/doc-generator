@@ -1,0 +1,54 @@
+# config.ka.yaml -- отдельный конфиг балансировщика для грузинского (ka).
+# Запуск: python -m docgen.balance --config config.ka.yaml [--source <папка/файл>]
+#
+# ВАЖНО (ограничение фазы 2): у установленного Faker нет годной грузинской локали
+# (ka_GE.words() отдаёт латинский filler, не мхедрули), поэтому балансировщик НЕ
+# синтезирует ka-строки сам -- make_text поднимет понятную ошибку. Реальный путь для
+# ka: balancer.sources / --source (готовые грузинские docx/PDF) -- их строки harvest-ятся
+# и балансируются; либо docgen.generate с content_source: wikipedia (ka.wikipedia.org).
+# Шрифт: "Noto Sans Georgian" (data/fonts/NotoSansGeorgian.ttf) должен быть установлен
+# в системный fontconfig, иначе все шрифты будут пропущены и балансировщик аварийно
+# завершится. Алфавит модели: data/alphabets/ka.txt (мхедрули, регистра нет).
+
+generation:
+  n_documents: 10
+  pages_range: [1, 10]
+  content_source: wikipedia    # wikipedia | fake (фаза 1 балансировщика форсирует fake)
+  locales: [ka_GE]             # wikipedia: ka.wikipedia.org; fake: ka_GE (латинский filler!)
+  output_dir: out
+  seed: null
+  paragraph_sentences_range: [3, 7]
+
+balancer:
+  n_lines: 10000
+  reference: null
+  sources: []                  # готовые грузинские docx/PDF (файлы или папки) -- основной путь для ka
+  ocr_markup_path: ../ocr_markup
+  output_dir: out/balance_ka
+  append_crop_size: false
+  pages_per_document: 10
+  pages_per_batch: 50
+  phase_switch_yield: 0.10
+  phase2_min_yield: 0.50
+  tolerance_pp: 1.0
+  hard_limit_pp: 3.0
+  max_page: A3
+  font_max_unrenderable: 0.30
+  # Единственное семейство, рисующее мхедрули; должно быть в fontconfig.
+  fonts: [
+    "Noto Sans Georgian",
+  ]
+  size: { range: [8.0, 24.0], step: 0.5, plateau: [8.0, 14.0], tail_end_weight: 0.2 }
+  style: { regular: 0.40, italic: 0.25, bold: 0.25, bold_italic: 0.10 }
+  underline: 0.02
+  length: { range: [1, 250], bin: 10, plateau: [1, 125], tail_floor: 0.2 }
+  lang: { ka: 0.95, none: 0.05 }
+  numbers: { line_share: 0.10, digits_range: [1, 25], roman_share: 0.02 }
+  alphabet:
+    file: data/alphabets/ka.txt
+    char_floor: 0.05
+    caps_line_share: 0.03      # у мхедрули нет регистра: КАПС-строки ничего не меняют
+  degrade:
+    page_share: 0.0
+    min_contrast: 25
+    effects: null

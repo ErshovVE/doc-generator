@@ -29,7 +29,7 @@ import subprocess
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from .alphabet import DIGITS, EN_LOWER, RU_LOWER
+from .alphabet import DIGITS, EN_LOWER, KA, RU_LOWER, SR_CYR, SR_LAT
 from .config import STYLE_KEYS as STYLES
 from .config import BalancerConfig
 from .features import match_family, style_label
@@ -51,6 +51,14 @@ _PATTERN_SPECIAL = re.compile(r"([\\\-:,])")
 _FORMAT = "%{family}\t%{postscriptname}\t%{file}\t%{charset}"
 _TIMEOUT_S = 30
 _BLANK_PROBE_PX = 48
+
+# Буквы каждого языка -- для проверки, нарисует ли шрифт строки этого языка.
+_LANG_LETTERS = {
+    "ru": RU_LOWER + RU_LOWER.upper(),
+    "en": EN_LOWER + EN_LOWER.upper(),
+    "ka": KA,
+    "sr": SR_CYR + SR_CYR.upper() + SR_LAT + SR_LAT.upper(),
+}
 
 
 @dataclass(frozen=True)
@@ -183,9 +191,12 @@ def unrenderable_share(info: FontInfo, cfg: BalancerConfig) -> float:
     parts = [
         cfg.numbers.line_share if info.missing(DIGITS) else 0.0,
         cfg.punctuation.line_share * line_has_lacking,
-        cfg.lang["ru"] if info.missing(RU_LOWER + RU_LOWER.upper()) else 0.0,
-        cfg.lang["en"] if info.missing(EN_LOWER + EN_LOWER.upper()) else 0.0,
     ]
+    # Язык из конфига: шрифт без букв языка не нарисует его строки (любой ключ LANG_KEYS).
+    for lang, share in cfg.lang.items():
+        letters = _LANG_LETTERS.get(lang, "")
+        if letters and info.missing(letters):
+            parts.append(share)
     renderable = 1.0
     for share in parts:
         renderable *= 1.0 - share

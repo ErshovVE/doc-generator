@@ -17,7 +17,9 @@ import yaml
 from .alphabet import PUNCT
 
 STYLE_KEYS = ("regular", "italic", "bold", "bold_italic")
-LANG_KEYS = ("ru", "en", "none")
+# ka/sr добавлены 2026-12-08; набор ключей -- не строгое равенство: конфиг может
+# задавать любое непустое подмножество (ru/en-конфиги остаются валидными как раньше).
+LANG_KEYS = ("ru", "en", "ka", "sr", "none")
 _SHARE_EPS = 1e-6
 
 
@@ -151,6 +153,15 @@ def _check_shares(name: str, shares: dict[str, float], keys: tuple[str, ...], er
         errors.append(f"balancer.{name} shares must be non-negative and sum to 1, got {shares}")
 
 
+def _check_lang(shares: dict[str, float], errors: list[str]) -> None:
+    """Языковые доли: любое непустое подмножество LANG_KEYS (обратная совместимость
+    с ru/en-конфигами), неотрицательные, сумма ровно 1."""
+    if not shares or not set(shares) <= set(LANG_KEYS):
+        errors.append(f"balancer.lang must be a non-empty subset of {list(LANG_KEYS)}, got {sorted(shares)}")
+    elif any(v < 0 for v in shares.values()) or abs(sum(shares.values()) - 1.0) > _SHARE_EPS:
+        errors.append(f"balancer.lang shares must be non-negative and sum to 1, got {shares}")
+
+
 def _check_range(name: str, outer: tuple[float, float], inner: tuple[float, float], errors: list[str]) -> None:
     lo, hi = outer
     if not lo < hi:
@@ -200,7 +211,7 @@ def validate_balancer_config(cfg: BalancerConfig) -> None:
         errors.append(f"balancer.max_page must be 'A4' or 'A3', got {cfg.max_page!r}")
 
     _check_shares("style", cfg.style, STYLE_KEYS, errors)
-    _check_shares("lang", cfg.lang, LANG_KEYS, errors)
+    _check_lang(cfg.lang, errors)
     _check_range("size", cfg.size.range, cfg.size.plateau, errors)
     _check_range("length", cfg.length.range, cfg.length.plateau, errors)
     if cfg.size.step <= 0 or abs(cfg.size.step * 10 - round(cfg.size.step * 10)) > 1e-9:

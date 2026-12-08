@@ -58,7 +58,7 @@ class LineSpec:
     style: str
     size: float
     length: tuple[int, int]  # бин длины, включительно
-    lang: str  # ru | en | none
+    lang: str  # ru | en | ka | sr | none
     digits: int | None  # длина числа в строке с буквами; None -- без числа
     underline: bool
     marks: tuple[str, ...] = ()  # знаки препинания для строки с буквами
@@ -228,10 +228,21 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
 
     lang_counts = dict(zip(axes["lang"].bins, apportion(_shares(selector, "lang").tolist(), len(cells))))
     by_length = sorted(range(len(cells)), key=lambda i: lengths[i][1])
-    langs: dict[int, str] = {i: "none" for i in by_length[: lang_counts["none"]]}
+    langs: dict[int, str] = {i: "none" for i in by_length[: lang_counts.get("none", 0)]}
     letters = [i for i in range(len(cells)) if i not in langs]
-    ru = set(rng.sample(letters, min(lang_counts["ru"], len(letters))))
-    langs.update({i: "ru" if i in ru else "en" for i in letters})
+    # Языковые строки раздаются по не-«none» бинам оси в порядке оси, пропорционально lang_counts;
+    # последнему бину достаётся остаток. ru/en-конфиг ведёт себя как прежде (доля ru -- выборкой,
+    # всё остальное -- en); допустим любой набор ключей LANG_KEYS (ka/sr).
+    pool = list(letters)
+    non_none = [lang for lang in axes["lang"].bins if lang != "none"]
+    for lang in non_none[:-1]:
+        take = min(lang_counts.get(lang, 0), len(pool))
+        if take:
+            chosen = rng.sample(pool, take)
+            langs.update({i: lang for i in chosen})
+            pool = [i for i in pool if i not in set(chosen)]
+    if non_none:
+        langs.update({i: non_none[-1] for i in pool})
 
     yes = apportion(_shares(selector, "has_number").tolist(), len(cells))[0]
     with_room = [i for i in letters if lengths[i][1] > _ROOM_AROUND_NUMBER]
