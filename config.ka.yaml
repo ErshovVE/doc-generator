@@ -38,11 +38,11 @@ balancer:
   hard_limit_pp: 3.0
   max_page: A3
   font_max_unrenderable: 0.30
-  # Семейства, рисующие мхедрули; должны быть в fontconfig. Имена -- из метаданных
-  # файлов data/fonts/ka/ (fontTools); "Noto Sans Georgian" уже был заведён ранее --
-  # одноимённый файл из data/fonts/ka/ повторно не заводится.
+  # Семейства, рисующие мхедрули + латиницу/цифры/знаки; должны быть в fontconfig.
+  # Cybergeo и Droid Sans Georgian исключены (нет 98/131 символов: латиницы, цифр, знаков).
+  # FreeSerif/FreeMono и системные шрифты идут из пакетов Docker-образа balancer.
   fonts: [
-    "Noto Sans Georgian", "Noto Serif Georgian", "Droid Sans Georgian", "Cybergeo",
+    "Noto Sans Georgian", "Noto Serif Georgian",
     "BPG Typewriter A", "BPG Ucnobi GPL&GNU", "BPG Venuri Caps 2020",
     "BPG WEB 001", "BPG WEB 001 Caps", "BPG Web 002", "BPG Web 002 Caps",
     "FreeSerif", "FreeMono",
@@ -51,15 +51,13 @@ balancer:
   # шрифт вне balancer.fonts не отбраковывается (env BALANCER_ALLOW_ANY_FONT переопределяет).
   allow_any_font: true
   size: { range: [8.0, 24.0], step: 0.5, plateau: [8.0, 14.0], tail_end_weight: 0.2 }
-  # Стилевые квоты под РЕАЛЬНО доступные начертания (2026-12-09): настоящих italic
-  # нет ни у одного семейства data/fonts/ka (у Noto Georgian оси italic вообще нет в
-  # variable-источнике google/fonts), italic/bold_italic -> 0. Настоящий bold есть
-  # только у 2 семейств из 13 (Noto Sans/Serif Georgian: SemiBold/Bold/Black из
-  # variable) -- потолок их доли ~2/13~0.15; остальное regular. Сумма ровно 1.0.
+  # Стилевые квоты под доступные начертания: у Noto Georgian и BPG нет italic,
+  # настоящий bold есть у Noto Sans/Serif Georgian (static SemiBold/Bold/Black) и
+  # системных FreeSerif/FreeMono (fonts-freefont-ttf в Docker). Сумма ровно 1.0.
   style: { regular: 0.85, italic: 0.0, bold: 0.15, bold_italic: 0.0 }
   underline: 0.02
   length: { range: [1, 250], bin: 10, plateau: [1, 125], tail_floor: 0.2 }
-  lang: { ka: 0.7, en: 0.3 }              # смесь языков (решение 2026-12-09): грузинский + английский слой
+  lang: { ka: 0.65, en: 0.30, none: 0.05 } # грузинский + английский + чисто цифровые строки (даты/таблицы PDF)
   # Источники слов фазы 2 (пути относительные -- от каталога запуска). Английский --
   # через уже установленный Faker en_US (ничего скачивать не нужно).
   words_source:

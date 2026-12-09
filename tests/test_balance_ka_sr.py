@@ -434,7 +434,7 @@ def test_real_ka_sr_configs_are_mixtures():
     """Рабочие примеры смеси (задача 4): ka = вики-файл + Faker en_US (0.7/0.3);
     sr = готовые списки латиницы и кириллицы через words_source с весами."""
     ka = load_balancer_config(Path("config.ka.yaml"))
-    assert ka.lang == {"ka": 0.7, "en": 0.3}
+    assert ka.lang == {"ka": 0.65, "en": 0.3, "none": 0.05}
     assert ka.words_source["ka"] == [{"path": "../PaddleOCR/ka/wiki_words.txt", "weight": 1.0}]
     assert ka.words_source["en"] == [{"faker": "en_US", "weight": 1.0}]
     assert not ka.words_file
@@ -537,16 +537,19 @@ def test_detect_lang_latin_fallback_sr_only_run():
     assert detect_lang("BEOGRAD SKTUPSTINA") == "en"  # без allowed -- слепое прежнее поведение
 
 
-def test_sr_pure_latin_locates_into_first_pseudo_bin():
+def test_sr_pure_latin_locates_into_sr_lat_bin():
     cfg = BalancerConfig(lang=_SR_PSEUDO_LANG)
     targets = build_targets(cfg)
     allowed = base_languages(cfg.lang)
     plain = text_features("grad Beograd i Novi Sad", allowed=allowed)
-    assert plain.lang == "sr" and plain.script is None
+    assert plain.lang == "sr" and plain.script == "sr_lat"
     located = targets.locate(plain)
-    # без решающих символов строка ложится в первый псевдобин языка (кириллица)
-    assert targets.axes["lang"].bins[located["lang"][0]] == "sr:sr_cyr"
-    assert targets.in_range(located)  # до фикса такая строка была out_of_range
+    # чистая сербская латиница без диакритики ложится в sr:sr_lat, а не в кириллицу
+    assert targets.axes["lang"].bins[located["lang"][0]] == "sr:sr_lat"
+    assert targets.in_range(located)
+    cyr = text_features("БЕОГРАД СКУПШТИНА", allowed=allowed)
+    assert cyr.lang == "sr" and cyr.script == "sr_cyr"
+    assert targets.axes["lang"].bins[targets.locate(cyr)["lang"][0]] == "sr:sr_cyr"
     gajica = text_features("ćaeli živi gradovi", allowed=allowed)
     assert gajica.lang == "sr" and gajica.script == "sr_lat"
     located_g = targets.locate(gajica)
@@ -556,16 +559,33 @@ def test_sr_pure_latin_locates_into_first_pseudo_bin():
 def test_text_source_prefers_words_of_requested_script(tmp_path: Path):
     special = sorted(SR_LAT)[0]
     path = tmp_path / "sr_lat.txt"
-    gaica = [f"a{i}{special}b{i}" for i in range(5)]
-    plain_words = [f"plain{i}" for i in range(20)]
+    gaica = [f"a{i}{special}b{i}" for i in range(15)]
+    plain_words = [f"plain{i}" for i in range(85)]
     path.write_text(" ".join(gaica + plain_words), encoding="utf-8")
     src = TextSource(seed=1, words_source={"sr": [{"path": str(path), "weight": 1.0, "script": "sr_lat"}]})
     got = src.words("sr:sr_lat", 10)
     assert len(got) == 10
-    # сначала все слоты под решающие слова (их 5), потом общие буквы
-    assert sum(1 for w in got if detect_script(w) == "sr_lat") >= 5
+    # минимум одно решающее слово присутствует, но обычные слова без диакритики НЕ вытесняются
+    assert any(detect_script(w) == "sr_lat" for w in got)
+    assert any(detect_script(w) is None for w in got)
     # базовый язык без скрипта -- выборка как раньше
     assert len(src.words("sr", 10)) == 10
+
+
+def test_unrenderable_share_checks_sr_pseudo_lang_keys():
+    from docgen.balance.fonts import FontInfo, unrenderable_share
+
+    cfg = BalancerConfig(lang={"sr:sr_cyr": 0.475, "sr:sr_lat": 0.475, "none": 0.05})
+    # Шрифт только с ASCII-латиницей (без кириллицы и гаицы) должен браковаться на обоих sr-скриптах
+    ascii_only = FontInfo("TestASCII", frozenset({"regular"}), frozenset(range(0x20, 0x7F)))
+    assert unrenderable_share(ascii_only, cfg) > cfg.font_max_unrenderable
+
+
+def test_extract_normalize_text_ka_sr():
+    from docgen.balance.extract import normalize_text
+
+    assert normalize_text("ᲡᲐᲥᲐᲠᲗᲕᲔᲚᲝ NATO") == "საქართველო NATO"
+    assert normalize_text("c\u030c \u00d0 \u01c5") == "č Đ Dž"
 
 
 # --- режим --plain: Selector.accept_all и mask=all-true на sr-конфиге ---------------------

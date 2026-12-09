@@ -110,7 +110,8 @@ def main(argv: list[str] | None = None) -> int:
         log("ABORT - " + "; ".join(degrade_errors))
         return 2
     run = make_run(cfg, load_config(args.config), targets, reference, pdf_extract, args.parallel, args.seed,
-                   use_snapshot=not args.no_snapshot, fonts=fonts, plain=args.plain is not None)
+                   use_snapshot=not args.no_snapshot, fonts=fonts, plain=args.plain is not None,
+                   harvest_only=args.harvest_only)
     started, clock = datetime.now(tz=UTC), time.monotonic()
     lines_before = 0
     try:

@@ -531,6 +531,8 @@ def generate(run: Run) -> None:
     if not any(lang in FAKER_LANGUAGES for lang in run.cfg.lang):
         log(f"phase 1 skipped: balancer.lang has no language with a Faker word source "
             f"({', '.join(sorted(run.cfg.lang))}); going to phase 2")
+    elif not run.phase1_fonts:
+        log("phase 1 skipped: no font has all 4 styles and full alphabet; going to phase 2")
     elif starting_phase(run) == 1 and not phase1_loop(run):
         return
     phase2_loop(run)
@@ -571,13 +573,15 @@ def load_start(cfg: BalancerConfig, targets: Targets) -> BalanceState:
 
 def make_run(cfg: BalancerConfig, app: AppConfig, targets: Targets, reference: BalanceState,
              pdf_extract: ModuleType, parallel: int, seed: int | None, use_snapshot: bool = True,
-             fonts: dict[str, FontInfo] | None = None, plain: bool = False) -> Run:
+             fonts: dict[str, FontInfo] | None = None, plain: bool = False,
+             harvest_only: bool = False) -> Run:
     out_dir = Path(cfg.output_dir)
     writer = DatasetWriter(out_dir, checkpoint=load_checkpoint(out_dir, targets) if use_snapshot else None,
                            length_bin=cfg.length.bin, append_crop_size=cfg.append_crop_size,
                            allowed=base_languages(cfg.lang))
-    if plain:
-        mask = plan = None  # plain-режиму ни маска достижимости, ни совместная квота шрифт x стиль не нужны
+    if plain or harvest_only:
+        # plain и harvest-only пропускают check_plan: совместный план шрифт x стиль не строим
+        mask = plan = None
     else:
         mask = feasibility_mask(targets, cfg.max_page, styles=styles_of(fonts) if fonts else None)
         plan = plan_joint(generation_shares(reference, targets, cfg.n_lines), targets, mask)

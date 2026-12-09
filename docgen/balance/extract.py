@@ -13,6 +13,7 @@ import random
 import re
 import sys
 import traceback
+import unicodedata
 from collections import Counter, deque
 from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import Executor, ProcessPoolExecutor
@@ -134,10 +135,19 @@ class Candidate:
 # Источник правил -- ocr_markup/backend/labels.py: load_pdf_extract() подменяет таблицу на его
 # LABEL_NORMALIZATION (у прогона и у кропов ocr_markup с normalize_labels метки одинаковые). Эта копия --
 # только пока ocr_markup не загружен (юнит-тесты); тест сверяет её с таблицей ocr_markup.
+_MTAVRULI_TO_MKHEDRULI = {0x1C90 + i: 0x10D0 + i for i in range(33)}
+
 _FALLBACK_NORMALIZE = str.maketrans({
     "\u2013": "\u2014",
+    "\u2212": "-", "\u2011": "-",
     "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u201f": '"',
     "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
+    "\u00a0": " ",
+    "\u00d0": "\u0110",
+    "\u01c4": "DŽ", "\u01c5": "Dž", "\u01c6": "dž",
+    "\u01c7": "LJ", "\u01c8": "Lj", "\u01c9": "lj",
+    "\u01ca": "NJ", "\u01cb": "Nj", "\u01cc": "nj",
+    **_MTAVRULI_TO_MKHEDRULI,
 })
 
 
@@ -145,7 +155,7 @@ _normalize = _FALLBACK_NORMALIZE
 
 
 def normalize_text(text: str) -> str:
-    return text.translate(_normalize)
+    return unicodedata.normalize("NFC", text).translate(_normalize)
 
 
 def _crop(image: np.ndarray, box: Sequence[Sequence[float]]) -> np.ndarray:

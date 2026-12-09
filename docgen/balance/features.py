@@ -25,9 +25,8 @@ _LATIN = re.compile(r"[A-Za-z]")
 # наборы символов -- из alphabet.py (единый источник).
 _SR_SPECIAL = re.compile("[" + re.escape(SR_CYR + SR_CYR.upper() + SR_LAT + SR_LAT.upper()) + "]")
 # Грузинская мхедрули -- только буквы алфавита модели (data/alphabets/ka.txt, U+10D0-U+10F0).
-# Хуцури (U+1B00-U+1BFF), Мтаврули (U+10A0-U+10C5) и прочие грузинские блоки намеренно
-# не включены: ka.txt этих символов не содержит, а строки с ними и так отсекаются
-# как out_of_alphabet.
+# Асомтаврули (U+10A0-U+10C5), Мтаврули (U+1C90-U+1CBF) и прочие грузинские блоки намеренно
+# не включены: ka.txt этих символов не содержит (Мтаврули нормализуется в extract.py).
 _GEORGIAN = re.compile("[" + re.escape(KA) + "]")
 # Решающие признаки письменности внутри сербского: гайица (латиница с диакритикой)
 # против сербской кириллицы сверх русской. Для detect_script.
@@ -157,14 +156,23 @@ def detect_lang(text: str, allowed: Iterable[str] | None = None) -> str:
 def text_features(text: str, allowed: Iterable[str] | None = None) -> LineFeatures:
     """Признаки текста; allowed -- языки прогона для контекстного кириллического
     фолбэка detect_lang (None -- слепое прежнее поведение)."""
+    lang = detect_lang(text, allowed)
+    script = detect_script(text)
+    if lang == "sr" and script is None:
+        # Чистая сербская кириллица/латиница без specials (напр. "grad Beograd"):
+        # различаем по базовой письменности, чтобы латиница не уходила в sr:sr_cyr.
+        cyr = len(CYRILLIC.findall(text))
+        lat = len(_LATIN.findall(text))
+        if cyr or lat:
+            script = "sr_cyr" if cyr >= lat else "sr_lat"
     return LineFeatures(
         length=len(text),
-        lang=detect_lang(text, allowed),
+        lang=lang,
         number_digits=tuple(len(m) for m in _NUMBER.findall(text)),
         # многоточие (две и более точки подряд) в знаки не входит: оно не точка, и квота точки (15 %) не должна
         # решать, сколько строк с «...» попадёт в датасет -- их доля задаётся отдельно (punctuation.ellipsis_share)
         punct_marks=tuple(ch for ch in _DOT_RUN.sub("", text) if unicodedata.category(ch)[0] in "PS"),
-        script=detect_script(text),
+        script=script,
     )
 
 

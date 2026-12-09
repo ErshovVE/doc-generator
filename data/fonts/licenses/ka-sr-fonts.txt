@@ -7,24 +7,19 @@ marked UNVERIFIED were not re-checked against a license text offline and should
 be confirmed before any redistribution beyond this repository.
 
 data/fonts/ka/:
-  NotoSansGeorgian.ttf   - Google Noto; SIL Open Font License 1.1.
-  NotoSerifGeorgian.ttf  - Google Noto; SIL Open Font License 1.1.
-  DroidSansGeorgian.ttf  - Android open project; Apache License 2.0.
-  FreeMono.ttf           - FSF GNU FreeFont; GNU FreeFont License (GPLv3+ with font exception).
-  FreeSerif.ttf          - FSF GNU FreeFont; GNU FreeFont License (GPLv3+ with font exception).
-  Cybergeo-Regular.ttf   - Georgian display face distributed freely online; exact terms UNVERIFIED.
+  NotoSansGeorgian-{Regular,SemiBold,Bold,Black}.ttf   - Google Noto (static); SIL Open Font License 1.1 (OFL-NotoSansGeorgian.txt).
+  NotoSerifGeorgian-{Regular,SemiBold,Bold,Black}.ttf  - Google Noto (static); SIL Open Font License 1.1 (OFL-NotoSerifGeorgian.txt).
   BPG-Typewriter-A.ttf, BPG-Ucnobi.otf, BPG-Venuri-Caps-2020.ttf,
   BPG-WEB-001.ttf, BPG-WEB-001-Caps.ttf, BPG-Web-002.ttf, BPG-Web-002-Caps.ttf
                          - BPG Georgian font set; family names advertise "GPL & GNU"-style
-                           free terms; exact per-file terms UNVERIFIED.
+                           free terms; exact per-file terms UNVERIFIED (must verify license
+                           text + visual glyph sheets before public dataset release).
 
-data/fonts/sr/:
-  NotoSans.ttf / NotoSerif.ttf        - Google Noto; SIL Open Font License 1.1.
-  DejaVuSans.ttf / DejaVuSerif.ttf    - Bitstream Vera Fonts License (DejaVu fork), free use/modification.
-  OpenSans.ttf                        - Apache License 2.0.
-  Roboto.ttf                          - Apache License 2.0.
-  PT-Sans.ttf / PT-Serif.ttf          - ParaType Ltd.; free-use license as published on the ParaType site,
-                                        exact terms UNVERIFIED.
+Note: FreeSerif/FreeMono and all Serbian font families (DejaVu, Liberation, Noto, FreeFont,
+PT, IBM Plex, Open Sans, Roboto) are provided as full multi-style Debian packages in the
+`balancer` stage of docker/Dockerfile; single-weight/variable copies were removed from
+data/fonts/ to avoid fontconfig shadowing. Cybergeo and DroidSansGeorgian were removed
+(missing 98/131 characters of data/alphabets/ka.txt: Latin, digits, punctuation).
 
 Usage note: these families are registered in config.ka.yaml / config.sr.yaml
 (balancer.fonts); rendering requires the fonts to be present on the machine

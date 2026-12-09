@@ -35,9 +35,8 @@ balancer:
   hard_limit_pp: 3.0
   max_page: A3
   font_max_unrenderable: 0.30
-  # Семейства с сербской кириллицей и латиницей (гаица). Из data/fonts/sr/ добавлены
-  # "Open Sans" и "Roboto"; DejaVu Sans/Serif, Noto Sans/Serif, PT Sans/Serif из тех же
-  # файлов уже есть в списке под теми же именами семейств -- дубли не заводятся.
+  # Семейства с сербской кириллицей и латиницей (гаица); все 14 семейств установлены
+  # полными многоначертанными пакетами в Docker-образе balancer (docker/Dockerfile).
   fonts: [
     "DejaVu Sans", "DejaVu Serif", "Liberation Sans", "Liberation Serif",
     "Noto Sans", "Noto Serif", "FreeSerif", "FreeSans", "PT Serif", "PT Sans",

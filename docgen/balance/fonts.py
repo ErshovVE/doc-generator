@@ -52,12 +52,14 @@ _FORMAT = "%{family}\t%{postscriptname}\t%{file}\t%{charset}"
 _TIMEOUT_S = 30
 _BLANK_PROBE_PX = 48
 
-# Буквы каждого языка -- для проверки, нарисует ли шрифт строки этого языка.
+# Буквы каждого языка и письменности -- для проверки, нарисует ли шрифт строки этого языка.
 _LANG_LETTERS = {
     "ru": RU_LOWER + RU_LOWER.upper(),
     "en": EN_LOWER + EN_LOWER.upper(),
     "ka": KA,
     "sr": SR_CYR + SR_CYR.upper() + SR_LAT + SR_LAT.upper(),
+    "sr:sr_cyr": SR_CYR + SR_CYR.upper(),
+    "sr:sr_lat": SR_LAT + SR_LAT.upper() + EN_LOWER + EN_LOWER.upper(),
 }
 
 
@@ -192,9 +194,9 @@ def unrenderable_share(info: FontInfo, cfg: BalancerConfig) -> float:
         cfg.numbers.line_share if info.missing(DIGITS) else 0.0,
         cfg.punctuation.line_share * line_has_lacking,
     ]
-    # Язык из конфига: шрифт без букв языка не нарисует его строки (любой ключ LANG_KEYS).
+    # Язык из конфига (включая псевдоключи "<язык>:<скрипт>"): шрифт без букв языка/скрипта не нарисует его строки.
     for lang, share in cfg.lang.items():
-        letters = _LANG_LETTERS.get(lang, "")
+        letters = _LANG_LETTERS.get(lang) or _LANG_LETTERS.get(lang.partition(":")[0], "")
         if letters and info.missing(letters):
             parts.append(share)
     renderable = 1.0

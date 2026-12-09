@@ -138,7 +138,7 @@ class TextSource:
                             f"-- фаза 2 будет пропускать {lang}-строки без этого источника")
             return
         self._pools.setdefault(lang, []).append(
-            {"kind": "file", "words": words, "weight": weight, "script": script})
+            {"kind": "file", "words": words, "weight": weight, "script": script, "by_script": {}})
 
     def _add_faker_entry(self, lang: str, locale: str, weight: float, script: str | None) -> None:
         try:
@@ -200,29 +200,26 @@ class TextSource:
             if entry["kind"] == "faker":
                 out += self._faker_instances[entry["locale"]].words(count)
             else:
-                out += self._prefer_script_words(entry["words"], script, count)
+                out += self._prefer_script_words(entry, script, count)
         if contributors > 1:
             self._rng.shuffle(out)
         return out
 
-    def _prefer_script_words(self, words: list[str], script: str | None, count: int) -> list[str]:
+    def _prefer_script_words(self, entry: dict, script: str | None, count: int) -> list[str]:
         """count слов из файлового источника. Для псевдоключа '<язык>:<скрипт>'
-        сначала берутся слова, где detect_script подтверждает этот скрипт: строка
-        только из общих букв (без решающих символов) ложится в первый псевдобин
-        языка и ломала бы раскладку письменностей (чистая латиница без гаицы
-        попадала бы в sr:sr_cyr вместо sr:sr_lat). Решающих слов нет -- обычная
-        выборка, поведение как раньше."""
-        if not script:
+        берём естественную выборку из всего словаря источника (не выбрасывая обычные
+        слова без диакритики), но гарантируем минимум одно решающее слово (где
+        detect_script == script), предвычисляя список решающих слов один раз на источник."""
+        words: list[str] = entry["words"]
+        if not script or count <= 0:
             return self._rng.choices(words, k=count)
-        matched = [w for w in words if detect_script(w) == script]
-        if not matched:
-            return self._rng.choices(words, k=count)
-        rest = [w for w in words if detect_script(w) != script]
-        if not rest:  # все слова решающие -- выборка из них
-            return self._rng.choices(matched, k=count)
-        picked = self._rng.choices(matched, k=min(count, len(matched)))
-        if len(picked) < count:
-            picked += self._rng.choices(rest, k=count - len(picked))
+        cache: dict[str, list[str]] = entry.setdefault("by_script", {})
+        if script not in cache:
+            cache[script] = [w for w in words if detect_script(w) == script]
+        matched = cache[script]
+        picked = self._rng.choices(words, k=count)
+        if matched and not any(detect_script(w) == script for w in picked):
+            picked[self._rng.randrange(count)] = self._rng.choice(matched)
         return picked
 
     def file_words(self, lang: str) -> list[str] | None:
