@@ -6,11 +6,17 @@ ru/en -- слова Faker нужной локали, обрезка по гра�
 редкий символ -- словом, где он есть; затем знаки препинания
 (punctuation.decorate), изредка отточие (punctuation.add_leader) и КАПС.
 none -- строка из чисел и знаков (даты, номера, суммы, коды), без букв.
+ka/sr (и любой язык без локали Faker) -- слова из реестра balancer.words_source:
+взвешенный пул источников на язык (файлы слов с glob и Faker-локали); старый ключ
+balancer.words_file продолжает работать (deprecation warning, источник с весом 1.0).
+У языка без источника строка честно пропускается (диагностика -- в run.phase2_texts).
 """
 from __future__ import annotations
 
+import glob
 import random
 from collections.abc import Sequence
+from pathlib import Path
 
 from faker import Faker
 
@@ -20,12 +26,20 @@ from .punctuation import LEADER_MAX, LEADER_MIN, add_leader, decorate
 from .roman import ROMAN_WORD, roman_phrase
 
 _LOCALES = {"ru": "ru_RU", "en": "en_US"}
+# Языки со встроенными словами из Faker; остальные (ka/sr) берут слова из
+# balancer.words_source (или устаревшего balancer.words_file).
+FAKER_LANGUAGES = frozenset(_LOCALES)
 _SHORT = {"ru": ["и", "в", "с", "к", "о", "у", "я", "а", "на", "по", "не", "от", "за", "до"],
           "en": ["a", "an", "at", "by", "in", "of", "on", "to", "is", "it", "we"]}  # без «I»: это и римская единица
+# Захарадкоженные списки -- ПРИОРИТЕТНЫЙ пример для ru/en (план multialphabet-generation,
+# задача 3): для новых языков короткие слова выводятся из собственного словаря языка
+# (_short_words), а резервы редких букв -- из выборки и полного vocabularia языка
+# (rare_word); правки кода под новый язык не нужны.
 
 
-# Слова с редкими буквами -- на случай, если в выборке Faker их нет (ё в словаре
-# Faker ru почти не встречается).
+# Слова с редкими буквами -- приоритетный пример ru/en на случай, если в выборке
+# Faker их нет (ё в словаре Faker ru почти не встречается). Для других языков
+# резерв редкой буквы ищется в собственных словарях языка (rare_word -> file_words).
 _RARE_WORDS = {
     "ё": "ещё её всё ёлка жёлтый тёмный лёгкий щётка счёт отчёт учёт идёт берёза звёзды приём объём",
     "ъ": "объект объём подъезд съезд въезд разъём объявление съёмка отъезд изъян подъём субъект",
@@ -42,32 +56,169 @@ _RARE_WORDS = {
 _WORD_SAMPLE = 300
 
 
-class TextSource:
-    """Поток слов Faker по языкам; воспроизводим при заданном seed."""
+def _load_words_file(path: str) -> list[str]:
+    """Слова из файла (разделены любым пробелом), в нижнем регистре, уникальные
+    в порядке первого вхождения. Пустой список -- файл отсутствует/не читается/пуст."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return list(dict.fromkeys(w.lower() for w in text.split() if w.strip()))
 
-    def __init__(self, seed: int | None):
+
+def _expand_paths(pattern: str) -> list[str]:
+    """Один путь или glob-шаблон -> отсортированный список существующих файлов
+    (детерминированный порядок для воспроизводимости под seed)."""
+    matches = sorted(p for p in glob.glob(pattern) if Path(p).is_file())
+    return matches or ([pattern] if Path(pattern).is_file() else [])
+
+
+class TextSource:
+    """Поток слов по языкам, воспроизводимый при заданном seed.
+
+    Источники на язык -- взвешенный пул (balancer.words_source): файлы слов
+    (в том числе glob-пути) и Faker-локали; устаревший balancer.words_file работает
+    как источник с весом 1.0. Языки без явных источников сохраняют встроенное
+    поведение: ru/en -- Faker (_LOCALES).
+
+    Псевдоключи "<язык>:<скрипт>" (balancer.lang, вариант A) обслуживаются так:
+    сначала источники языка с меткой script == скрипт, иначе -- источники без метки.
+    Непрочитанные/пустые файлы и недоступные Faker-локали честно деградируют
+    (warn один раз на источник): фаза 2 пропускает такие строки, а не падает."""
+
+    def __init__(self, seed: int | None, words_files: dict[str, str] | None = None,
+                 words_source: dict[str, list[dict]] | None = None, warn=None):
+        self._seed = seed
+        self._warn = warn
         self._fakers: dict[str, Faker] = {}
         for lang, locale in _LOCALES.items():
             faker = Faker(locale)
             faker.seed_instance(seed)
             self._fakers[lang] = faker
+        self._faker_instances: dict[str, Faker] = {}
+        # базовый язык -> список источников {kind, words|locale, weight, script}
+        self._pools: dict[str, list[dict]] = {}
+        for lang, path in (words_files or {}).items():  # устаревший words_file: вес 1.0, без скрипта
+            self._add_path_entry(lang, path, 1.0, None)
+        for lang, entries in (words_source or {}).items():
+            for entry in entries:
+                weight = float(entry.get("weight", 1.0))
+                script = entry.get("script")
+                if "faker" in entry:
+                    self._add_faker_entry(lang, entry["faker"], weight, script)
+                else:
+                    self._add_path_entry(lang, entry["path"], weight, script)
+        for pool in self._pools.values():
+            self._dedupe(pool)
+        self._rng = random.Random(seed)
+
+    def _warn_once(self, message: str) -> None:
+        if self._warn is not None:
+            self._warn(message)
+
+    def _add_path_entry(self, lang: str, pattern: str, weight: float, script: str | None) -> None:
+        paths = _expand_paths(pattern)
+        words: list[str] = []
+        seen: set[str] = set()
+        readable = False
+        for path in paths:
+            try:
+                Path(path).read_text(encoding="utf-8")
+                readable = True
+            except OSError:
+                continue
+            for word in _load_words_file(path):
+                if word not in seen:
+                    seen.add(word)
+                    words.append(word)
+        if not words:
+            cause = "нет совпадений glob-пути" if not paths or len(paths) > 1 and not readable else f"из {pattern!r}"
+            self._warn_once(f"balancer.words_source.{lang}: не загружено ни слова {cause} "
+                            f"-- фаза 2 будет пропускать {lang}-строки без этого источника")
+            return
+        self._pools.setdefault(lang, []).append(
+            {"kind": "file", "words": words, "weight": weight, "script": script})
+
+    def _add_faker_entry(self, lang: str, locale: str, weight: float, script: str | None) -> None:
+        try:
+            faker = Faker(locale)
+            faker.seed_instance(self._seed)
+        except Exception as error:  # нет такой локали у установленного Faker -- честная деградация
+            self._warn_once(f"balancer.words_source.{lang}: Faker-локаль {locale!r} недоступна ({error}) "
+                            f"-- фаза 2 будет пропускать {lang}-строки без этого источника")
+            return
+        self._faker_instances[locale] = faker
+        self._pools.setdefault(lang, []).append(
+            {"kind": "faker", "locale": locale, "weight": weight, "script": script})
+
+    @staticmethod
+    def _dedupe(pool: list[dict]) -> None:
+        """Дедупликация слов между источниками одного языка (как раньше делал
+        _load_words_file внутри файла): слово остаётся у первого источника-владельца."""
+        seen: set[str] = set()
+        for entry in pool:
+            if entry["kind"] != "file":
+                continue
+            kept = [w for w in entry["words"] if w not in seen]
+            seen.update(kept)
+            entry["words"] = kept
+        pool[:] = [e for e in pool if e["kind"] != "file" or e["words"]]
+
+    def _entries_for(self, lang: str) -> list[dict]:
+        """Источники языка; псевдоключ '<язык>:<скрипт>' -- сначала tagged этим
+        скриптом, иначе все источники без метки. Пустой список -- источника нет."""
+        base, _, script = lang.partition(":")
+        pool = self._pools.get(base, [])
+        if not script:
+            return pool
+        tagged = [e for e in pool if e["script"] == script]
+        return tagged or [e for e in pool if not e["script"]]
 
     def __contains__(self, lang: str) -> bool:
-        return lang in self._fakers
+        base, _, _ = lang.partition(":")
+        return bool(self._entries_for(lang)) or (not ":" in lang and base in self._fakers)
 
     def words(self, lang: str, n: int) -> list[str]:
-        return self._fakers[lang].words(n)
+        entries = self._entries_for(lang)
+        base, _, _ = lang.partition(":")
+        if not entries:
+            if base in self._fakers:
+                return self._fakers[base].words(n)
+            return []
+        total = sum(e["weight"] for e in entries)
+        raw = [n * e["weight"] / total for e in entries]
+        counts = [int(r) for r in raw]
+        for i in sorted(range(len(raw)), key=lambda i: -(raw[i] - counts[i]))[: n - sum(counts)]:
+            counts[i] += 1  # остаток -- источникам с наибольшими дробными частями (детерминированно)
+        out: list[str] = []
+        contributors = 0
+        for entry, count in zip(entries, counts):
+            if not count:
+                continue
+            contributors += 1
+            if entry["kind"] == "faker":
+                out += self._faker_instances[entry["locale"]].words(count)
+            else:
+                out += self._rng.choices(entry["words"], k=count)
+        if contributors > 1:
+            self._rng.shuffle(out)
+        return out
+
+    def file_words(self, lang: str) -> list[str] | None:
+        """Объединённый список слов языка из всех его файловых источников
+        (все письменности); None -- у языка только Faker-источники или их нет."""
+        base, _, _ = lang.partition(":")
+        merged = [w for e in self._pools.get(base, []) if e["kind"] == "file" for w in e["words"]]
+        return merged or None
 
 
 def no_word_source_error(lang: str) -> ValueError:
-    """У языка нет источника слов Faker: установленному Faker нет такой локали.
-    У ka нет годной грузинской локали (ka-контент -- только wikipedia), у sr нет sr_RS
-    в этой версии Faker -- фаза 2 такие строки не генерирует."""
+    """У языка нет источника слов: установленному Faker нет такой локали и
+    balancer.words_source (или words_file) не дал ни одного читаемого источника."""
     return ValueError(
-        f"No Faker word source for language {lang!r}: the installed Faker provides locales only for "
-        f"{', '.join(sorted(_LOCALES))}. For ka/sr there is no usable Faker locale (ka is wikipedia-only; "
-        f"sr_RS is absent in this Faker version) -- generate ka/sr lines via balancer.sources (existing "
-        f"documents) or docgen.generate with content_source=wikipedia."
+        f"No word source for language {lang!r}: the installed Faker provides locales only for "
+        f"{', '.join(sorted(_LOCALES))}. For {lang!r} add sources to balancer.words_source "
+        f"(word files, optionally by glob, or Faker locales with weights) or take the lines via balancer.sources."
     )
 
 
@@ -93,6 +244,10 @@ def rare_word(char: str, lang: str, source: TextSource, rng: random.Random) -> s
     буква -- слово, которое с неё начинается."""
     lower = char.lower()
     words = [w for w in source.words(lang, _WORD_SAMPLE) if lower in w]
+    if not words:
+        full = source.file_words(lang)  # у файлового источника ищем по всему словарю
+        if full:
+            words = [w for w in full if lower in w]
     words += _RARE_WORDS.get(lower, "").split()
     if char != lower and char not in _CAPS_ONLY_UPPER:
         words = [w.capitalize() for w in words if w.startswith(lower)] or [lower.upper() + w for w in words[:1]]
@@ -111,9 +266,27 @@ def _leader_reserve(spec: LineSpec, rng: random.Random) -> int:
     return rng.randint(lo, max(lo, min(LEADER_MAX, 2 * spec.length[1] // 3)))
 
 
+def _short_words(lang: str, source: TextSource, rng: random.Random) -> list[str] | None:
+    """Короткие слова для бина 1-2 символа: захарадкоженный список ru/en -- приоритет;
+    для новых языков выводятся из самых коротких слов собственного словаря языка (новый язык
+    не требует правок кода). None -- вывести нечего (длина >= порога): вызывающий
+    берёт слова обычного выбора."""
+    base, _, _ = lang.partition(":")
+    hardcoded = _SHORT.get(base)
+    if hardcoded:
+        return hardcoded
+    sample = source.words(lang, 60)
+    candidates = sorted({w for w in sample if 1 < len(w) <= 4}, key=len)
+    return candidates[:8] if len(candidates) >= 3 else None
+
+
 def _base_words(spec: LineSpec, source: TextSource, rng: random.Random, number: str | None) -> list[str]:
     _lo, hi = spec.length
-    words = source.words(spec.lang, hi // 3 + 4) if hi > 2 else rng.sample(_SHORT[spec.lang], 3)
+    if hi > 2:
+        words = source.words(spec.lang, hi // 3 + 4)
+    else:
+        short = _short_words(spec.lang, source, rng)  # у ka/sr списка нет -- выводим из словаря языка
+        words = rng.sample(short, 3) if short else source.words(spec.lang, 3)
     if rng.random() < 0.5:
         words[0] = words[0].capitalize()
     rare = [rare_word(spec.boost, spec.lang, source, rng) for _ in range(2 if hi > 60 else 1)] if spec.boost else []
@@ -136,7 +309,7 @@ def _letters_line(spec: LineSpec, source: TextSource, rng: random.Random) -> str
         words = [w for w in words if w != number] + [number]  # номер страницы -- после точек
     if spec.roman and not any(ROMAN_WORD.fullmatch(w) for w in " ".join(words).split()):
         return None  # римское число не поместилось -- другая попытка
-    text, _ = decorate(words, spec.lang, spec.marks, spec.combo, spec.cluster, rng)
+    text, _ = decorate(words, spec.lang.split(":")[0], spec.marks, spec.combo, spec.cluster, rng)  # кавычки -- по базовому языку
     if spec.leader:
         text = add_leader(text, spec.length, rng, numbered=number is not None)
         if text is None:
@@ -180,8 +353,9 @@ def make_text(spec: LineSpec, source: TextSource, digit_shares: Sequence[float],
     """Текст строки или None, если под спецификацию не собрать (редко: очень
     короткий бин с длинными словами). Каждая попытка -- с новой целевой длиной."""
     lo, hi = spec.length
-    if spec.lang != "none" and spec.lang not in source:
-        raise no_word_source_error(spec.lang)
+    if spec.lang != "none" and (source is None or spec.lang not in source):
+        # Честная деградация: спец пропускается (диагностика -- в run.phase2_texts и warn TextSource)
+        return None
     for _ in range(_ATTEMPTS):
         text = _numeric_line(spec, digit_shares, rng) if spec.lang == "none" else _letters_line(spec, source, rng)
         if text is not None and lo <= len(text) <= hi:

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .alphabet import CAPS_ONLY_UPPER
-from .features import CYRILLIC
+from .features import lang_script
 from .planner import JOINT_AXES, ipf
 from .punctuation import COMBOS, ELLIPSIS
 from .selector import Selector, apportion
@@ -208,8 +208,8 @@ def _boosts(letters: list[int], langs: dict[int, str], deficits: dict[str, float
         if len(result) >= budget:
             break
         lang = langs[i]
-        pool = [(c, w) for c, w in deficits.items()
-                if (lang == "ru") == bool(CYRILLIC.match(c)) and c.isalpha()]
+        script = lang_script(lang)  # редкий символ ищется в словах своего языка (для sr -- и specials љ/њ и т.п.)
+        pool = [(c, w) for c, w in deficits.items() if script.match(c) and c.isalpha()]
         if pool:
             chars, weights = zip(*pool)
             result[i] = rng.choices(chars, weights=weights)[0]

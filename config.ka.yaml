@@ -1,14 +1,17 @@
 # config.ka.yaml -- отдельный конфиг балансировщика для грузинского (ka).
 # Запуск: python -m docgen.balance --config config.ka.yaml [--source <папка/файл>]
 #
-# ВАЖНО (ограничение фазы 2): у установленного Faker нет годной грузинской локали
-# (ka_GE.words() отдаёт латинский filler, не мхедрули), поэтому балансировщик НЕ
-# синтезирует ka-строки сам -- make_text поднимет понятную ошибку. Реальный путь для
-# ka: balancer.sources / --source (готовые грузинские docx/PDF) -- их строки harvest-ятся
-# и балансируются; либо docgen.generate с content_source: wikipedia (ka.wikipedia.org).
-# Шрифт: "Noto Sans Georgian" (data/fonts/NotoSansGeorgian.ttf) должен быть установлен
-# в системный fontconfig, иначе все шрифты будут пропущены и балансировщик аварийно
-# завершится. Алфавит модели: data/alphabets/ka.txt (мхедрули, регистра нет).
+# Фаза 1 пропускается: у установленного Faker нет грузинской локали с настоящей
+# мхедрули (ka_GE.words() отдаёт латинский filler -- все строки ушли бы в out_of_alphabet).
+# ka-строки синтезируются в фазе 2 из реестра источников слов (balancer.words_source ->
+# ../PaddleOCR/ka/wiki_words.txt; путь относительный -- от каталога запуска), английский
+# слой -- Faker en_US; harvest -- из balancer.sources / --source (готовые грузинские docx/PDF).
+# Если источник ka отсутствует/пуст, фаза 2 честно пропускает ka-строки (WARNING в логе).
+# Шрифт: семейство "Noto Sans Georgian" и остальные из data/fonts/ka/ должны быть
+# установлены в системный fontconfig, иначе шрифт будет пропущен (SKIPPED). Алфавит
+# модели: data/alphabets/ka.txt (мхедрули, регистра нет + полная английская латиница --
+# грузинско-английский словарь по аналогии с ru_en). harvested-строки из реальных
+# PDF проходят без осей font/size/style (balancer.allow_any_font).
 
 generation:
   n_documents: 10
@@ -34,15 +37,30 @@ balancer:
   hard_limit_pp: 3.0
   max_page: A3
   font_max_unrenderable: 0.30
-  # Единственное семейство, рисующее мхедрули; должно быть в fontconfig.
+  # Семейства, рисующие мхедрули; должны быть в fontconfig. Имена -- из метаданных
+  # файлов data/fonts/ka/ (fontTools); "Noto Sans Georgian" уже был заведён ранее --
+  # одноимённый файл из data/fonts/ka/ повторно не заводится.
   fonts: [
-    "Noto Sans Georgian",
+    "Noto Sans Georgian", "Noto Serif Georgian", "Droid Sans Georgian", "Cybergeo",
+    "BPG Typewriter A", "BPG Ucnobi GPL&GNU", "BPG Venuri Caps 2020",
+    "BPG WEB 001", "BPG WEB 001 Caps", "BPG Web 002", "BPG Web 002 Caps",
+    "FreeSerif", "FreeMono",
   ]
+  # harvested-строки из реальных PDF проходят отбор без осей font/size/style:
+  # шрифт вне balancer.fonts не отбраковывается (env BALANCER_ALLOW_ANY_FONT переопределяет).
+  allow_any_font: true
   size: { range: [8.0, 24.0], step: 0.5, plateau: [8.0, 14.0], tail_end_weight: 0.2 }
   style: { regular: 0.40, italic: 0.25, bold: 0.25, bold_italic: 0.10 }
   underline: 0.02
   length: { range: [1, 250], bin: 10, plateau: [1, 125], tail_floor: 0.2 }
-  lang: { ka: 0.95, none: 0.05 }
+  lang: { ka: 0.7, en: 0.3 }              # смесь языков (решение 2026-12-09): грузинский + английский слой
+  # Источники слов фазы 2 (пути относительные -- от каталога запуска). Английский --
+  # через уже установленный Faker en_US (ничего скачивать не нужно).
+  words_source:
+    ka:
+      - { path: ../PaddleOCR/ka/wiki_words.txt, weight: 1.0 }
+    en:
+      - { faker: en_US, weight: 1.0 }
   numbers: { line_share: 0.10, digits_range: [1, 25], roman_share: 0.02 }
   alphabet:
     file: data/alphabets/ka.txt

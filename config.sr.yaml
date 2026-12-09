@@ -1,13 +1,15 @@
 # config.sr.yaml -- отдельный конфиг балансировщика для сербского (sr).
 # Запуск: python -m docgen.balance --config config.sr.yaml [--source <папка/файл>]
 #
-# ВАЖНО (ограничение фазы 2): у установленного Faker (40.38.0) нет локали sr_RS (и sr),
-# поэтому балансировщик НЕ синтезирует sr-строки сам -- make_text поднимет понятную
-# ошибку. Реальный путь для sr: balancer.sources / --source (готовые сербские docx/PDF)
-# -- их строки harvest-ятся и балансируются; либо docgen.generate с content_source:
-# wikipedia (sr.wikipedia.org). Алфавит модели: data/alphabets/sr.txt (сербская кириллица
-# + латиница гаица). Шрифты должны рисовать и кириллицу, и латиницу с диакритикой
-# (č ć š ž đ) -- DejaVu/Liberation/Noto/Free/PT/IBM Plex это умеют.
+# Фаза 1 пропускается: у установленного Faker (40.38.0) нет локали sr_RS (LocaleError).
+# sr-строки синтезируются в фазе 2 из реестра источников слов (balancer.words_source ->
+# data/words/sr_lat_words.txt и sr_cyr_words.txt; путь относительный -- от каталога
+# запуска) и harvest-ятся из balancer.sources / --source (готовые сербские docx/PDF).
+# Если источники отсутствуют/пусты, фаза 2 честно пропускает sr-строки (WARNING в логе).
+# Алфавит модели: data/alphabets/sr.txt (сербская кириллица + латиница гаица +
+# полная английская латиница incl. q/w/x/y -- сербский читает английский в любом формате).
+# Шрифты должны рисовать и кириллицу, и латиницу с диакритикой (č ć š ž đ) --
+# DejaVu/Liberation/Noto/Free/PT/IBM Plex это умеют.
 
 generation:
   n_documents: 10
@@ -33,17 +35,32 @@ balancer:
   hard_limit_pp: 3.0
   max_page: A3
   font_max_unrenderable: 0.30
-  # Семейства с сербской кириллицей и латиницей (гаица).
+  # Семейства с сербской кириллицей и латиницей (гаица). Из data/fonts/sr/ добавлены
+  # "Open Sans" и "Roboto"; DejaVu Sans/Serif, Noto Sans/Serif, PT Sans/Serif из тех же
+  # файлов уже есть в списке под теми же именами семейств -- дубли не заводятся.
   fonts: [
     "DejaVu Sans", "DejaVu Serif", "Liberation Sans", "Liberation Serif",
     "Noto Sans", "Noto Serif", "FreeSerif", "FreeSans", "PT Serif", "PT Sans",
-    "IBM Plex Sans", "IBM Plex Serif",
+    "IBM Plex Sans", "IBM Plex Serif", "Open Sans", "Roboto",
   ]
+  # harvested-строки из реальных PDF проходят отбор без осей font/size/style:
+  # шрифт вне balancer.fonts не отбраковывается (env BALANCER_ALLOW_ANY_FONT переопределяет).
+  allow_any_font: true
   size: { range: [8.0, 24.0], step: 0.5, plateau: [8.0, 14.0], tail_end_weight: 0.2 }
   style: { regular: 0.40, italic: 0.25, bold: 0.25, bold_italic: 0.10 }
   underline: 0.02
   length: { range: [1, 250], bin: 10, plateau: [1, 125], tail_floor: 0.2 }
-  lang: { sr: 0.95, none: 0.05 }
+  # Письменности как явная ось (вариант A плана multialphabet-generation): доли по
+  # скриптам через псевдоключи "<язык>:<группа алфавита>"; квоты -- существующий механизм.
+  lang: { sr:sr_cyr: 0.475, sr:sr_lat: 0.475, none: 0.05 }
+  # Источники слов фазы 2 (пути относительные -- от каталога запуска): готовые списки
+  # data/words (латиница гаица / кириллица) с весами; вики-список -- без метки скрипта,
+  # служебный fallback для любого из них.
+  words_source:
+    sr:
+      - { path: data/words/sr_lat_words.txt, weight: 0.4, script: sr_lat }
+      - { path: data/words/sr_cyr_words.txt, weight: 0.4, script: sr_cyr }
+      - { path: ../PaddleOCR/sr/wiki_words.txt, weight: 0.2 }
   numbers: { line_share: 0.10, digits_range: [1, 25], roman_share: 0.02 }
   alphabet:
     file: data/alphabets/sr.txt

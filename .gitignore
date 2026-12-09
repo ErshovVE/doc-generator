@@ -18,6 +18,8 @@ data/*
 # ...except the free font files and alphabets for the dataset balancer (font licenses in data/fonts/licenses/).
 !data/fonts/
 !data/alphabets/
+# ...and the collected word lists for ka/sr generation (scraped public text, no personal data).
+!data/words/
 
 # Local-only research notes
 docs/research-synthetic-document-generation.html

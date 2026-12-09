@@ -395,13 +395,97 @@ Alphabet grouping (`docgen/balance/alphabet.py`) adds `ka` (Mkhedruli, no case),
 `sr_lat` (Serbian-specific Cyrillic/Latin beyond the shared Russian/English sets); characters outside
 the known groups now raise a warning instead of silently landing in `other`.
 
-**Limitation (phase 2 synthesis).** The installed Faker has no usable ka locale (`ka_GE.words()`
-returns Latin filler, not Mkhedruli) and no `sr_RS`, so the balancer does not synthesize ka/sr lines
-itself — `make_text` raises a clear `ValueError` for those languages. The supported path for ka/sr is
-`balancer.sources` / `--source` (existing Georgian/Serbian docx/PDF, harvested and balanced) or
-`docgen.generate` with `content_source: wikipedia` (ka.wikipedia.org / sr.wikipedia.org). Note also
-that line language on harvest is re-detected from extracted text (`features.detect_lang`, frozen by
-owner decision): Mkhedruli reads as `none` and Serbian Cyrillic as `ru` there.
+**Phase 2 synthesis (ka/sr).** The installed Faker has no usable ka locale (`ka_GE.words()`
+returns Latin filler, not Mkhedruli) and no `sr_RS`, so phase 2 takes ka/sr words from files:
+`balancer.words_file` maps a language to a file of words (separated by any whitespace;
+`config.ka.yaml` and `config.sr.yaml` point at the Wikipedia word lists in `../PaddleOCR`).
+Phase 1 (fake content) is skipped for purely ka/sr configs — there is nothing for Faker to
+say in those languages. A missing or empty words file degrades honestly: phase 2 logs a
+warning and skips those lines instead of crashing. The alternative for ka/sr is
+`balancer.sources` / `--source` (existing Georgian/Serbian docx/PDF, harvested and balanced)
+or `docgen.generate` with `content_source: wikipedia` (ka.wikipedia.org / sr.wikipedia.org).
+Line language on harvest is re-detected from extracted text (`features.detect_lang`):
+Mkhedruli reads as `ka`, Serbian special characters (Cyrillic ђ ј љ њ ћ џ and gajica
+č ć š ž đ) as `sr`.
 
 **Font.** ka requires a Mkhedruli-capable family (`Noto Sans Georgian`, file in `data/fonts/`)
-registered in system fontconfig, else all fonts are skipped and the run aborts.
+registered in system fontconfig, else all fonts are skipped and the run aborts.## New language / script in 4 steps (multialphabet generation)
+
+Implemented per `.claude/PRPs/plans/multialphabet-generation.plan.md` (2026-12-09): adding a
+language or writing system to the balancer is configuration, not code edits.
+
+1. **Alphabet.** Make sure the model alphabet (`balancer.alphabet.file`, e.g. `data/alphabets/sr.txt`)
+   covers the script; characters outside known groups land in `other` with a warning
+   (`alphabet.py` groups drive coverage floors and the rare-character reserves).
+2. **Languages and scripts.** `balancer.lang` accepts any non-empty subset of `ru | en | ka | sr | none`
+   summing to 1, plus explicit script pseudo-keys `<lang>:<script>` where `<script>` is an alphabet
+   group without case split (`ka`, `sr_cyr`, `sr_lat`; `SCRIPT_GROUPS` in `alphabet.py`). Example:
+   `lang: {sr:sr_cyr: 0.475, sr:sr_lat: 0.475, none: 0.05}` gives Serbian lines a fixed Cyrillic/Latin
+   share through the existing quota mechanism -- no separate config per script. Plain and pseudo keys
+   of the same language may not be mixed. Harvested lines are placed by detected script
+   (`features.detect_script`: decisive characters only); a line without decisive characters of that
+   base language is rejected as out-of-range rather than guessed into a bin.
+3. **Word sources.** `balancer.words_source` maps each language in `lang` to a weighted pool of
+   sources: `- {path: ..., weight: ...}` (word file or glob pattern, relative to the run directory)
+   and/or `- {faker: <locale>, weight: ...}` (already-installed Faker locale, nothing downloaded);
+   optional `script:` tags a file source for the `<lang>:<script>` pseudo-keys (untagged files act as
+   fallback). Sampling is proportional to weights and deterministic under the seed; words are deduped
+   across a language's sources. Languages without entries keep the built-in behavior (Faker for ru/en).
+   A missing/unreadable file or unavailable locale degrades honestly with a warning (phase 2 skips
+   those lines). The legacy `balancer.words_file` still works (one path per language, weight 1.0) but
+   emits a `DeprecationWarning`; migrate it into `words_source`. Rare-letter reserves (`_RARE_WORDS`)
+   and short-word lists stay as priority examples for ru/en; other languages derive them from their
+   own word pools, so a new language needs no code change.
+4. **Fonts.** Add families that render the script to `balancer.fonts` (or rely on
+   `balancer.allow_any_font` / `BALANCER_ALLOW_ANY_FONT` for harvested lines from real PDFs);
+   fonts that cannot draw most requested lines are skipped before the run starts.
+
+Working mixtures: `config.ka.yaml` (`lang: {ka: 0.7, en: 0.3}`, ka words from the Wikipedia file,
+en via installed Faker `en_US`) and `config.sr.yaml` (Cyrillic/Latin shares via pseudo-keys,
+`data/words/sr_lat_words.txt` + `sr_cyr_words.txt` weighted, Wikipedia list as untagged fallback).
+Merging several languages into one dataset is then just building one config with several language
+keys over one alphabet file. **Not implemented (future work):** mixed strings -- a Latin insertion
+inside one Georgian/Serbian line stays monolingual by design (harvest gives such lines naturally);
+making quotas and length bins aware of intra-line script mixing is a separate task.
+
+## Новый язык / письменность за 4 шага (мультиалфавитная генерация)
+
+Реализовано по плану `.claude/PRPs/plans/multialphabet-generation.plan.md` (2026-12-09): добавление
+языка или письменности в балансировщик -- это конфигурация, а не правки кода.
+
+1. **Алфавит.** Убедитесь, что алфавит модели (`balancer.alphabet.file`, например
+   `data/alphabets/sr.txt`) покрывает письменность; символы вне известных групп попадают в `other`
+   с предупреждением (группы `alphabet.py` задают полы покрытия и резервы редких символов).
+2. **Языки и письменности.** `balancer.lang` принимает любое непустое подмножество
+   `ru | en | ka | sr | none` с суммой 1, плюс явные псевдоключи письменностей
+   `<язык>:<скрипт>`, где `<скрипт>` -- группа алфавита без деления на регистр (`ka`, `sr_cyr`,
+   `sr_lat`; `SCRIPT_GROUPS` в `alphabet.py`). Пример: `lang: {sr:sr_cyr: 0.475, sr:sr_lat: 0.475,
+   none: 0.05}` задаёт долю кириллицы/латиницы сербских строк через существующий механизм квот --
+   отдельный конфиг на каждую письменность не нужен. Обычный и псевдоключ одного языка одновременно
+   использовать нельзя. Harvested-строки раскладываются по определённой письменности
+   (`features.detect_script`: только решающие символы); строка без решающих символов своего базового
+   языка отбраковывается как out_of_range, а не угадывается в бин.
+3. **Источники слов.** `balancer.words_source` сопоставляет каждому языку из `lang` взвешенный пул
+   источников: `- {path: ..., weight: ...}` (файл слов или glob-путь, относительный от каталога
+   запуска) и/или `- {faker: <локаль>, weight: ...}` (уже установленная локаль Faker, ничего
+   скачивать не нужно); необязательный `script:` помечает файловый источник под псевдоключи
+   `<язык>:<скрипт>` (файлы без метки -- общий fallback). Сэмплирование пропорционально весам и
+   детерминировано под seed; слова дедуплицируются между источниками языка. Языки без записей
+   сохраняют встроенное поведение (Faker для ru/en). Отсутствующий/непрочитанный файл или
+   недоступная локаль честно деградируют с предупреждением (фаза 2 пропускает такие строки).
+   Старый `balancer.words_file` продолжает работать (один путь на язык, вес 1.0), но выдаёт
+   `DeprecationWarning`; переносите его в `words_source`. Резервы редких букв (`_RARE_WORDS`) и
+   списки коротких слов остаются приоритетным примером для ru/en; остальные языки выводят их из
+   собственных словарей, поэтому новый язык не требует правок кода.
+4. **Шрифты.** Добавьте в `balancer.fonts` семейства, рисующие письменность (или полагайтесь на
+   `balancer.allow_any_font` / `BALANCER_ALLOW_ANY_FONT` для harvested-строк из реальных PDF);
+   шрифты, не способные нарисовать большую часть требуемых строк, отсеиваются до старта прогона.
+
+Рабочие примеры смеси: `config.ka.yaml` (`lang: {ka: 0.7, en: 0.3}`, грузинские слова из вики-файла,
+английский через установленный Faker `en_US`) и `config.sr.yaml` (доли кириллицы/латиницы через
+псевдоключи, `data/words/sr_lat_words.txt` + `sr_cyr_words.txt` с весами, вики-список -- fallback
+без метки). Объединение нескольких языков в один датасет -- это сборка одного конфига с несколькими
+языковыми ключами над одним алфавит-файлом. **Не реализовано (развитие):** смешанные строки --
+латинская вставка внутри одной грузинской/сербской строки остаётся моноязычной по замыслу (харвест
+даёт такие строки естественно); сделать квоты и бины длины awareness к смешению письменностей
+внутри строки -- отдельная задача.

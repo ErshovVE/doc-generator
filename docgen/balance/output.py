@@ -24,7 +24,7 @@ import dataclasses
 import json
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Self
@@ -118,17 +118,19 @@ def _split_dataset_line(line: str) -> tuple[str, str]:
     return path, split_crop_size(rest)[0]
 
 
-def meta_features(record: dict) -> LineFeatures:
+def meta_features(record: dict, allowed: Iterable[str] | None = None) -> LineFeatures:
     """Признаки строки прошлого запуска: текстовые пересчитываются из самого
     текста (так у старых строк появляются и оси, добавленные позже, --
-    например знаки препинания), оформление -- из записи."""
+    например знаки препинания), оформление -- из записи. allowed -- языки прогона
+    для контекстной детекции языка (base_languages по ключам balancer.lang)."""
     return dataclasses.replace(
-        text_features(record["text"]), font=record.get("font"), size=record.get("size"), style=record.get("style"),
+        text_features(record["text"], allowed), font=record.get("font"), size=record.get("size"),
+        style=record.get("style"),
     )
 
 
-def _text_only_record(path: str, text: str) -> dict:
-    f = text_features(text)
+def _text_only_record(path: str, text: str, allowed: Iterable[str] | None = None) -> dict:
+    f = text_features(text, allowed)
     return {
         "path": path, "text": text, "font": None, "pdf_font": None, "size": None, "style": None,
         "length": f.length, "lang": f.lang, "number_digits": list(f.number_digits),
@@ -140,9 +142,13 @@ class DatasetWriter:
     """Дописывает строки в датасет; повторное открытие продолжает нумерацию."""
 
     def __init__(self, out_dir: Path, workers: int = 0, checkpoint: Checkpoint | None = None,
-                 length_bin: int = 10, append_crop_size: bool = False):
+                 length_bin: int = 10, append_crop_size: bool = False,
+                 allowed: Iterable[str] | None = None):
         self.out_dir = out_dir
         self.append_crop_size = append_crop_size
+        # Языки прогона для восстановленных из датасета строк без meta (_reconcile,
+        # meta_records): контекстная детекция языка тем же правилам, что у прогона.
+        self.allowed = allowed
         self.dataset_path = out_dir / "dataset.tsv"
         self.meta_path = out_dir / "meta.jsonl"
         self.harvested_path = out_dir / "harvested.txt"
@@ -199,7 +205,8 @@ class DatasetWriter:
         n_meta = _count_lines(self.meta_path, self._base_meta)
         if n_dataset > n_meta:
             with open(self.meta_path, "a", encoding="utf-8", newline="\n") as f:
-                f.writelines(json.dumps(_text_only_record(*_split_dataset_line(line)), ensure_ascii=False) + "\n" for line in _read_lines(self.dataset_path, self._base_dataset)[n_meta:])
+                f.writelines(json.dumps(_text_only_record(*_split_dataset_line(line), self.allowed), ensure_ascii=False)
+                             + "\n" for line in _read_lines(self.dataset_path, self._base_dataset)[n_meta:])
         elif n_meta > n_dataset:
             with open(self.dataset_path, "a", encoding="utf-8", newline="\n") as f:
                 for line in _read_lines(self.meta_path, self._base_meta)[n_dataset:]:
@@ -219,7 +226,7 @@ class DatasetWriter:
                 yield json.loads(line)
             except json.JSONDecodeError:
                 if paired is not None:
-                    yield _text_only_record(*_split_dataset_line(paired))
+                    yield _text_only_record(*_split_dataset_line(paired), self.allowed)
 
     def position(self) -> tuple[int, int, int, str, str]:
         """(строк, байт dataset.tsv, байт meta.jsonl, хвосты) по записанному и сброшенному:

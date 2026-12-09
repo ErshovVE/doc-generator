@@ -29,6 +29,11 @@ SR_LAT = "čćšžđ"  # сербская латиница (гаица) свер
 DIGITS = "0123456789"
 PUNCT = ".,!\"№;%:?()-=@#$_+/\\^&«»*'{}[]±<>~°—"  # 36 знаков словаря модели
 GROUP_ORDER = ("ru_lower", "ru_upper", "en_lower", "en_upper", "ka", "sr_cyr", "sr_lat", "digits", "punct", "other")
+# Письменности (скрипты) -- группы алфавита, не делящиеся на строчные/заглавные:
+# их можно использовать как суффикс псевдоключа языка "<язык>:<скрипт>" в
+# balancer.lang (вариант A плана multialphabet-generation). Выводится из GROUP_ORDER,
+# поэтому новая группа письменности в алфавите сразу становится допустимым скриптом.
+SCRIPT_GROUPS = tuple(g for g in GROUP_ORDER if not g.endswith(("_lower", "_upper")) and g not in ("digits", "punct", "other"))
 CAPS_ONLY_UPPER = "ЪЫЬ"  # с этих букв слова не начинаются -- заглавными они бывают только в КАПСЕ
 
 

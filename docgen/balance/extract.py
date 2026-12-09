@@ -14,7 +14,7 @@ import re
 import sys
 import traceback
 from collections import Counter, deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import Executor, ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -175,8 +175,10 @@ def _degraded(image: np.ndarray, degrade: DegradeTarget | None, rng: random.Rand
 
 def page_candidates(
     page, page_index: int, pdf_extract: ModuleType, families: Sequence[str], rng: random.Random,
-    rejected: Counter, degrade: DegradeTarget | None = None,
+    rejected: Counter, degrade: DegradeTarget | None = None, allowed: Iterable[str] | None = None,
 ) -> list[Candidate]:
+    """allowed -- языки прогона (base_languages по ключам balancer.lang) для
+    контекстной детекции языка строк; None -- слепое прежнее поведение."""
     image = pdf_extract.render_page(page, dpi=RENDER_DPI)
     height, width = image.shape[:2]
     noisy = _degraded(image, degrade, rng, rejected)
@@ -200,7 +202,7 @@ def page_candidates(
                 rejected["degrade_illegible_kept_clean"] += 1  # строка не отброшена: берётся чистый кроп
         style = line.style
         features = with_style(
-            text_features(text), style.font_name, style.font_size, style.bold, style.italic, families
+            text_features(text, allowed), style.font_name, style.font_size, style.bold, style.italic, families
         )
         candidates.append(Candidate(text, features, style.font_name, crop, page_index, degraded))
     return candidates
@@ -208,7 +210,7 @@ def page_candidates(
 
 def pdf_candidates(
     pdf_path: Path, pdf_extract: ModuleType, families: Sequence[str], rng: random.Random, rejected: Counter,
-    degrade: DegradeTarget | None = None,
+    degrade: DegradeTarget | None = None, allowed: Iterable[str] | None = None,
 ) -> Iterator[Candidate]:
     """Кандидаты по страницам, лениво: в памяти одна отрендеренная страница."""
     import pypdfium2 as pdfium
@@ -218,7 +220,7 @@ def pdf_candidates(
         for index in range(len(pdf)):
             page = pdf[index]
             try:
-                yield from page_candidates(page, index, pdf_extract, families, rng, rejected, degrade)
+                yield from page_candidates(page, index, pdf_extract, families, rng, rejected, degrade, allowed)
             finally:
                 page.close()
     finally:
@@ -241,7 +243,8 @@ def _worker_init(root: str) -> None:
 
 
 def _page_job(pdf_path: str, index: int, families: Sequence[str], seed: int,
-              degrade: DegradeTarget | None = None) -> tuple[list[Candidate], Counter]:
+              degrade: DegradeTarget | None = None,
+              allowed: Iterable[str] | None = None) -> tuple[list[Candidate], Counter]:
     global _worker_pdf
     import pypdfium2 as pdfium
 
@@ -252,7 +255,7 @@ def _page_job(pdf_path: str, index: int, families: Sequence[str], seed: int,
     rejected: Counter = Counter()
     page = _worker_pdf[1][index]
     try:
-        return (page_candidates(page, index, _worker_module, families, random.Random(seed), rejected, degrade),
+        return (page_candidates(page, index, _worker_module, families, random.Random(seed), rejected, degrade, allowed),
                 rejected)
     finally:
         page.close()
@@ -266,7 +269,7 @@ def make_pool(workers: int, root: str) -> Executor:
 
 def pdf_candidates_parallel(
     pdf_path: Path, pool: Executor, families: Sequence[str], base_seed: int, rejected: Counter, window: int = 4,
-    degrade: DegradeTarget | None = None,
+    degrade: DegradeTarget | None = None, allowed: Iterable[str] | None = None,
 ) -> Iterator[Candidate]:
     """Те же кандидаты, что pdf_candidates, в том же порядке; страницы разбирают процессы пула.
     Вперёд отправляется не больше `window` страниц -- в памяти кропы только этих страниц."""
@@ -283,7 +286,7 @@ def pdf_candidates_parallel(
         while next_page < n_pages or queue:
             while next_page < n_pages and len(queue) < max(1, window):
                 queue.append(pool.submit(_page_job, str(pdf_path), next_page, list(families), base_seed + next_page,
-                                         degrade))
+                                         degrade, allowed))
                 next_page += 1
             candidates, page_rejected = queue.popleft().result()
             rejected.update(page_rejected)

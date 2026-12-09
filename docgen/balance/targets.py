@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .config import LANG_KEYS, STYLE_KEYS, BalancerConfig, LengthTarget, SizeTarget
 from .features import LineFeatures
@@ -104,6 +104,10 @@ class Targets:
     size_step: float
     length_bin: int
     length_range: tuple[int, int]
+    # База псевдоключей balancer.lang ("<язык>:<скрипт>") -> её псевдобины оси lang.
+    # locate() раскладывает строки по этим бинам по письменности (LineFeatures.script);
+    # у конфигов без псевдоключей словарь пуст и поведение не меняется.
+    lang_aliases: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def locate(self, features: LineFeatures) -> Located:
         """Признаки -> индексы бинов по каждой оси: [] -- признак неизвестен
@@ -119,13 +123,24 @@ class Targets:
             else one("length", length_label(features.length, self.length_bin, lo, hi))
         )
         underline = None if features.underline is None else YES_NO[0 if features.underline else 1]
+        lang_label = features.lang
+        if lang_label not in axes["lang"].bins and lang_label in self.lang_aliases:
+            # Ось с псевдоключами "<язык>:<скрипт>": detect_lang даёт базовый язык ("sr"),
+            # а бин -- скрипт. Решающие символы текста (features.script) выбирают бин;
+            # строка без решающих символов уходит в первый псевдобин языка: общие буквы
+            # не доказывают конкретную письменность. Для sr-only конфигов туда попадает и
+            # чистая кириллица без specials -- detect_lang с allowed разрешает её как sr
+            # (контекстный кириллический фолбэк), и выбор первого псевдобина остаётся
+            # честной разметкой неразличимого текста.
+            scripted = f"{lang_label}:{features.script}" if features.script else None
+            lang_label = scripted if scripted in axes["lang"].bins else self.lang_aliases[lang_label][0]
         return {
             "font": one("font", features.font),
             "size": [] if features.size is None else one("size", size_label(features.size, self.size_step)),
             "style": one("style", features.style),
             "underline": one("underline", underline),
             "length": length,
-            "lang": one("lang", features.lang),
+            "lang": one("lang", lang_label),
             "has_number": one("has_number", YES_NO[0 if features.has_number else 1]),
             "number_digits": [axes["number_digits"].index(str(d)) for d in features.number_digits],
             "has_punct": one("has_punct", YES_NO[0 if features.has_punct else 1]),
@@ -141,16 +156,21 @@ class Targets:
 def build_targets(cfg: BalancerConfig) -> Targets:
     digits_lo, digits_hi = cfg.numbers.digits_range
     digits = [str(d) for d in range(digits_lo, digits_hi + 1)]
+    # Ось lang: обычные ключи в порядке LANG_KEYS, затем псевдоключи "<язык>:<скрипт>"
+    # (подмножество LANG_KEYS; ru/en-конфиги дают те же бины, что и раньше).
+    lang_bins = tuple(k for k in LANG_KEYS if k in cfg.lang) + tuple(sorted(k for k in cfg.lang if ":" in k))
+    lang_alias_lists: dict[str, list[str]] = {}
+    for key in lang_bins:
+        if ":" in key:
+            base, _, _ = key.partition(":")
+            lang_alias_lists.setdefault(base, []).append(key)
     axes = {
         "font": Axis("font", tuple(cfg.fonts), _normalized([1.0] * len(cfg.fonts))),
         "size": _size_axis(cfg.size),
         "style": Axis("style", STYLE_KEYS, tuple(cfg.style[k] for k in STYLE_KEYS)),
         "underline": Axis("underline", YES_NO, (cfg.underline, 1.0 - cfg.underline)),
         "length": _length_axis(cfg.length),
-        # Ось lang: только ключи, заданные в конфиге (подмножество LANG_KEYS);
-        # ru/en-конфиги дают те же бины, что и раньше.
-        "lang": Axis("lang", tuple(k for k in LANG_KEYS if k in cfg.lang),
-                     tuple(cfg.lang[k] for k in LANG_KEYS if k in cfg.lang)),
+        "lang": Axis("lang", lang_bins, tuple(cfg.lang[k] for k in lang_bins)),
         "has_number": Axis("has_number", YES_NO, (cfg.numbers.line_share, 1.0 - cfg.numbers.line_share)),
         "number_digits": Axis(
             "number_digits", tuple(digits), _normalized([1.0] * len(digits)),
@@ -167,4 +187,5 @@ def build_targets(cfg: BalancerConfig) -> Targets:
         size_step=cfg.size.step,
         length_bin=cfg.length.bin,
         length_range=tuple(cfg.length.range),
+        lang_aliases={base: tuple(labels) for base, labels in lang_alias_lists.items()},
     )

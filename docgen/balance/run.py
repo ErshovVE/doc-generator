@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import math
 import random
+import sys
 from collections import Counter
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
@@ -27,11 +28,12 @@ from .checkpoint import Checkpoint, load_checkpoint, save_checkpoint
 from .config import BalancerConfig
 from .extract import make_pool, ocr_markup_root, pdf_candidates, pdf_candidates_parallel
 from .feasibility import feasibility_mask
+from .features import base_languages
 from .fonts import FontInfo, phase1_fonts, styles_of
 from .html_report import write_html
 from .line_pages import build_line_docs
 from .line_plan import TextPolicy, plan_specs
-from .line_text import TextSource, make_text
+from .line_text import FAKER_LANGUAGES, TextSource, make_text, no_word_source_error
 from .output import DatasetWriter, meta_features
 from .planner import generation_shares, plan_joint, required_lines
 from .reference import load_reference
@@ -100,7 +102,15 @@ class Run:
 
 
 def log(message: str) -> None:
-    print(f"balancer: {message}", flush=True)
+    """Печать в консоль; на консолях с не-UTF-8 кодовой страницей (cp1251, cp866)
+    печатаемые символы заменяются вместо падения прогона -- тот же подход, что в
+    style.summarize: не-ASCII не должна убивать прогон."""
+    line = f"balancer: {message}"
+    try:
+        print(line, flush=True)
+    except UnicodeEncodeError:
+        encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+        print(line.encode(encoding, "replace").decode(encoding, "replace"), flush=True)
 
 
 def source_id(path: Path) -> str:
@@ -142,13 +152,15 @@ def rejections(run: Run) -> dict:
 def _candidates(run: Run, pdf: Path):
     """Кандидаты PDF по страницам: в процессах пула (--parallel > 1) или здесь же.
     Порядок и состав те же; отличаются только случайные поля кропа."""
+    allowed = base_languages(run.cfg.lang)  # языки прогона для контекстной детекции языка строк
     if run.parallel > 1 and run.pdf_extract is not None:
         if run.pool is None:
             run.pool = make_pool(run.parallel, ocr_markup_root())
         yield from pdf_candidates_parallel(pdf, run.pool, run.cfg.fonts, run.rng.getrandbits(32), run.rejected,
-                                           window=2 * run.parallel, degrade=run.cfg.degrade)
+                                           window=2 * run.parallel, degrade=run.cfg.degrade, allowed=allowed)
     else:
-        yield from pdf_candidates(pdf, run.pdf_extract, run.cfg.fonts, run.rng, run.rejected, run.cfg.degrade)
+        yield from pdf_candidates(pdf, run.pdf_extract, run.cfg.fonts, run.rng, run.rejected, run.cfg.degrade,
+                                  allowed=allowed)
 
 
 def _harvest_pdf(run: Run, pdf: Path, phase: int, batch: int, source: str) -> tuple[int, int]:
@@ -213,6 +225,10 @@ def harvest(run: Run, pdfs: list[Path], phase: int, batch: int) -> tuple[int, in
                 + run.progress.line(run.selector.generated.n_lines))
         if run.selector.done:
             break
+    reasons = rejections(run)
+    if reasons:
+        top = sorted(reasons.items(), key=lambda kv: -kv[1])[:5]
+        log("harvest rejections so far: " + ", ".join(f"{reason} x{n}" for reason, n in top))
     return extracted, accepted
 
 
@@ -394,6 +410,12 @@ def phase2_texts(run: Run, n: int, rng: random.Random, source: TextSource) -> li
         deficits=CharStats(total.chars).deficits(run.alphabet, alphabet.char_floor * CHAR_FLOOR_MARGIN),
     )
     specs = plan_specs(run.selector, run.targets, run.mask(), n, run.cfg.underline, rng, policy)
+    missing = {spec.lang for spec in specs if spec.lang != "none" and spec.lang not in source}
+    if missing:
+        skipped = sum(1 for spec in specs if spec.lang in missing)
+        log("WARNING: " + "; ".join(str(no_word_source_error(lang)) for lang in sorted(missing))
+            + f" -- skipping {skipped} specs")
+        specs = [spec for spec in specs if spec.lang not in missing]
     remaining = run.selector.remaining("number_digits")
     digit_shares = [r / sum(remaining) if sum(remaining) else 1.0 for r in remaining]
     lines = []
@@ -449,7 +471,7 @@ def phase2_loop(run: Run) -> None:
         n = math.ceil(min(sum(run.selector.remaining("length")), per_batch) * PHASE2_OVERSAMPLE)
         watch = Stopwatch()
         with watch.stage("generate"):
-            lines = phase2_texts(run, n, rng, TextSource(seed))
+            lines = phase2_texts(run, n, rng, TextSource(seed, run.cfg.words_file, run.cfg.words_source, warn=log))
             docx, skipped, deferred = build_line_docs(
                 lines, batch_dir(run.out_dir, batch) / "docx", batch, run.cfg.max_page,
                 run.app.style.paragraph.color_palette, rng, run.cfg.pages_per_batch)
@@ -494,7 +516,15 @@ def generate(run: Run) -> None:
     if not run.soffice:
         log("STOP - LibreOffice (soffice) not found: run inside the Docker image (docs/BALANCER.md)")
         return
-    if starting_phase(run) == 1 and not phase1_loop(run):
+    # Фаза 1 генерирует fake-контент через Faker: языка без локали Faker в ней
+    # участвовать не может (ka_GE.words() отдаёт латинский filler -- все строки
+    # ушли бы в out_of_alphabet; sr_RS не существует -- LocaleError при конструкторе).
+    # Для чисто ka/sr-конфигов фаза 1 пропускается: строки берутся из balancer.sources,
+    # фаза 2 синтезирует их из words_file.
+    if not any(lang in FAKER_LANGUAGES for lang in run.cfg.lang):
+        log(f"phase 1 skipped: balancer.lang has no language with a Faker word source "
+            f"({', '.join(sorted(run.cfg.lang))}); going to phase 2")
+    elif starting_phase(run) == 1 and not phase1_loop(run):
         return
     phase2_loop(run)
 
@@ -503,18 +533,19 @@ def restore_generated(run: Run) -> None:
     """Принятые строки прошлых запусков -- в счётчики: из снапшота плюс хвост
     meta.jsonl после него, а без снапшота -- чтением всего meta.jsonl."""
     n_bins = len(run.targets.axes["length"].bins)
+    allowed = base_languages(run.cfg.lang)
     checkpoint = run.writer.checkpoint
     if checkpoint:
         run.selector.generated = checkpoint.state.copy()
         run.length_phase = {phase: list(counts) for phase, counts in checkpoint.length_by_phase.items()}
     for record in run.writer.meta_records(tail_only=bool(checkpoint)):
-        located = run.targets.locate(meta_features(record))
+        located = run.targets.locate(meta_features(record, allowed))
         run.selector.restore(located)
         count_chars(run.selector.generated, record["text"])
         add_length(run.length_phase, "restored" if record.get("phase") is None else str(record["phase"]),
                    located["length"], n_bins)
     if checkpoint:  # шрифт x стиль в снапшоте нет -- по всему meta.jsonl
-        run.selector.recount_pairs(run.targets.locate(meta_features(record))
+        run.selector.recount_pairs(run.targets.locate(meta_features(record, allowed))
                                    for record in run.writer.meta_records())
     run.progress = Progress(run.cfg.n_lines, run.selector.generated.n_lines)
     if run.selector.generated.n_lines:
@@ -525,7 +556,7 @@ def restore_generated(run: Run) -> None:
 def load_start(cfg: BalancerConfig, targets: Targets) -> BalanceState:
     if not cfg.reference:
         return BalanceState.empty(targets)
-    reference = load_reference(Path(cfg.reference), targets)
+    reference = load_reference(Path(cfg.reference), targets, allowed=base_languages(cfg.lang))
     known = [name for name in targets.axes if reference.known(name)]
     log(f"reference={cfg.reference} (N0={reference.n_lines} lines; known axes: {', '.join(known)})")
     return reference
@@ -536,10 +567,11 @@ def make_run(cfg: BalancerConfig, app: AppConfig, targets: Targets, reference: B
              fonts: dict[str, FontInfo] | None = None) -> Run:
     out_dir = Path(cfg.output_dir)
     writer = DatasetWriter(out_dir, checkpoint=load_checkpoint(out_dir, targets) if use_snapshot else None,
-                           length_bin=cfg.length.bin, append_crop_size=cfg.append_crop_size)
+                           length_bin=cfg.length.bin, append_crop_size=cfg.append_crop_size,
+                           allowed=base_languages(cfg.lang))
     mask = feasibility_mask(targets, cfg.max_page, styles=styles_of(fonts) if fonts else None)
     plan = plan_joint(generation_shares(reference, targets, cfg.n_lines), targets, mask)
     selector = Selector(targets, reference, cfg.n_lines, cfg.tolerance_pp,
-                        font_style_plan=plan.joint.sum(axis=(2, 3)))
+                        font_style_plan=plan.joint.sum(axis=(2, 3)), allow_any_font=cfg.allow_any_font)
     return Run(cfg, app, targets, reference, selector, writer, pdf_extract, find_soffice(), parallel, seed,
                random.Random(seed), alphabet=load_alphabet(cfg.alphabet.file), fonts=dict(fonts or {}))

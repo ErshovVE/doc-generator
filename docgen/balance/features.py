@@ -13,6 +13,7 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from .alphabet import EN_LOWER, KA, RU_LOWER, SR_CYR, SR_LAT
 from .roman import ROMAN_WORD
 
 _DOT_RUN = re.compile(r"\.{2,}")
@@ -20,6 +21,68 @@ _DOT_RUN = re.compile(r"\.{2,}")
 CYRILLIC = re.compile(r"[а-яёА-ЯЁ]")
 
 _LATIN = re.compile(r"[A-Za-z]")
+# Сербские specials сверх русской кириллицы и сверх английской латиницы (гайица);
+# наборы символов -- из alphabet.py (единый источник).
+_SR_SPECIAL = re.compile("[" + re.escape(SR_CYR + SR_CYR.upper() + SR_LAT + SR_LAT.upper()) + "]")
+# Грузинская мхедрули -- только буквы алфавита модели (data/alphabets/ka.txt, U+10D0-U+10F0).
+# Хуцури (U+1B00-U+1BFF), Мтаврули (U+10A0-U+10C5) и прочие грузинские блоки намеренно
+# не включены: ka.txt этих символов не содержит, а строки с ними и так отсекаются
+# как out_of_alphabet.
+_GEORGIAN = re.compile("[" + re.escape(KA) + "]")
+# Решающие признаки письменности внутри сербского: гайица (латиница с диакритикой)
+# против сербской кириллицы сверх русской. Для detect_script.
+_SR_LATIN_SPECIALS = re.compile("[" + re.escape(SR_LAT + SR_LAT.upper()) + "]")
+_SR_CYRILLIC_SPECIALS = re.compile("[" + re.escape(SR_CYR + SR_CYR.upper()) + "]")
+# Буквы каждой письменности для псевдоключей "<язык>:<скрипт>" (lang_script).
+_SCRIPT_LETTERS = {
+    "ka": KA,
+    "sr_cyr": SR_CYR + SR_CYR.upper(),
+    "sr_lat": SR_LAT + SR_LAT.upper(),
+}
+# Буквы каждого языка (для подбора редких символов в line_plan._boosts): ru -- русская
+# кириллица, en -- английская латиница, ka -- мхедрули, sr -- любая кириллица и латиница
+# (сербские строки содержат и общие буквы).
+_LANG_SCRIPT = {
+    "ru": CYRILLIC,
+    "en": _LATIN,
+    "ka": _GEORGIAN,
+    "sr": re.compile("[" + re.escape(RU_LOWER + RU_LOWER.upper() + SR_CYR + SR_CYR.upper()
+                                    + EN_LOWER + EN_LOWER.upper() + SR_LAT + SR_LAT.upper()) + "]"),
+}
+
+
+def lang_script(lang: str) -> re.Pattern:
+    """Регэксп букв языка; неизвестный язык -- ни один символ не подходит.
+    Псевдоключ "<язык>:<скрипт>" (balancer.lang, вариант A) даёт буквы только своей
+    письменности: редкие символы строки sr:sr_lat ищутся среди гайицы, не среди
+    всей латиницы."""
+    if ":" in lang:
+        _, _, script = lang.partition(":")
+        chars = _SCRIPT_LETTERS.get(script)
+        return re.compile("[" + re.escape(chars) + "]") if chars else re.compile("(?!)")
+    return _LANG_SCRIPT.get(lang, re.compile("(?!)"))
+
+
+def detect_script(text: str) -> str | None:
+    """Письменность по решающим символам: мхедрули -> ka, гайица -> sr_lat,
+    сербская кириллица сверх русской -> sr_cyr; None -- решающих символов нет
+    (общие буквы не относят строку ни к одной частной письменности). Используется
+    targets.locate для раскладки строк по псевдобинам langs вида "sr:sr_lat"."""
+    if _GEORGIAN.search(text):
+        return "ka"
+    if _SR_LATIN_SPECIALS.search(text):
+        return "sr_lat"
+    if _SR_CYRILLIC_SPECIALS.search(text):
+        return "sr_cyr"
+    return None
+
+
+def base_languages(lang_keys: Iterable[str]) -> frozenset[str]:
+    """Языки прогона из ключей balancer.lang: псевдоключ "<язык>:<скрипт>" режется
+    до базы ({"sr:sr_cyr", "sr:sr_lat"} -> {"sr"}), обычный ключ остаётся как есть."""
+    return frozenset(key.partition(":")[0] for key in lang_keys)
+
+
 # Число -- группа цифр, не соприкасающаяся с буквами и цифрами: в
 # "12.05.2024" три числа, в "A4", "3D", "12A" -- ни одного.
 _NUMBER = re.compile(r"(?<![^\W_])\d+(?![^\W_])")
@@ -36,13 +99,14 @@ _NON_ALNUM = re.compile(r"[^0-9a-z]")
 @dataclass(frozen=True)
 class LineFeatures:
     length: int
-    lang: str  # ru | en | none
+    lang: str  # ru | en | ka | sr | none
     number_digits: tuple[int, ...]  # длина каждого числа в строке
     font: str | None = None  # семейство из balancer.fonts
     size: float | None = None  # кегль в пунктах
     style: str | None = None  # regular | italic | bold | bold_italic
     underline: bool | None = None
     punct_marks: tuple[str, ...] = ()  # каждый знак препинания/символ (P*, S*) по вхождениям
+    script: str | None = None  # письменность по решающим символам (detect_script): ka/sr_cyr/sr_lat/None
 
     @property
     def has_number(self) -> bool:
@@ -53,28 +117,51 @@ class LineFeatures:
         return bool(self.punct_marks)
 
 
-def detect_lang(text: str) -> str:
-    """ru/en по большинству букв (при равенстве -- ru); none -- букв нет.
+def detect_lang(text: str, allowed: Iterable[str] | None = None) -> str:
+    """ru/en/ka/sr по большинству букв (при равенстве -- ru); none -- букв нет.
+    Грузинский блок (мхедрули) и сербские specials (ђ ј љ њ ћ џ, гайица č ć š ž đ) --
+    решающие признаки: строка с ними относится к ka/sr соответственно (иначе сербский
+    текст уходил бы в ru/en, а грузинский -- в none).
     Римские числа (III, XX) рядом с другими буквами -- не буквы: «глава III»
-    -- русская строка; строка только из них («MIX», «III») -- латиница."""
+    -- русская строка; строка только из них («MIX», «III») -- латиница.
+
+    allowed -- языки прогона (base_languages по ключам balancer.lang); меняет только
+    кириллический фолбэк: чистая кириллица без specials неразличима по одному тексту
+    между ru и sr, поэтому при allowed без "ru" но c "sr" она относится к sr (иначе
+    настоящий сербский текст вроде «БЕОГРАД СКУПШТИНА» терялся бы в ru и отбраковывался
+    в sr-конфиге как out_of_range). При "ru" в allowed или без allowed поведение
+    прежнее (равенство -> ru); если ни ru, ни sr не разрешены -- честная деградация к
+    прежнему правилу. Латиница контекстом НЕ разрешается: простая сербская латиница
+    без диакритики остаётся неразличимой (en или вне квот)."""
+    if allowed is not None:
+        allowed = frozenset(allowed)
     without_roman = ROMAN_WORD.sub("", text)
     if CYRILLIC.search(without_roman) or _LATIN.search(without_roman):
         text = without_roman  # «глава III» -- ru; строка из одних «MIX»/«III» -- считаем как есть
+    if _GEORGIAN.search(text):
+        return "ka"
+    if _SR_SPECIAL.search(text):
+        return "sr"
     cyrillic = len(CYRILLIC.findall(text))
     latin = len(_LATIN.findall(text))
     if cyrillic == 0 and latin == 0:
         return "none"
+    if cyrillic >= latin and allowed is not None and "ru" not in allowed and "sr" in allowed:
+        return "sr"
     return "ru" if cyrillic >= latin else "en"
 
 
-def text_features(text: str) -> LineFeatures:
+def text_features(text: str, allowed: Iterable[str] | None = None) -> LineFeatures:
+    """Признаки текста; allowed -- языки прогона для контекстного кириллического
+    фолбэка detect_lang (None -- слепое прежнее поведение)."""
     return LineFeatures(
         length=len(text),
-        lang=detect_lang(text),
+        lang=detect_lang(text, allowed),
         number_digits=tuple(len(m) for m in _NUMBER.findall(text)),
         # многоточие (две и более точки подряд) в знаки не входит: оно не точка, и квота точки (15 %) не должна
         # решать, сколько строк с «...» попадёт в датасет -- их доля задаётся отдельно (punctuation.ellipsis_share)
         punct_marks=tuple(ch for ch in _DOT_RUN.sub("", text) if unicodedata.category(ch)[0] in "PS"),
+        script=detect_script(text),
     )
 
 

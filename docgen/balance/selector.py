@@ -33,6 +33,8 @@ from .targets import Located, Targets
 
 # Без этих признаков строка не годится: их нет у текста без PDF-оформления
 # или шрифт не из списка (подмена/символьный шрифт LibreOffice).
+# Исключение -- balancer.allow_any_font: harvested-строки из реальных PDF
+# проходят без этих осей (шрифт вне balancer.fonts не отбраковывается).
 REQUIRED_AXES = ("font", "size", "style")
 # Оси, где у каждой строки ровно одно значение: пока хоть у одной квота
 # исчерпана целиком, больше ни одной строки принять нельзя.
@@ -54,11 +56,12 @@ def apportion(shares: Sequence[float], total: int) -> list[int]:
 
 class Selector:
     def __init__(self, targets: Targets, reference: BalanceState, n_lines: int, tolerance_pp: float = 1.0,
-                 font_style_plan: np.ndarray | None = None):
+                 font_style_plan: np.ndarray | None = None, allow_any_font: bool = False):
         self.targets = targets
         self.reference = reference
         self.n_lines = n_lines
         self.tolerance_pp = tolerance_pp
+        self.allow_any_font = allow_any_font
         self.generated = BalanceState.empty(targets)
         self.rejections: Counter = Counter()
         self.blocked_by: Counter = Counter()  # ось, чья квота отказала строке
@@ -143,8 +146,12 @@ class Selector:
     def offer(self, located: Located) -> bool:
         """Принять строку, если она закрывает дефицит; иначе запомнить причину отказа."""
         if any(not located[axis] for axis in REQUIRED_AXES):
-            self.rejections["unknown"] += 1
-            return False
+            if not self.allow_any_font:
+                self.rejections["unknown"] += 1
+                return False
+            # allow_any_font: harvested-строка с неизвестным шрифтом/оформлением проходит
+            # дальше -- пустые оси просто не участвуют в квотах и совместной квоте
+            # шрифт x стиль; диапазоны, квоты длины/языка/чисел и out_of_alphabet сохранены.
         if not self.targets.in_range(located):
             self.rejections["out_of_range"] += 1
             return False
