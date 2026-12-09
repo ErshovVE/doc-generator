@@ -2,6 +2,7 @@
     python -m docgen.balance --config config.yaml
     python -m docgen.balance --config config.yaml --source out/recon --parallel 4 --seed 7
     python -m docgen.balance --config config.yaml --dry-run      # только расчёт до старта
+    python -m docgen.balance --config config.yaml --source <папка PDF> --harvest-only  # ноль генерации
 
 Секция `balancer:` в config.yaml, план -- docs/BALANCER.md. Нужен
 LibreOffice (конвертация docx -> PDF) и репозиторий ocr_markup рядом
@@ -64,6 +65,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plain", type=_positive_int, default=None, metavar="N",
                         help="простой режим: сгенерировать ровно N строк «как получится» -- без гейта "
                              "достижимости и квот (переопределяет balancer.n_lines); тот же код генерации")
+    parser.add_argument("--harvest-only", action="store_true",
+                        help="режим HARVEST: принять строки из существующих источников (--source), НОЛЬ генерации; "
+                             "пропускает проверку плана и generate(), итог пишется в balance_report как обычно")
     args = parser.parse_args(argv)
 
     cfg = load_balancer_config(args.config)
@@ -93,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     reference = load_start(cfg, targets)
     if args.plain is not None:
         log(f"plain mode: ровно {args.plain} строк, без гейта достижимости и квот")
+    elif args.harvest_only:
+        log("harvest-only: строки существующих источников, проверка плана и генерация пропускаются")
     elif not check_plan(cfg, targets, reference, fonts):
         return 2
     if args.dry_run:
@@ -112,7 +118,8 @@ def main(argv: list[str] | None = None) -> int:
         lines_before = run.selector.generated.n_lines
         if not args.report_only and not run.selector.done:
             ingest_existing(run)
-            generate(run)
+            if not args.harvest_only:
+                generate(run)
     finally:
         try:
             run.writer.close()  # незавершённый PDF откатывается до записи состояния
@@ -128,7 +135,11 @@ def main(argv: list[str] | None = None) -> int:
     timing = timing_report(run.out_dir, None if args.report_only else elapsed, 0 if args.report_only else added)
     balanced = write_report(run, total, timing)
     append_run(run.out_dir, started, elapsed, lines_before, run.selector.generated.n_lines,
-               "report-only" if args.report_only else "generate")
+               "report-only" if args.report_only else ("harvest-only" if args.harvest_only else "generate"))
+    if args.harvest_only and not args.report_only:
+        log(f"harvest-only: готово, {run.selector.generated.n_lines} строк из источников "
+            f"(гейт баланса не проверялся) -- см. {run.out_dir / 'balance_report.yaml'}")
+        return 0
     log("BALANCED" if balanced else "not balanced yet -- see balance_report.yaml / balance_report.html")
     return 0 if balanced else 1
 

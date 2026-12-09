@@ -32,6 +32,8 @@ python -m docgen.balance --config config.yaml --n-lines 20000 --parallel 4 --see
 | `--n-lines N` | number of lines to generate (overrides `balancer.n_lines`); aborts if below `N_min` |
 | `--out DIR` | `balancer.output_dir` |
 | `--source PATH` | pre-existing `.docx`/PDF file or directory harvested before new generation (repeatable) |
+| `--plain N` | exactly N lines "as they come": no feasibility mask, no quota gate (`Selector(accept_all)`); same generation code ([§17](#17-two-modes-harvest-vs-generate)) |
+| `--harvest-only` | HARVEST mode: ingest existing sources (`--source`, `balancer.sources`) and stop — zero generation, no balance gate ([§17](#17-two-modes-harvest-vs-generate)) |
 | `--parallel N` | worker processes for PDF conversion, `.docx` generation, and page extraction (default `1`) |
 | `--seed S` | deterministic text & batch seeds |
 | `--append-crop-size` | write `path\ttext\tw\th` (crop pixel dimensions, compatible with PaddleOCR `MultiScaleDataSet`) |
@@ -60,6 +62,7 @@ Contents:
 14. [Large-Scale Runs](#14-large-scale-runs)
 15. [Timing and Progress](#15-timing-and-progress)
 16. [Run Results and Known Limitations](#16-run-results-and-known-limitations)
+17. [Two Modes: Harvest vs Generate](#17-two-modes-harvest-vs-generate)
 
 ---
 
@@ -494,3 +497,57 @@ making quotas and length bins aware of intra-line script mixing is a separate ta
 латинская вставка внутри одной грузинской/сербской строки остаётся моноязычной по замыслу (харвест
 даёт такие строки естественно); сделать квоты и бины длины awareness к смешению письменностей
 внутри строки -- отдельная задача.
+
+---
+
+## 17. Two Modes: Harvest vs Generate
+
+The balancer ingests lines through two distinct modes. They differ in input and launch; the code path below candidate extraction is shared.
+
+**GENERATE (default).** Synthetic dataset. Text comes from `words_source` / Faker → DOCX → LibreOffice PDF → the same parsing path (`ocr_markup`). Here "only the text is taken, the image is drawn anew" is the norm: there is no original picture of a line, it is rendered by the generator. This mode fills quota bins according to the config's `balancer.fonts`, sizes and styles.
+
+**HARVEST (`--harvest-only`, or a small `--n-lines` with real sources).** Input is a folder or files of real documents (PDF/DOCX). Output is the genuine crops saved as-is (lossless WebP under `crops/`) plus their own font/size/style recorded into the line features via TextStyle (`ocr_markup/backend/pdf_extract.py`, pypdfium2 — no OCR models involved). Generation never runs; the balance gate is not checked. Verified 2026-12-09 on 5 ka + 4 sr corpus PDFs: ka 1210 lines, sr 1457 lines ingested, exit 0.
+
+### The four pipeline elements
+
+1. **Real PDF → text layer + render.** Pages are rasterized with pypdfium2; the text layer comes from the PDF itself (TextStyle), not from OCR.
+2. **(1А) Font/size/style metadata → quota cells.** Each harvested line carries its real `pdf_font`, `size`, `style`; `targets.locate` places it into a quota cell by those values. A font outside `balancer.fonts` maps to `font=None` and passes only when `allow_any_font` is on (env `BALANCER_ALLOW_ANY_FONT=1`, default off; `config.ka.yaml` enables it because real-world Georgian PDFs use Sylfaen & friends). Consequence in pure harvest: quota bins keyed by config fonts stay empty — expected, not an error.
+3. **+3. Synthetic generation (Faker text and words from sites/wiki) → DOCX → LibreOffice → the same parsing path.** Same candidate features, same selector.
+4. **Image degradation.** Inside the parsing stage, `ocr_markup` `backend/degrade.py` (Augraphy) renders a noisy version of the crop when contrast ≥ `min_contrast`; the degraded crop goes into the dataset, otherwise the clean one (`degraded` flag in `meta.jsonl`).
+
+### `--plain N`
+
+Exactly N lines "as they come": skips the feasibility mask and the quota gate (`Selector(accept_all)`), same generation code. Use it to top up a tail without rebalancing anything.
+
+### History
+
+"Real documents first, then synthetic top-up" exists since the balancer's birth: commit `4707ed3` «balancer phase 1 loop» (2026-09-30); phase 2 `b2307a5` the same day; `ddbb11e` / `9b63838` — targets, quotas, IPF planning.
+
+### Example A — you only need synthetic data
+
+```bash
+# balanced generation per config (quota bins get filled):
+python -m docgen.balance --config config.ka.yaml
+
+# exactly 2000 lines, no balance requirement:
+python -m docgen.balance --config config.ka.yaml --plain 2000
+```
+
+### Example B — you have real PDFs
+
+```bash
+# PowerShell (Linux: export BALANCER_ALLOW_ANY_FONT=1):
+$env:BALANCER_ALLOW_ANY_FONT="1"
+python -m docgen.balance --config config.ka.yaml --harvest-only \
+    --source ../PaddleOCR/ka/documents --out out/harvest_check_ka
+```
+
+Expectations: crops saved as-is (`crops/**/*.webp`, lossless VP8L), real `pdf_font`/`size`/`style` in `meta.jsonl` (`phase=0` rows); lines whose font is outside the config pass thanks to `allow_any_font`; config-font quota bins remain empty. Exit code 0 — the balance gate does not apply. Where to look: `meta.jsonl` per line, `balance_report.yaml` → `rejections:` block (`quota`, `out_of_range`, `out_of_alphabet`, `filler` are candidate-level filters before selection, not errors), `harvested.txt` — the list of ingested source paths.
+
+### Topping up the tail
+
+Harvest returned fewer lines than you need? Add synthesis on top without touching what was collected — run with the same `--out` (state resumes) and `--plain`:
+
+```bash
+python -m docgen.balance --config config.ka.yaml --plain 500 --out out/harvest_check_ka
+```

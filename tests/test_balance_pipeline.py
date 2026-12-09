@@ -510,3 +510,69 @@ def test_old_ocr_markup_without_labels_is_rejected(tmp_path: Path, monkeypatch):
     with pytest.raises(ImportError, match="labels.py"):
         extract._use_ocr_markup_normalization(tmp_path)
 
+
+# --- CLI --harvest-only ---------------------------------------------------------
+
+def _harvest_cli_env(tmp_path: Path, monkeypatch, sources_dir: Path) -> tuple:
+    """Общая обвязка CLI-теста --harvest-only: конфиг с одним источником PDF и
+    заглушки всего, что зависит от установленных шрифтов/LibreOffice/Augraphy.
+    Возвращает (balance_main, generated_calls, exit-проверок не содержит)."""
+    from docgen.balance import __main__ as balance_main
+    from docgen.balance.config import STYLE_KEYS
+    from docgen.balance.fonts import FontInfo
+
+    cfg = BalancerConfig(n_lines=1000, sources=[str(sources_dir)], output_dir=str(tmp_path / "out"),
+                         fonts=["Carlito"], ocr_markup_path=str(OCR_MARKUP))
+    monkeypatch.setattr(balance_main, "load_balancer_config", lambda path: cfg)
+    monkeypatch.setattr(balance_main, "load_config", lambda path: AppConfig())
+    # probe_fonts/skip_sparse зависят от fontconfig хоста; generate -- от LibreOffice;
+    # degrade -- от Augraphy. Тест проверяет plumbing флага, не эти подсистемы.
+    monkeypatch.setattr(balance_main, "probe_fonts",
+                        lambda families, alphabet=(): {f: FontInfo(f, frozenset(STYLE_KEYS), None) for f in families})
+    monkeypatch.setattr(balance_main, "skip_sparse", lambda fonts, cfg_: fonts)
+    monkeypatch.setattr(balance_main, "check_degrade_effects", lambda degrade: [])
+    generated_calls: list = []
+    monkeypatch.setattr(balance_main, "generate", lambda run: generated_calls.append(run))
+    return balance_main, generated_calls
+
+
+@pytest.mark.skipif(not (OCR_MARKUP / "backend" / "pdf_extract.py").exists(), reason="ocr_markup not checked out")
+def test_cli_harvest_only_ingests_sources_and_never_generates(tmp_path: Path, monkeypatch):
+    sources = tmp_path / "ready" / "pdf"
+    sources.mkdir(parents=True)
+    (sources / "a.pdf").write_bytes(_styled_pdf([
+        ("Hello world", "Carlito-Regular", 10, 340),
+        ("Bold line", "Carlito-Bold", 12, 280),
+        ("OpenSymbol line", "OpenSymbol", 10, 220),  # шрифт вне balancer.fonts -> отказ
+    ]))
+    balance_main, generated_calls = _harvest_cli_env(tmp_path, monkeypatch, tmp_path / "ready")
+
+    exit_code = balance_main.main(["--config", str(tmp_path / "unused.yaml"), "--harvest-only"])
+
+    assert exit_code == 0  # harvest-only завершён, гейт баланса не применялся
+    assert not generated_calls  # ноль генерации
+    dataset = (tmp_path / "out" / "dataset.tsv").read_text(encoding="utf-8").splitlines()
+    assert len(dataset) == 2  # строка шрифтом OpenSymbol отбракована
+    assert (tmp_path / "out" / "harvested.txt").read_text(encoding="utf-8").strip().endswith("ready/pdf/a.pdf")
+    assert (tmp_path / "out" / "balance_report.yaml").exists()
+
+
+@pytest.mark.skipif(not (OCR_MARKUP / "backend" / "pdf_extract.py").exists(), reason="ocr_markup not checked out")
+def test_cli_harvest_only_with_plain_accepts_everything_found(tmp_path: Path, monkeypatch):
+    sources = tmp_path / "ready" / "pdf"
+    sources.mkdir(parents=True)
+    (sources / "a.pdf").write_bytes(_styled_pdf([
+        ("Hello world", "Carlito-Regular", 10, 340),
+        ("Bold line", "Carlito-Bold", 12, 280),
+        ("OpenSymbol line", "OpenSymbol", 10, 220),  # с accept_all принимается
+    ]))
+    balance_main, generated_calls = _harvest_cli_env(tmp_path, monkeypatch, tmp_path / "ready")
+
+    exit_code = balance_main.main(["--config", str(tmp_path / "unused.yaml"),
+                                  "--harvest-only", "--plain", "50"])
+
+    assert exit_code == 0
+    assert not generated_calls
+    dataset = (tmp_path / "out" / "dataset.tsv").read_text(encoding="utf-8").splitlines()
+    assert len(dataset) == 3  # harvest-only + plain = принять всё найденное
+
