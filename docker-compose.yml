@@ -82,8 +82,12 @@ services:
     volumes:
       - .:/app
       - ../ocr_markup:/ocr_markup:ro
-      # Sibling corpus (wiki_words lists for ka/sr configs); ../PaddleOCR
-      # from /app resolves to /PaddleOCR inside the container.
+      # REQUIRED by config.ka.yaml / config.sr.yaml: their words_source reads
+      # ../PaddleOCR/{ka,sr}/wiki_words.txt relative to the run dir (/app), i.e.
+      # /PaddleOCR inside the container. Docker does NOT fail when the sibling
+      # checkout is missing -- it silently creates an empty dir and phase 2 then
+      # degrades with a warning instead of finding words. Verify the checkout
+      # exists next to this repo before a ka/sr balancer run.
       - ../PaddleOCR:/PaddleOCR:ro
       # Extra font files (see config.yaml balancer.fonts); fontconfig
       # scans /usr/local/share/fonts, so LibreOffice finds them by family name.

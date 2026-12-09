@@ -399,6 +399,9 @@ the known groups now raise a warning instead of silently landing in `other`.
 returns Latin filler, not Mkhedruli) and no `sr_RS`, so phase 2 takes ka/sr words from files:
 `balancer.words_file` maps a language to a file of words (separated by any whitespace;
 `config.ka.yaml` and `config.sr.yaml` point at the Wikipedia word lists in `../PaddleOCR`).
+In Docker these lists come through the `balancer` service's `../PaddleOCR:/PaddleOCR:ro`
+bind mount; Docker silently creates an empty dir when the sibling checkout is absent, so
+verify it exists before a ka/sr run (a missing word file degrades phase 2 with a warning).
 Phase 1 (fake content) is skipped for purely ka/sr configs — there is nothing for Faker to
 say in those languages. A missing or empty words file degrades honestly: phase 2 logs a
 warning and skips those lines instead of crashing. The alternative for ka/sr is
@@ -409,7 +412,9 @@ Mkhedruli reads as `ka`, Serbian special characters (Cyrillic ђ ј љ њ ћ џ 
 č ć š ž đ) as `sr`.
 
 **Font.** ka requires a Mkhedruli-capable family (`Noto Sans Georgian`, file in `data/fonts/`)
-registered in system fontconfig, else all fonts are skipped and the run aborts.## New language / script in 4 steps (multialphabet generation)
+registered in system fontconfig, else all fonts are skipped and the run aborts.
+
+## New language / script in 4 steps (multialphabet generation)
 
 Implemented per `.claude/PRPs/plans/multialphabet-generation.plan.md` (2026-12-09): adding a
 language or writing system to the balancer is configuration, not code edits.

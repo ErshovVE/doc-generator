@@ -94,6 +94,28 @@ def test_convert_leaves_no_profile_dir_in_out_dir(tmp_path: Path, soffice_path: 
     assert sorted(p.name for p in out_dir.iterdir()) == ["in.pdf"]
 
 
+def test_convert_cleanup_spares_other_documents_locks(tmp_path: Path, monkeypatch):
+    # Параллельные конверсии делят один out dir (--parallel): зачистка .~lock.*
+    # трогает только локи текущего документа, чужой живой лок соседнего потока
+    # переживает вызов; unlink открытого файла на Windows (OSError) не роняет прогон.
+    from docgen import convert
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / ".~lock.in.pdf#").write_text("stale junk of THIS document")
+    (out_dir / ".~lock.other.pdf#").write_text("live sibling lock")
+
+    def fake_run(docx_path, out_dir_, soffice_path, profile_dir, timeout):
+        assert not (out_dir_ / ".~lock.in.pdf#").exists(), "own stale lock must be cleaned"
+        assert (out_dir_ / ".~lock.other.pdf#").exists(), "another document's lock must survive"
+        return out_dir_ / (docx_path.stem + ".pdf")
+
+    monkeypatch.setattr(convert, "_run_soffice_convert", fake_run)
+    pdf = convert.convert_docx_to_pdf(tmp_path / "in.docx", out_dir, "soffice")
+    assert pdf.name == "in.pdf"
+    assert (out_dir / ".~lock.other.pdf#").exists()
+
+
 def test_source_page_change_starts_a_new_docx_page():
     from docx.oxml.ns import qn
 
