@@ -176,7 +176,7 @@ class TextSource:
 
     def __contains__(self, lang: str) -> bool:
         base, _, _ = lang.partition(":")
-        return bool(self._entries_for(lang)) or (not ":" in lang and base in self._fakers)
+        return bool(self._entries_for(lang)) or (":" not in lang and base in self._fakers)
 
     def words(self, lang: str, n: int) -> list[str]:
         entries = self._entries_for(lang)

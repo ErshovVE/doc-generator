@@ -202,8 +202,9 @@ def _check_lang(shares: dict[str, float], errors: list[str]) -> None:
     bases = {k.partition(":")[0] for k in shares if ":" in k}
     mixed = sorted(bases & set(shares))
     if mixed:
+        examples = ", ".join(f"{m}:{s}" for m in mixed for s in sorted(SCRIPT_GROUPS))
         errors.append(f"balancer.lang mixes plain and pseudo keys for the same language(s) {mixed}: "
-                      f"use either '{m[0]}' or its scripts like '{m[0]}:sr_cyr'/'{m[0]}:sr_lat'")
+                      f"use either the plain key(s) {mixed} or script keys like '{examples}'")
         return
     if not shares or any(v < 0 for v in shares.values()) or abs(sum(shares.values()) - 1.0) > _SHARE_EPS:
         errors.append(f"balancer.lang shares must be non-negative and sum to 1, got {shares}")
