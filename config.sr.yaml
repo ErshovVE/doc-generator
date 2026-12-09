@@ -35,12 +35,15 @@ balancer:
   hard_limit_pp: 3.0
   max_page: A3
   font_max_unrenderable: 0.30
-  # Семейства с сербской кириллицей и латиницей (гаица); все 14 семейств установлены
-  # полными многоначертанными пакетами в Docker-образе balancer (docker/Dockerfile).
+  # Семейства с сербской кириллицей и латиницей (гаица), 100% покрытие sr.txt и все
+  # 4 начертания (R/I/B/BI): системные пакеты Docker-образа balancer + статические OFL
+  # в data/fonts/sr/ (и FiraGO в data/fonts/ka/).
   fonts: [
     "DejaVu Sans", "DejaVu Serif", "Liberation Sans", "Liberation Serif",
     "Noto Sans", "Noto Serif", "FreeSerif", "FreeSans", "PT Serif", "PT Sans",
-    "IBM Plex Sans", "IBM Plex Serif", "Open Sans", "Roboto",
+    "IBM Plex Sans", "IBM Plex Serif", "Open Sans", "Roboto", "Roboto Condensed",
+    "Carlito", "CMU Serif", "CMU Sans Serif", "IBM Plex Mono", "Liberation Mono",
+    "FiraGO", "Source Sans 3", "Source Serif 4", "Literata", "Lora", "Vollkorn", "Gentium",
   ]
   # harvested-строки из реальных PDF проходят отбор без осей font/size/style:
   # шрифт вне balancer.fonts не отбраковывается (env BALANCER_ALLOW_ANY_FONT переопределяет).

@@ -7,6 +7,7 @@ marked UNVERIFIED were not re-checked against a license text offline and should
 be confirmed before any redistribution beyond this repository.
 
 data/fonts/ka/:
+  FiraGO-{Regular,Italic,Bold,BoldItalic}.ttf          - bBox Type / HERE (github.com/bBoxType/FiraGO); SIL Open Font License 1.1 (licenses/FiraGO-OFL.txt). Covers Georgian Mkhedruli + Serbian Cyrillic/Gajica + Latin + digits.
   NotoSansGeorgian-{Regular,SemiBold,Bold,Black}.ttf   - Google Noto (static); SIL Open Font License 1.1 (OFL-NotoSansGeorgian.txt).
   NotoSerifGeorgian-{Regular,SemiBold,Bold,Black}.ttf  - Google Noto (static); SIL Open Font License 1.1 (OFL-NotoSerifGeorgian.txt).
   BPG-Typewriter-A.ttf, BPG-Ucnobi.otf, BPG-Venuri-Caps-2020.ttf,
@@ -15,11 +16,21 @@ data/fonts/ka/:
                            free terms; exact per-file terms UNVERIFIED (must verify license
                            text + visual glyph sheets before public dataset release).
 
-Note: FreeSerif/FreeMono and all Serbian font families (DejaVu, Liberation, Noto, FreeFont,
-PT, IBM Plex, Open Sans, Roboto) are provided as full multi-style Debian packages in the
+data/fonts/sr/ (all static R/I/B/BI, 100% coverage of data/alphabets/sr.txt, SIL OFL 1.1):
+  SourceSans3-{Regular,Italic,Bold,BoldItalic}.ttf     - Adobe (github.com/adobe-fonts/source-sans); licenses/SourceSans3-OFL.txt.
+  SourceSerif4-{Regular,Italic,Bold,BoldItalic}.ttf    - Adobe (github.com/adobe-fonts/source-serif); licenses/SourceSerif4-OFL.txt.
+  Literata-{Regular,Italic,Bold,BoldItalic}.ttf        - Google / TypeTogether (github.com/googlefonts/literata); licenses/Literata-OFL.txt.
+  Lora-{Regular,Italic,Bold,BoldItalic}.ttf            - Cyreal (github.com/cyrealtype/Lora-Cyrillic); licenses/Lora-OFL.txt.
+  Vollkorn-{Regular,Italic,Bold,BoldItalic}.ttf        - Friedrich Althausen (github.com/FAlthausen/Vollkorn-Typeface); licenses/Vollkorn-OFL.txt.
+  Gentium-{Regular,Italic,Bold,BoldItalic}.ttf         - SIL International (github.com/silnrsi/font-gentium, v7.000); licenses/Gentium-OFL.txt.
+
+Note: FreeSans/FreeSerif/FreeMono, DejaVu, Liberation, Noto, PT, IBM Plex, Open Sans,
+Roboto, Carlito, and CMU families are provided as full multi-style Debian packages in the
 `balancer` stage of docker/Dockerfile; single-weight/variable copies were removed from
 data/fonts/ to avoid fontconfig shadowing. Cybergeo and DroidSansGeorgian were removed
 (missing 98/131 characters of data/alphabets/ka.txt: Latin, digits, punctuation).
+Libertinus Serif was rejected because LibertinusSerif-BoldItalic.otf lacks 6 Serbian
+Cyrillic letters (Ђђљњћџ).
 
 Usage note: these families are registered in config.ka.yaml / config.sr.yaml
 (balancer.fonts); rendering requires the fonts to be present on the machine

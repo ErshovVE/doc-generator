@@ -40,21 +40,23 @@ balancer:
   font_max_unrenderable: 0.30
   # Семейства, рисующие мхедрули + латиницу/цифры/знаки; должны быть в fontconfig.
   # Cybergeo и Droid Sans Georgian исключены (нет 98/131 символов: латиницы, цифр, знаков).
-  # FreeSerif/FreeMono и системные шрифты идут из пакетов Docker-образа balancer.
+  # FiraGO (OFL 1.1) в data/fonts/ka/; Free*/DejaVu идут из пакетов Docker-образа balancer.
   fonts: [
+    "FiraGO",
     "Noto Sans Georgian", "Noto Serif Georgian",
+    "DejaVu Sans", "DejaVu Serif", "DejaVu Sans Mono",
+    "FreeSans", "FreeSerif", "FreeMono",
     "BPG Typewriter A", "BPG Ucnobi GPL&GNU", "BPG Venuri Caps 2020",
     "BPG WEB 001", "BPG WEB 001 Caps", "BPG Web 002", "BPG Web 002 Caps",
-    "FreeSerif", "FreeMono",
   ]
   # harvested-строки из реальных PDF проходят отбор без осей font/size/style:
   # шрифт вне balancer.fonts не отбраковывается (env BALANCER_ALLOW_ANY_FONT переопределяет).
   allow_any_font: true
   size: { range: [8.0, 24.0], step: 0.5, plateau: [8.0, 14.0], tail_end_weight: 0.2 }
-  # Стилевые квоты под доступные начертания: у Noto Georgian и BPG нет italic,
-  # настоящий bold есть у Noto Sans/Serif Georgian (static SemiBold/Bold/Black) и
-  # системных FreeSerif/FreeMono (fonts-freefont-ttf в Docker). Сумма ровно 1.0.
-  style: { regular: 0.85, italic: 0.0, bold: 0.15, bold_italic: 0.0 }
+  # Стилевые квоты под доступные начертания: настоящий R/I/B/BI есть у FiraGO,
+  # FreeSans/FreeSerif/FreeMono и DejaVu Sans/Serif/Mono; настоящий bold также у
+  # Noto Sans/Serif Georgian. Сумма ровно 1.0.
+  style: { regular: 0.65, italic: 0.12, bold: 0.18, bold_italic: 0.05 }
   underline: 0.02
   length: { range: [1, 250], bin: 10, plateau: [1, 125], tail_floor: 0.2 }
   lang: { ka: 0.65, en: 0.30, none: 0.05 } # грузинский + английский + чисто цифровые строки (даты/таблицы PDF)

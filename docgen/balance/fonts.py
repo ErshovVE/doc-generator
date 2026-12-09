@@ -37,7 +37,10 @@ from .line_plan import MARKS_PER_LINE_WEIGHTS
 
 # Как ocr_markup/backend/pdf_extract.py определяет начертание по имени шрифта в PDF.
 _BOLD_NAME = re.compile(r"bold|black|heavy|semibold|demi", re.IGNORECASE)
-_ITALIC_NAME = re.compile(r"italic|oblique", re.IGNORECASE)
+_ITALIC_NAME = re.compile(
+    r"italic|oblique|(?:[-_]|bold|black|heavy|semibold|demi|light|medium|regular)it\b",
+    re.IGNORECASE,
+)
 # Запрос fontconfig на каждое начертание.
 _REQUEST = {
     "regular": ":weight=regular:slant=roman",
