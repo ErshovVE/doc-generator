@@ -104,6 +104,21 @@ EM_PER_CHAR: dict[tuple[str, str], float] = {
     ("Special Elite", "bold"): 0.556, ("Special Elite", "bold_italic"): 0.562,
     ("Tsap_tsarap", "regular"): 0.41, ("Tsap_tsarap", "italic"): 0.414,
     ("Tsap_tsarap", "bold"): 0.411, ("Tsap_tsarap", "bold_italic"): 0.414,
+    # Грузинские семейства (добавлены 2026-12-09): замер hmtx advance по ka-слову
+    # ../PaddleOCR/ka/wiki_words.txt + английскому тексту, x1.077 -- scripts/measure_ka_fonts.py.
+    # У всех только regular; у двух Noto есть настоящие bold-начертания (SemiBold/Bold/Black),
+    # italic нет ни у одного. Bold-запись = максимум по начертаниям стиля (Black).
+    ("BPG Typewriter A", "regular"): 0.554,
+    ("BPG Ucnobi GPL&GNU", "regular"): 0.462,
+    ("BPG Venuri Caps 2020", "regular"): 0.649,
+    ("BPG WEB 001", "regular"): 0.645,
+    ("BPG WEB 001 Caps", "regular"): 0.712,
+    ("BPG Web 002", "regular"): 0.615,
+    ("BPG Web 002 Caps", "regular"): 0.749,
+    ("Cybergeo", "regular"): 0.471,
+    ("Droid Sans Georgian", "regular"): 0.569,
+    ("Noto Sans Georgian", "regular"): 0.662, ("Noto Sans Georgian", "bold"): 0.712,
+    ("Noto Serif Georgian", "regular"): 0.653, ("Noto Serif Georgian", "bold"): 0.724,
 }
 # Для шрифта без замера -- как у моноширинного, чтобы маска не пропустила
 # строку, которая не влезет.

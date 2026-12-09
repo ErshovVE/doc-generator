@@ -51,7 +51,12 @@ balancer:
   # шрифт вне balancer.fonts не отбраковывается (env BALANCER_ALLOW_ANY_FONT переопределяет).
   allow_any_font: true
   size: { range: [8.0, 24.0], step: 0.5, plateau: [8.0, 14.0], tail_end_weight: 0.2 }
-  style: { regular: 0.40, italic: 0.25, bold: 0.25, bold_italic: 0.10 }
+  # Стилевые квоты под РЕАЛЬНО доступные начертания (2026-12-09): настоящих italic
+  # нет ни у одного семейства data/fonts/ka (у Noto Georgian оси italic вообще нет в
+  # variable-источнике google/fonts), italic/bold_italic -> 0. Настоящий bold есть
+  # только у 2 семейств из 13 (Noto Sans/Serif Georgian: SemiBold/Bold/Black из
+  # variable) -- потолок их доли ~2/13~0.15; остальное regular. Сумма ровно 1.0.
+  style: { regular: 0.85, italic: 0.0, bold: 0.15, bold_italic: 0.0 }
   underline: 0.02
   length: { range: [1, 250], bin: 10, plateau: [1, 125], tail_floor: 0.2 }
   lang: { ka: 0.7, en: 0.3 }              # смесь языков (решение 2026-12-09): грузинский + английский слой

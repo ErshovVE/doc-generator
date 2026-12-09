@@ -246,7 +246,7 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
 
     yes = apportion(_shares(selector, "has_number").tolist(), len(cells))[0]
     with_room = [i for i in letters if lengths[i][1] > _ROOM_AROUND_NUMBER]
-    numbered = set(rng.sample(with_room, max(0, min(yes - lang_counts["none"], len(with_room)))))
+    numbered = set(rng.sample(with_room, max(0, min(yes - lang_counts.get("none", 0), len(with_room)))))
     digit_shares = _shares(selector, "number_digits").tolist()
 
     remaining_marks = selector.remaining("punct_mark")
@@ -267,7 +267,10 @@ def plan_specs(selector: Selector, targets: Targets, mask: np.ndarray, n: int, u
     rng.shuffle(numbered_first)
     others = [i for i in letters if i not in numbered]
     # строк с буквами и знаками осталось на весь прогон (а не в пакете): знаков должно хватить каждой
-    none_left = selector.remaining("lang")[axes["lang"].bins.index("none")]
+    # Конфиги без бина "none" (например ka {ka, en}) не роняют индексацию: остаток тогда 0.
+    _lang_bins = axes["lang"].bins
+    _none_idx = _lang_bins.index("none") if "none" in _lang_bins else -1
+    none_left = selector.remaining("lang")[_none_idx] if _none_idx >= 0 else 0
     lines_left = float(max(selector.remaining("has_punct")[0] - none_left, 1))
     punctuated = set(numbered_first[:punct_lines]) | set(rng.sample(others, min(len(others), max(0, punct_lines - len(numbered_first)))))
     if order_weights:

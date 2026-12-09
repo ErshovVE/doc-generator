@@ -21,6 +21,7 @@ from pathlib import Path
 from faker import Faker
 
 from .alphabet import CAPS_ONLY_UPPER as _CAPS_ONLY_UPPER
+from .features import detect_script
 from .line_plan import LineSpec
 from .punctuation import LEADER_MAX, LEADER_MIN, add_leader, decorate
 from .roman import ROMAN_WORD, roman_phrase
@@ -180,7 +181,7 @@ class TextSource:
 
     def words(self, lang: str, n: int) -> list[str]:
         entries = self._entries_for(lang)
-        base, _, _ = lang.partition(":")
+        base, _, script = lang.partition(":")
         if not entries:
             if base in self._fakers:
                 return self._fakers[base].words(n)
@@ -199,10 +200,30 @@ class TextSource:
             if entry["kind"] == "faker":
                 out += self._faker_instances[entry["locale"]].words(count)
             else:
-                out += self._rng.choices(entry["words"], k=count)
+                out += self._prefer_script_words(entry["words"], script, count)
         if contributors > 1:
             self._rng.shuffle(out)
         return out
+
+    def _prefer_script_words(self, words: list[str], script: str | None, count: int) -> list[str]:
+        """count слов из файлового источника. Для псевдоключа '<язык>:<скрипт>'
+        сначала берутся слова, где detect_script подтверждает этот скрипт: строка
+        только из общих букв (без решающих символов) ложится в первый псевдобин
+        языка и ломала бы раскладку письменностей (чистая латиница без гаицы
+        попадала бы в sr:sr_cyr вместо sr:sr_lat). Решающих слов нет -- обычная
+        выборка, поведение как раньше."""
+        if not script:
+            return self._rng.choices(words, k=count)
+        matched = [w for w in words if detect_script(w) == script]
+        if not matched:
+            return self._rng.choices(words, k=count)
+        rest = [w for w in words if detect_script(w) != script]
+        if not rest:  # все слова решающие -- выборка из них
+            return self._rng.choices(matched, k=count)
+        picked = self._rng.choices(matched, k=min(count, len(matched)))
+        if len(picked) < count:
+            picked += self._rng.choices(rest, k=count - len(picked))
+        return picked
 
     def file_words(self, lang: str) -> list[str] | None:
         """Объединённый список слов языка из всех его файловых источников

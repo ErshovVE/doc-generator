@@ -32,6 +32,9 @@ _PAGE_CLASSES = [
 # Реальная строка бывает шире средней оценки (много широких букв): запас.
 _WIDTH_SAFETY = 0.85
 _BLACK = (0, 0, 0)
+# Потолок строк в одном docx: LibreOffice 26.8.x детерминированно абортит (SIGABRT,
+#rc=134) PDF-экспорт line-документов примерно от ~1300 абзацев; берём запас.
+_MAX_LINES_PER_DOC = 1000
 _COLOR_PROBABILITY = 0.2  # доля строк не чёрным цветом (из палитры генератора)
 _SPACE_AFTER_PT = (0, 2, 4, 6)
 # Высота строки ~ кегль x 1.25 (межстрочный «одинарный» у шрифтов 1.15-1.2) + отбивка после.
@@ -92,7 +95,9 @@ def fit_pages(lines: Sequence[tuple[LineSpec, str]], sheet: tuple[str, str], max
 def build_line_docs(lines: Sequence[tuple[LineSpec, str]], out_dir: Path, batch: int, max_page: str,
                     palette: Sequence[tuple[int, int, int]], rng: random.Random,
                     max_pages: int) -> tuple[list[Path], int, int]:
-    """Один docx на пакет. (пути, строк не влезло по ширине, строк не влезло в max_pages)."""
+    """Docx-и пакета (не больше _MAX_LINES_PER_DOC строк в каждом -- иначе
+    LibreOffice абортит PDF-экспорт большого документа). (пути, строк не влезло
+    по ширине, строк не влезло в max_pages)."""
     sheet = ("A3", "landscape") if max_page == "A3" else ("A4", "landscape")
     fitting = [(spec, text) for spec, text in lines if page_class(estimate_width_pt(text, spec), max_page)]
     too_wide = len(lines) - len(fitting)
@@ -101,14 +106,23 @@ def build_line_docs(lines: Sequence[tuple[LineSpec, str]], out_dir: Path, batch:
         return [], too_wide, len(fitting)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    doc = Document()
-    section = doc.sections[0]
-    configure_page(section, *sheet)
-    section.left_margin = section.right_margin = Mm(MIN_MARGIN_MM)
-    section.top_margin = section.bottom_margin = Mm(MIN_MARGIN_MM)
-    for spec, text in fitting[:keep]:
-        color = rng.choice(list(palette)) if palette and rng.random() < _COLOR_PROBABILITY else _BLACK
-        _add_line(doc, spec, text, color, rng)
-    path = out_dir / f"{batch:04d}_lines_{sheet[0]}_{sheet[1]}.docx"
-    doc.save(str(path))
-    return [path], too_wide, len(fitting) - keep
+    kept = fitting[:keep]
+    chunks = [kept[i:i + _MAX_LINES_PER_DOC] for i in range(0, len(kept), _MAX_LINES_PER_DOC)]
+    paths = []
+    for ci, chunk in enumerate(chunks):
+        doc = Document()
+        section = doc.sections[0]
+        configure_page(section, *sheet)
+        section.left_margin = section.right_margin = Mm(MIN_MARGIN_MM)
+        section.top_margin = section.bottom_margin = Mm(MIN_MARGIN_MM)
+        for spec, text in chunk:
+            color = rng.choice(list(palette)) if palette and rng.random() < _COLOR_PROBABILITY else _BLACK
+            _add_line(doc, spec, text, color, rng)
+        if len(chunks) == 1:
+            name = f"{batch:04d}_lines_{sheet[0]}_{sheet[1]}.docx"
+        else:
+            name = f"{batch:04d}_{ci}_lines_{sheet[0]}_{sheet[1]}.docx"
+        path = out_dir / name
+        doc.save(str(path))
+        paths.append(path)
+    return paths, too_wide, len(fitting) - keep

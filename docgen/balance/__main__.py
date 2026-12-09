@@ -61,12 +61,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report-only", action="store_true",
                         help="recompute balance_state.json / balance_report.yaml for the lines already in output_dir "
                              "under the current targets; generate and harvest nothing")
+    parser.add_argument("--plain", type=_positive_int, default=None, metavar="N",
+                        help="простой режим: сгенерировать ровно N строк «как получится» -- без гейта "
+                             "достижимости и квот (переопределяет balancer.n_lines); тот же код генерации")
     args = parser.parse_args(argv)
 
     cfg = load_balancer_config(args.config)
     overrides = {"sources": cfg.sources + args.source}
     if args.n_lines is not None:
         overrides["n_lines"] = args.n_lines
+    if args.plain is not None:
+        overrides["n_lines"] = args.plain
     if args.out is not None:
         overrides["output_dir"] = str(args.out)
     if args.append_crop_size:
@@ -86,7 +91,9 @@ def main(argv: list[str] | None = None) -> int:
     targets = build_targets(cfg)
 
     reference = load_start(cfg, targets)
-    if not check_plan(cfg, targets, reference, fonts):
+    if args.plain is not None:
+        log(f"plain mode: ровно {args.plain} строк, без гейта достижимости и квот")
+    elif not check_plan(cfg, targets, reference, fonts):
         return 2
     if args.dry_run:
         return 0
@@ -97,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         log("ABORT - " + "; ".join(degrade_errors))
         return 2
     run = make_run(cfg, load_config(args.config), targets, reference, pdf_extract, args.parallel, args.seed,
-                   use_snapshot=not args.no_snapshot, fonts=fonts)
+                   use_snapshot=not args.no_snapshot, fonts=fonts, plain=args.plain is not None)
     started, clock = datetime.now(tz=UTC), time.monotonic()
     lines_before = 0
     try:

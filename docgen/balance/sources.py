@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import math
 import subprocess
+import time
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -81,11 +82,20 @@ def ensure_pdfs(docs: list[SourceDoc], pdf_dir: Path, soffice: str | None,
     errors: list[str] = []
 
     def convert(doc: SourceDoc) -> Path | None:
-        try:
-            return convert_docx_to_pdf(doc.docx, pdf_dir / doc.subdir if doc.subdir else pdf_dir, soffice)
-        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-            errors.append(f"{doc.docx.name}: {(str(exc).splitlines() or [repr(exc)])[0]}")
-            return None
+        out = pdf_dir / doc.subdir if doc.subdir else pdf_dir
+        # soffice под нагрузкой (два контейнера балансировщика одновременно) может умереть
+        # посреди конверсии, оставив лок и пустой tmp: один повтор через паузу. Битый docx
+        # упадёт дважды и честно уйдёт в errors.
+        last: Exception | None = None
+        for attempt in range(2):
+            try:
+                return convert_docx_to_pdf(doc.docx, out, soffice)
+            except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+                last = exc
+                if attempt == 0:
+                    time.sleep(2)
+        errors.append(f"{doc.docx.name}: {(str(last).splitlines() or [repr(last)])[0]}")
+        return None
 
     with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
         converted = [p for p in pool.map(convert, todo) if p is not None]

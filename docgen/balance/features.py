@@ -126,13 +126,15 @@ def detect_lang(text: str, allowed: Iterable[str] | None = None) -> str:
     -- русская строка; строка только из них («MIX», «III») -- латиница.
 
     allowed -- языки прогона (base_languages по ключам balancer.lang); меняет только
-    кириллический фолбэк: чистая кириллица без specials неразличима по одному тексту
-    между ru и sr, поэтому при allowed без "ru" но c "sr" она относится к sr (иначе
-    настоящий сербский текст вроде «БЕОГРАД СКУПШТИНА» терялся бы в ru и отбраковывался
-    в sr-конфиге как out_of_range). При "ru" в allowed или без allowed поведение
-    прежнее (равенство -> ru); если ни ru, ни sr не разрешены -- честная деградация к
-    прежнему правилу. Латиница контекстом НЕ разрешается: простая сербская латиница
-    без диакритики остаётся неразличимой (en или вне квот)."""
+    фолбэк неразличимых письменностей: при allowed без "ru" но c "sr" чистая кириллица
+    (по одному тексту неразличимая между ru и sr) относится к sr (иначе настоящий
+    сербский текст вроде «БЕОГРАД СКУПШТИНА» терялся бы в ru и отбраковывался в
+    sr-конфиге как out_of_range). Если в allowed также нет "en", то же правило касается
+    и чистой латиницы без диакритики: она неразличима между en и sr, а бина "en" в
+    осях sr-конфига нет -- без фолбэка такие строки уходили бы во весь out_of_range.
+    При "ru" в allowed или без allowed поведение прежнее (равенство -> ru); если ни ru,
+    ни sr не разрешены -- честная деградация к прежнему правилу. При "en" в allowed
+    латиница остаётся en, как и раньше."""
     if allowed is not None:
         allowed = frozenset(allowed)
     without_roman = ROMAN_WORD.sub("", text)
@@ -146,7 +148,8 @@ def detect_lang(text: str, allowed: Iterable[str] | None = None) -> str:
     latin = len(_LATIN.findall(text))
     if cyrillic == 0 and latin == 0:
         return "none"
-    if cyrillic >= latin and allowed is not None and "ru" not in allowed and "sr" in allowed:
+    if (allowed is not None and "sr" in allowed and "ru" not in allowed
+            and (cyrillic >= latin or "en" not in allowed)):
         return "sr"
     return "ru" if cyrillic >= latin else "en"
 

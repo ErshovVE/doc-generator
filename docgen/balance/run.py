@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 
+import numpy as np
 import yaml
 
 from ..config import AppConfig
@@ -35,7 +36,7 @@ from .line_pages import build_line_docs
 from .line_plan import TextPolicy, plan_specs
 from .line_text import FAKER_LANGUAGES, TextSource, make_text, no_word_source_error
 from .output import DatasetWriter, meta_features
-from .planner import generation_shares, plan_joint, required_lines
+from .planner import JOINT_AXES, generation_shares, plan_joint, required_lines
 from .reference import load_reference
 from .selector import Selector
 from .sources import (
@@ -88,12 +89,18 @@ class Run:
     pool: Executor | None = None  # процессы разбора страниц PDF (--parallel > 1), создаются при первом PDF
     # начертания и символы шрифтов (fonts.probe_fonts); пусто -- все начертания и символы доступны
     fonts: dict[str, FontInfo] = field(default_factory=dict)
+    # режим --plain: без маски достижимости и квот (Selector.accept_all), тот же код генерации
+    plain: bool = False
 
     @property
     def phase1_fonts(self) -> list[str]:
         return phase1_fonts(self.fonts, self.alphabet.chars) if self.fonts else list(self.cfg.fonts)
 
     def mask(self):
+        if self.plain:
+            # plain-режим: все клетки достижимы -- шрифт x стиль x кегль x длина не гейтятся
+            shape = tuple(len(self.targets.axes[axis].bins) for axis in JOINT_AXES)
+            return np.ones(shape, dtype=bool)
         return feasibility_mask(self.targets, self.cfg.max_page, styles=styles_of(self.fonts) if self.fonts else None)
 
     @property
@@ -564,14 +571,18 @@ def load_start(cfg: BalancerConfig, targets: Targets) -> BalanceState:
 
 def make_run(cfg: BalancerConfig, app: AppConfig, targets: Targets, reference: BalanceState,
              pdf_extract: ModuleType, parallel: int, seed: int | None, use_snapshot: bool = True,
-             fonts: dict[str, FontInfo] | None = None) -> Run:
+             fonts: dict[str, FontInfo] | None = None, plain: bool = False) -> Run:
     out_dir = Path(cfg.output_dir)
     writer = DatasetWriter(out_dir, checkpoint=load_checkpoint(out_dir, targets) if use_snapshot else None,
                            length_bin=cfg.length.bin, append_crop_size=cfg.append_crop_size,
                            allowed=base_languages(cfg.lang))
-    mask = feasibility_mask(targets, cfg.max_page, styles=styles_of(fonts) if fonts else None)
-    plan = plan_joint(generation_shares(reference, targets, cfg.n_lines), targets, mask)
+    if plain:
+        mask = plan = None  # plain-режиму ни маска достижимости, ни совместная квота шрифт x стиль не нужны
+    else:
+        mask = feasibility_mask(targets, cfg.max_page, styles=styles_of(fonts) if fonts else None)
+        plan = plan_joint(generation_shares(reference, targets, cfg.n_lines), targets, mask)
     selector = Selector(targets, reference, cfg.n_lines, cfg.tolerance_pp,
-                        font_style_plan=plan.joint.sum(axis=(2, 3)), allow_any_font=cfg.allow_any_font)
+                        font_style_plan=None if plan is None else plan.joint.sum(axis=(2, 3)),
+                        allow_any_font=cfg.allow_any_font, accept_all=plain)
     return Run(cfg, app, targets, reference, selector, writer, pdf_extract, find_soffice(), parallel, seed,
-               random.Random(seed), alphabet=load_alphabet(cfg.alphabet.file), fonts=dict(fonts or {}))
+               random.Random(seed), alphabet=load_alphabet(cfg.alphabet.file), fonts=dict(fonts or {}), plain=plain)

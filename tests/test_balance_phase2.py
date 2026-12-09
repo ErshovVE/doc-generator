@@ -194,6 +194,20 @@ def test_build_line_docs_uses_a4_landscape_when_a3_not_allowed(tmp_path: Path):
     assert paths[0].name == "0003_lines_A4_landscape.docx"
 
 
+def test_build_line_docs_chunks_packages_over_the_lo_safe_limit(tmp_path: Path):
+    from docgen.balance.line_pages import _MAX_LINES_PER_DOC
+
+    lines = [(_spec(size=10.0), "Строка") for _ in range(_MAX_LINES_PER_DOC + 50)]
+
+    paths, skipped, deferred = build_line_docs(lines, tmp_path, 9, "A3", [], random.Random(0), max_pages=10_000)
+
+    assert skipped == 0 and deferred == 0
+    assert [p.name for p in paths] == [
+        "0009_0_lines_A3_landscape.docx", "0009_1_lines_A3_landscape.docx"]
+    total = sum(len(Document(str(p)).paragraphs) for p in paths)
+    assert total == _MAX_LINES_PER_DOC + 50
+
+
 def test_pair_marks_are_ordered_once_and_quotes_count_double():
     from docgen.balance.line_plan import _order_weights
 

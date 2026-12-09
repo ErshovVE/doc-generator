@@ -18,11 +18,11 @@ import numpy as np
 import pytest
 import yaml
 
-from docgen.balance.alphabet import GROUP_ORDER, load_alphabet, _group_of
+from docgen.balance.alphabet import GROUP_ORDER, SR_LAT, load_alphabet, _group_of
 from docgen.balance.config import ALLOW_ANY_FONT_ENV, LANG_KEYS, BalancerConfig, load_balancer_config, validate_balancer_config
 from docgen.balance.extract import Candidate
-from docgen.balance.features import LineFeatures, detect_lang, text_features
-from docgen.balance.line_plan import LineSpec
+from docgen.balance.features import LineFeatures, detect_lang, detect_script, text_features
+from docgen.balance.line_plan import LineSpec, TextPolicy, plan_specs
 from docgen.balance.line_text import TextSource, make_text, no_word_source_error
 from docgen.balance.output import DatasetWriter
 from docgen.balance.selector import Selector
@@ -482,8 +482,11 @@ def test_detect_lang_decisive_signs_ignore_allowed():
     assert detect_lang("საქართველო", allowed={"sr"}) == "ka"      # мхедрули -> ka
     assert detect_lang("Љубљана и Његош", allowed={"ka"}) == "sr"  # сербские specials -> sr
     assert detect_lang("Novi Sad i živi gradovi", allowed={"sr"}) == "sr"  # гайица -> sr
-    # латиница контекстом НЕ разрешается: неразличимая простая латиница -- en
-    assert detect_lang("BEOGRAD SKTUPSTINA", allowed={"sr"}) == "en"
+    # sr-only прогон (ru/en нет в allowed): чистая латиница тоже опознаётся как sr
+    # (иначе такие строки уходили бы во весь out_of_range -- бина "en" в осях нет)
+    assert detect_lang("BEOGRAD SKTUPSTINA", allowed={"sr"}) == "sr"
+    # при "en" среди языков прогона латиница остаётся en, как и раньше
+    assert detect_lang("BEOGRAD SKTUPSTINA", allowed={"sr", "en"}) == "en"
 
 
 def test_detect_lang_allowed_without_ru_nor_sr_degrades_honestly():
@@ -520,3 +523,77 @@ def test_ka_config_language_axis_untouched():
     ka_line = text_features("საქართველო თბილისი", allowed=base_languages(cfg.lang))
     assert ka_line.lang == "ka"
     assert targets.axes["lang"].bins[targets.locate(ka_line)["lang"][0]] == "ka"
+
+
+# --- фикс SR: чистая латиница в sr-only прогоне; приоритет слов по скрипту ---------------
+
+
+def test_detect_lang_latin_fallback_sr_only_run():
+    # sr-конфиг без ru/en в allowed: чистая латиница неразличима между en и sr -> sr
+    assert detect_lang("hello world", allowed=base_languages(_SR_PSEUDO_LANG)) == "sr"
+    assert detect_lang("BEOGRAD SKTUPSTINA", allowed={"sr", "none"}) == "sr"
+    # при "en" среди языков прогона латиница остаётся en (ru/en-конфиги не меняются)
+    assert detect_lang("hello world", allowed={"ru", "en"}) == "en"
+    assert detect_lang("BEOGRAD SKTUPSTINA") == "en"  # без allowed -- слепое прежнее поведение
+
+
+def test_sr_pure_latin_locates_into_first_pseudo_bin():
+    cfg = BalancerConfig(lang=_SR_PSEUDO_LANG)
+    targets = build_targets(cfg)
+    allowed = base_languages(cfg.lang)
+    plain = text_features("grad Beograd i Novi Sad", allowed=allowed)
+    assert plain.lang == "sr" and plain.script is None
+    located = targets.locate(plain)
+    # без решающих символов строка ложится в первый псевдобин языка (кириллица)
+    assert targets.axes["lang"].bins[located["lang"][0]] == "sr:sr_cyr"
+    assert targets.in_range(located)  # до фикса такая строка была out_of_range
+    gajica = text_features("ćaeli živi gradovi", allowed=allowed)
+    assert gajica.lang == "sr" and gajica.script == "sr_lat"
+    located_g = targets.locate(gajica)
+    assert targets.axes["lang"].bins[located_g["lang"][0]] == "sr:sr_lat"
+
+
+def test_text_source_prefers_words_of_requested_script(tmp_path: Path):
+    special = sorted(SR_LAT)[0]
+    path = tmp_path / "sr_lat.txt"
+    gaica = [f"a{i}{special}b{i}" for i in range(5)]
+    plain_words = [f"plain{i}" for i in range(20)]
+    path.write_text(" ".join(gaica + plain_words), encoding="utf-8")
+    src = TextSource(seed=1, words_source={"sr": [{"path": str(path), "weight": 1.0, "script": "sr_lat"}]})
+    got = src.words("sr:sr_lat", 10)
+    assert len(got) == 10
+    # сначала все слоты под решающие слова (их 5), потом общие буквы
+    assert sum(1 for w in got if detect_script(w) == "sr_lat") >= 5
+    # базовый язык без скрипта -- выборка как раньше
+    assert len(src.words("sr", 10)) == 10
+
+
+# --- режим --plain: Selector.accept_all и mask=all-true на sr-конфиге ---------------------
+
+
+def test_selector_accept_all_takes_everything_until_n():
+    cfg = BalancerConfig(lang=_SR_PSEUDO_LANG, allow_any_font=True)
+    targets = build_targets(cfg)
+    selector = Selector(targets, BalanceState.empty(targets), n_lines=3, accept_all=True)
+    located = targets.locate(text_features("grad Beograd", allowed=base_languages(cfg.lang)))
+    located["length"] = [-1]  # вне бинов -- plain-режим принимает и такое
+    for _ in range(3):
+        assert selector.offer(located)
+    assert selector.generated.n_lines == 3
+    assert selector.done  # стоп только по ровно n_lines, исчерпание осей игнорируется
+    assert not selector.rejections
+    # обычный режим ту же строку отбраковал бы (out_of_range)
+    strict = Selector(targets, BalanceState.empty(targets), n_lines=3)
+    too_long = targets.locate(text_features("x" * 300, allowed=base_languages(cfg.lang)))
+    assert not strict.offer(too_long)
+
+
+def test_plain_mask_plan_specs_on_sr_config():
+    # plan-слой plain-режима не падает на sr-конфиге при маске всех клеток
+    cfg = BalancerConfig(lang=_SR_PSEUDO_LANG)
+    targets = build_targets(cfg)
+    selector = Selector(targets, BalanceState.empty(targets), n_lines=50, accept_all=True)
+    shape = tuple(len(targets.axes[axis].bins) for axis in ("font", "style", "size", "length"))
+    specs = plan_specs(selector, targets, np.ones(shape, dtype=bool), 20, cfg.underline, random.Random(42),
+                       TextPolicy())
+    assert len(specs) == 20

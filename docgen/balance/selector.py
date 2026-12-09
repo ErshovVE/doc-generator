@@ -56,12 +56,16 @@ def apportion(shares: Sequence[float], total: int) -> list[int]:
 
 class Selector:
     def __init__(self, targets: Targets, reference: BalanceState, n_lines: int, tolerance_pp: float = 1.0,
-                 font_style_plan: np.ndarray | None = None, allow_any_font: bool = False):
+                 font_style_plan: np.ndarray | None = None, allow_any_font: bool = False,
+                 accept_all: bool = False):
         self.targets = targets
         self.reference = reference
         self.n_lines = n_lines
         self.tolerance_pp = tolerance_pp
         self.allow_any_font = allow_any_font
+        # Режим --plain (run.make_run(plain=True)): квоты и границы не проверяются,
+        # строки принимаются все до ровно n_lines; счётчики ведутся как обычно.
+        self.accept_all = accept_all
         self.generated = BalanceState.empty(targets)
         self.rejections: Counter = Counter()
         self.blocked_by: Counter = Counter()  # ось, чья квота отказала строке
@@ -135,6 +139,8 @@ class Selector:
     def done(self) -> bool:
         if self.generated.n_lines >= self.n_lines:
             return True
+        if self.accept_all:
+            return False  # plain-режим идёт до ровно n_lines, игнорируя исчерпание осей поодиночке
         return any(sum(self.remaining(axis)) == 0 for axis in _ONE_PER_LINE)
 
     def restore(self, located: Located) -> None:
@@ -145,6 +151,13 @@ class Selector:
 
     def offer(self, located: Located) -> bool:
         """Принять строку, если она закрывает дефицит; иначе запомнить причину отказа."""
+        if self.accept_all:
+            # Plain-режим: без out_of_range/quota/совместной квоты; индексы вне бинов
+            # (OUT_OF_RANGE) в счётчики не кладём, остальные оси считаются как обычно.
+            clean = {axis: [i for i in idx if i >= 0] for axis, idx in located.items()}
+            self.generated.add(clean)
+            self._count_pair(clean)
+            return True
         if any(not located[axis] for axis in REQUIRED_AXES):
             if not self.allow_any_font:
                 self.rejections["unknown"] += 1

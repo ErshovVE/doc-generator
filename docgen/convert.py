@@ -56,6 +56,10 @@ def convert_docx_to_pdf(docx_path: Path, out_dir: Path, soffice_path: str, timeo
     `_profile_<uuid>` folder next to every converted PDF.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Мусор от предыдущего упавшего soffice (.~lock.<name>.pdf#, lu*.tmp) блокирует
+    # повторную конверсию в тот же outdir (Io Abort 0x11b) -- чистим перед запуском.
+    for junk in list(out_dir.glob(".~lock.*")) + list(out_dir.glob("lu*.tmp")):
+        junk.unlink(missing_ok=True)
     profile_dir = Path(tempfile.mkdtemp(prefix="docgen_soffice_profile_"))
     try:
         return _run_soffice_convert(docx_path, out_dir, soffice_path, profile_dir, timeout)
